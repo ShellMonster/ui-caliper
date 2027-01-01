@@ -3,6 +3,7 @@ import type { Page } from 'playwright';
 import {
   compareThemeSwitch,
   MAX_THEME_SWITCH_TARGETS,
+  resolveThemeTargetStableKey,
   type ThemeStateSnapshot,
   type ThemeStateTargetSummary,
   type ThemeSwitchComparison,
@@ -57,12 +58,6 @@ export function sampleCanvasLuminance(image: PixelImage): number {
   return round2(median(values));
 }
 
-function stableKeyForAtom(atom: VisualAtom): string {
-  if (atom.domNodeId) return `dom:${atom.domNodeId}`;
-  if (atom.testId) return `testId:${atom.testId}`;
-  return `sel:${atom.selector}`;
-}
-
 /**
  * Builds a bounded `ThemeStateSnapshot` (<= 32 targets) from an extracted frame and its decoded PNG.
  * Reusable by both live Web probes and offline/native snapshot callers.
@@ -115,7 +110,7 @@ export function buildThemeStateSnapshotFromFrame(params: {
     const contrastPassed = passedSet.has(atom.id);
     const contrastFailed = failedMap.has(atom.id);
     targets.push({
-      stableKey: stableKeyForAtom(atom),
+      stableKey: resolveThemeTargetStableKey(atom),
       atomId: atom.id,
       selector: atom.selector,
       ...(atom.label ? { label: atom.label } : {}),
@@ -341,4 +336,23 @@ export async function runThemeSwitchProbe(
     liveDarkSnapshot,
     restoredLightSnapshot,
   };
+}
+
+/**
+ * Re-evaluates a light-scheme theme-switch probe run with its paired cold-start dark snapshot `C`
+ * (from `colorScheme: 'both'`) and returns the refined comparison.
+ */
+export function refineThemeSwitchWithColdDark(
+  run: ThemeSwitchProbeRunResult,
+  coldDark: ThemeStateSnapshot,
+  lang: ReportLang,
+): ThemeSwitchComparison | undefined {
+  if (!run.coldLightSnapshot || !run.liveDarkSnapshot) return undefined;
+  return compareThemeSwitch({
+    coldLight: run.coldLightSnapshot,
+    liveDark: run.liveDarkSnapshot,
+    restoredLight: run.restoredLightSnapshot,
+    coldDark,
+    lang,
+  });
 }

@@ -9,6 +9,8 @@ import {
   assertSpecWidthRange,
   isPlainObject,
   MAX_SPEC_RULES,
+  readOwnArrayItem,
+  readOwnDataProp,
   validateLayoutSpecRules,
 } from '../../spec-validation.js';
 import type { CoordUnit, PlatformKind } from '../../types/base.js';
@@ -649,19 +651,19 @@ function parseConventions(raw: unknown, path: string): SiteConventionsSpec | und
     if (field.length === 0) return undefined;
     const out: T[] = [];
     for (let i = 0; i < field.length; i++) {
-      const entry = field[i];
+      const entry = readOwnArrayItem<unknown>(field, i, `${path}.${name}`);
       validator(entry, `${path}.${name}[${i}]`);
       out.push(entry);
     }
     return out;
   };
-  typographyRoles = parseList(raw.typographyRoles, 'typographyRoles', 128, validateTypographyRoleConvention);
-  controlHeights = parseList(raw.controlHeights, 'controlHeights', 128, validateControlHeightConvention);
-  siblingSpacing = parseList(raw.siblingSpacing, 'siblingSpacing', 128, validateSiblingSpacingConvention);
-  maxTextLines = parseList(raw.maxTextLines, 'maxTextLines', 128, validateMaxTextLinesConvention);
-  edgeToEdgeSurfaces = parseList(raw.edgeToEdgeSurfaces, 'edgeToEdgeSurfaces', 64, validateEdgeToEdgeSurfaceConvention);
-  darkSurfaceSlots = parseList(raw.darkSurfaceSlots, 'darkSurfaceSlots', 64, validateDarkSurfaceSlotConvention);
-  equalWidthGroups = parseList(raw.equalWidthGroups, 'equalWidthGroups', 64, validateEqualWidthGroupConvention);
+  typographyRoles = parseList(readOwnDataProp(raw, 'typographyRoles', path), 'typographyRoles', 128, validateTypographyRoleConvention);
+  controlHeights = parseList(readOwnDataProp(raw, 'controlHeights', path), 'controlHeights', 128, validateControlHeightConvention);
+  siblingSpacing = parseList(readOwnDataProp(raw, 'siblingSpacing', path), 'siblingSpacing', 128, validateSiblingSpacingConvention);
+  maxTextLines = parseList(readOwnDataProp(raw, 'maxTextLines', path), 'maxTextLines', 128, validateMaxTextLinesConvention);
+  edgeToEdgeSurfaces = parseList(readOwnDataProp(raw, 'edgeToEdgeSurfaces', path), 'edgeToEdgeSurfaces', 64, validateEdgeToEdgeSurfaceConvention);
+  darkSurfaceSlots = parseList(readOwnDataProp(raw, 'darkSurfaceSlots', path), 'darkSurfaceSlots', 64, validateDarkSurfaceSlotConvention);
+  equalWidthGroups = parseList(readOwnDataProp(raw, 'equalWidthGroups', path), 'equalWidthGroups', 64, validateEqualWidthGroupConvention);
   if (
     drawerActions === undefined &&
     modalActions === undefined &&

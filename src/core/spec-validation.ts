@@ -20,6 +20,34 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
   return proto === Object.prototype || proto === null;
 }
 
+export function readOwnDataProp<T>(
+  obj: Record<string, unknown>,
+  key: string,
+  path: string,
+): T | undefined {
+  const desc = Object.getOwnPropertyDescriptor(obj, key);
+  if (!desc) return undefined;
+  if (!('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+    throw new TypeError(`Accessor property ${path}.${key} is not allowed`);
+  }
+  return desc.value as T;
+}
+
+export function readOwnArrayItem<T>(
+  arr: readonly unknown[],
+  index: number,
+  path: string,
+): T {
+  const desc = Object.getOwnPropertyDescriptor(arr, String(index));
+  if (!desc) {
+    throw new TypeError(`Missing or inherited array element ${path}[${index}]`);
+  }
+  if (!('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+    throw new TypeError(`Accessor array element ${path}[${index}] is not allowed`);
+  }
+  return desc.value as T;
+}
+
 export function assertRecordKeys(
   value: unknown,
   path: string,
@@ -31,13 +59,14 @@ export function assertRecordKeys(
   if (Object.getOwnPropertySymbols(value).length > 0) {
     throw new TypeError(`${path} must not contain symbol keys`);
   }
-  for (const key of Object.keys(value)) {
+  for (const key of Object.getOwnPropertyNames(value)) {
     if (FORBIDDEN_KEYS.has(key)) {
       throw new TypeError(`Forbidden prototype key ${path}.${key}`);
     }
     if (!allowedKeys.includes(key)) {
       throw new TypeError(`Unknown field ${path}.${key}`);
     }
+    readOwnDataProp(value, key, path);
   }
 }
 

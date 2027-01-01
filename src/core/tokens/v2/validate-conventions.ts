@@ -6,6 +6,8 @@ import {
   assertSpecPlatform,
   assertSpecScope,
   assertSpecWidthRange,
+  readOwnArrayItem,
+  readOwnDataProp,
 } from '../../spec-validation.js';
 import type { PlatformKind } from '../../types/base.js';
 import type {
@@ -34,16 +36,18 @@ function validateOptionalUnit(
   raw: Record<string, unknown>,
   path: string,
 ): void {
-  if (raw.unit === undefined) return;
-  if (typeof raw.unit !== 'string' || !UNITS.has(raw.unit)) {
+  const unit = readOwnDataProp<unknown>(raw, 'unit', path);
+  if (unit === undefined) return;
+  if (typeof unit !== 'string' || !UNITS.has(unit)) {
     throw new RangeError(`${path}.unit must be px, dp or pt`);
   }
-  if (raw.platform === undefined) {
+  const platform = readOwnDataProp<unknown>(raw, 'platform', path);
+  if (platform === undefined) {
     throw new RangeError(`${path}.unit requires an explicit ${path}.platform`);
   }
-  const expected = defaultUnitForPlatform(raw.platform as PlatformKind);
-  if (raw.unit !== expected) {
-    throw new RangeError(`${path}.unit must be ${expected} for ${raw.platform}`);
+  const expected = defaultUnitForPlatform(platform as PlatformKind);
+  if (unit !== expected) {
+    throw new RangeError(`${path}.unit must be ${expected} for ${platform}`);
   }
 }
 
@@ -73,51 +77,56 @@ export function validateSiblingSpacingConvention(
   }
 
   let hasExpectation = false;
-  if (raw.allowedGaps !== undefined) {
-    if (!Array.isArray(raw.allowedGaps) || raw.allowedGaps.length === 0 || raw.allowedGaps.length > 64) {
+  const allowedGaps = readOwnDataProp<unknown>(raw, 'allowedGaps', path);
+  if (allowedGaps !== undefined) {
+    if (!Array.isArray(allowedGaps) || allowedGaps.length === 0 || allowedGaps.length > 64) {
       throw new RangeError(`${path}.allowedGaps must be a non-empty array of at most 64 numbers`);
     }
-    for (let i = 0; i < raw.allowedGaps.length; i++) {
-      const v = raw.allowedGaps[i];
+    for (let i = 0; i < allowedGaps.length; i++) {
+      const v = readOwnArrayItem<unknown>(allowedGaps, i, `${path}.allowedGaps`);
       if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 512) {
         throw new RangeError(`${path}.allowedGaps[${i}] must be a finite number in [0, 512]`);
       }
     }
     hasExpectation = true;
   }
-  if (raw.minGap !== undefined) {
-    if (typeof raw.minGap !== 'number' || !Number.isFinite(raw.minGap) || raw.minGap < 0 || raw.minGap > 512) {
+  const minGap = readOwnDataProp<unknown>(raw, 'minGap', path);
+  if (minGap !== undefined) {
+    if (typeof minGap !== 'number' || !Number.isFinite(minGap) || minGap < 0 || minGap > 512) {
       throw new RangeError(`${path}.minGap must be a finite number in [0, 512]`);
     }
     hasExpectation = true;
   }
-  if (raw.maxGap !== undefined) {
-    if (typeof raw.maxGap !== 'number' || !Number.isFinite(raw.maxGap) || raw.maxGap < 0 || raw.maxGap > 512) {
+  const maxGap = readOwnDataProp<unknown>(raw, 'maxGap', path);
+  if (maxGap !== undefined) {
+    if (typeof maxGap !== 'number' || !Number.isFinite(maxGap) || maxGap < 0 || maxGap > 512) {
       throw new RangeError(`${path}.maxGap must be a finite number in [0, 512]`);
     }
     hasExpectation = true;
   }
   if (
-    raw.minGap !== undefined &&
-    raw.maxGap !== undefined &&
-    (raw.minGap as number) > (raw.maxGap as number)
+    minGap !== undefined &&
+    maxGap !== undefined &&
+    (minGap as number) > (maxGap as number)
   ) {
     throw new RangeError(`${path}.minGap must not exceed maxGap`);
   }
-  if (raw.minSeparatorClearance !== undefined) {
+  const minSep = readOwnDataProp<unknown>(raw, 'minSeparatorClearance', path);
+  if (minSep !== undefined) {
     if (
-      typeof raw.minSeparatorClearance !== 'number' ||
-      !Number.isFinite(raw.minSeparatorClearance) ||
-      raw.minSeparatorClearance < 0 ||
-      raw.minSeparatorClearance > 128
+      typeof minSep !== 'number' ||
+      !Number.isFinite(minSep) ||
+      minSep < 0 ||
+      minSep > 128
     ) {
       throw new RangeError(`${path}.minSeparatorClearance must be a finite number in [0, 128]`);
     }
     hasExpectation = true;
   }
-  if (raw.tolerance !== undefined) {
-    assertNonNegativeFinite(raw.tolerance, `${path}.tolerance`);
-    if ((raw.tolerance as number) > 64) {
+  const tol = readOwnDataProp<unknown>(raw, 'tolerance', path);
+  if (tol !== undefined) {
+    assertNonNegativeFinite(tol, `${path}.tolerance`);
+    if ((tol as number) > 64) {
       throw new RangeError(`${path}.tolerance must be in [0, 64]`);
     }
   }
@@ -138,14 +147,16 @@ export function validateMaxTextLinesConvention(
   if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
   if (raw.scope !== undefined) assertSpecScope(raw.scope, `${path}.scope`);
   if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
-  if (raw.role !== undefined && (typeof raw.role !== 'string' || !raw.role.trim())) {
+  const role = readOwnDataProp<unknown>(raw, 'role', path);
+  if (role !== undefined && (typeof role !== 'string' || !role.trim())) {
     throw new TypeError(`${path}.role must be a non-empty string`);
   }
+  const maxLines = readOwnDataProp<unknown>(raw, 'maxLines', path);
   if (
-    typeof raw.maxLines !== 'number' ||
-    !Number.isInteger(raw.maxLines) ||
-    raw.maxLines < 1 ||
-    raw.maxLines > 20
+    typeof maxLines !== 'number' ||
+    !Number.isInteger(maxLines) ||
+    maxLines < 1 ||
+    maxLines > 20
   ) {
     throw new RangeError(`${path}.maxLines must be an integer in [1, 20]`);
   }
@@ -160,12 +171,13 @@ export function validateEdgeToEdgeSurfaceConvention(
   if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
   assertSpecScope(raw.scope, `${path}.scope`);
   if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
-  if (!Array.isArray(raw.edges) || raw.edges.length === 0 || raw.edges.length > 4) {
+  const edges = readOwnDataProp<unknown>(raw, 'edges', path);
+  if (!Array.isArray(edges) || edges.length === 0 || edges.length > 4) {
     throw new RangeError(`${path}.edges must be a non-empty array of 1..4 edges`);
   }
   const seen = new Set<SafeAreaEdgeName>();
-  for (let i = 0; i < raw.edges.length; i++) {
-    const e = raw.edges[i];
+  for (let i = 0; i < edges.length; i++) {
+    const e = readOwnArrayItem<unknown>(edges, i, `${path}.edges`);
     if (typeof e !== 'string' || !VALID_EDGES.has(e)) {
       throw new RangeError(`${path}.edges[${i}] must be top, bottom, left, or right`);
     }

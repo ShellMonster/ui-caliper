@@ -62,6 +62,7 @@ export function extractAndroidSubtreeAtoms(
   },
 ): {
   readonly atoms: VisualAtom[];
+  readonly unlabeledIconTargets: readonly VisualAtom[];
   readonly typographySamples: readonly TypographySample[];
   readonly typographyTruncated: boolean;
   readonly separatorRects: readonly BoxRect[];
@@ -81,6 +82,16 @@ export function extractAndroidSubtreeAtoms(
   let nextRegionId = 1;
   let nextAtomId = 1;
   const atoms: VisualAtom[] = [];
+  const unlabeledIconTargets: VisualAtom[] = [];
+  const pushUnlabeledIcon = (cls: string, nodePath: string, resId: string, regionId: string, anc: readonly string[], rect: BoxRect) => {
+    if (unlabeledIconTargets.length >= 64) return;
+    const selector = resId ? `${cls}#${resId.split('/').pop() ?? resId}` : nodePath;
+    unlabeledIconTargets.push({
+      id: `A-ICON-${unlabeledIconTargets.length + 1}`, kind: 'control', subKind: 'button', controlTag: 'icon-button',
+      tag: cls, label: cls, selector, testId: resId || undefined, regionId, ancestorAtomIds: [...anc],
+      isGraphicControl: true, accessibleNameState: 'empty', rect,
+    });
+  };
   const typography = new NativeTypographyCollector();
   const separatorRects: BoxRect[] = [];
   const walk = (
@@ -289,59 +300,47 @@ export function extractAndroidSubtreeAtoms(
         heightPx <= 120 * density &&
         rect.height <= vh * 0.4;
       const isSmallIconButton =
-        isImageButtonNode &&
-        clickable &&
-        enabled &&
-        (Boolean(buttonText) || (rect.width >= 16 && rect.height >= 16)) &&
-        rect.width >= 12 &&
-        rect.height >= 12 &&
-        rect.width <= 64 &&
-        rect.height <= 64 &&
+        isImageButtonNode && clickable && Boolean(buttonText) &&
+        rect.width >= 12 && rect.height >= 12 && rect.width <= 64 && rect.height <= 64 &&
         Math.max(rect.width, rect.height) / Math.min(rect.width, rect.height) <= 2.5;
 
       if (isStandardButton || isMultilineTextButton || isSmallIconButton) {
         kind = 'control';
         subKind = 'button';
         resolvedText = buttonText;
-        const hasVisibleText =
-          text.length > 0 || (node.children.length > 0 && Boolean(collectDescendantText(node).text));
+        const hasVisibleText = text.length > 0 || (node.children.length > 0 && Boolean(collectDescendantText(node).text));
         if ((isImageButtonNode && !hasVisibleText) || (isSmallIconButton && !isStandardButton)) {
-          if ((isSmallIconButton && !isStandardButton) || buttonText.trim().length === 0) {
-            controlTag = 'icon-button';
-          }
+          if (isSmallIconButton && !isStandardButton) controlTag = 'icon-button';
           isGraphicControl = true;
           isCircularControl = Math.abs(rect.width - rect.height) <= 4;
-          accessibleNameState = !enabled
-            ? 'unknown'
-            : buttonText.trim().length > 0
-              ? 'present'
-              : 'empty';
+          accessibleNameState = !enabled ? 'unknown' : buttonText.trim().length > 0 ? 'present' : 'empty';
         } else if (isMultilineTextButton || /[\r\n]/.test(resolvedText)) {
           isWrappedActionLink = true;
         } else {
           isPillCandidate = Boolean(resolvedText) && rect.height <= 56;
         }
+      } else if (
+        isImageButtonNode && clickable && enabled && !inInteractiveControl && buttonText.length === 0 && node.children.length === 0 &&
+        rect.width >= 16 && rect.height >= 16 && rect.width <= 64 && rect.height <= 64 &&
+        Math.max(rect.width, rect.height) / Math.min(rect.width, rect.height) <= 2.5
+      ) {
+        pushUnlabeledIcon(cls, path, resId, regionId, ancestorAtomIds, rect);
       }
     } else if (
-      isImageIconNode &&
-      clickable &&
-      enabled &&
-      (resolvedText.length > 0 ||
-        (!inInteractiveControl && rect.width >= 16 && rect.height >= 16 && node.children.length === 0)) &&
-      rect.width >= 12 &&
-      rect.height >= 12 &&
-      rect.width <= 64 &&
-      rect.height <= 64 &&
+      isImageIconNode && clickable && enabled && resolvedText.length > 0 &&
+      rect.width >= 12 && rect.height >= 12 && rect.width <= 64 && rect.height <= 64 &&
       Math.max(rect.width, rect.height) / Math.min(rect.width, rect.height) <= 2.5
     ) {
       kind = 'control';
       subKind = 'button';
       controlTag = 'icon-button';
-      if (resolvedText.length === 0) {
-        isGraphicControl = true;
-        isCircularControl = Math.abs(rect.width - rect.height) <= 4;
-      }
-      accessibleNameState = resolvedText.trim().length > 0 ? 'present' : 'empty';
+      accessibleNameState = 'present';
+    } else if (
+      isImageIconNode && clickable && enabled && !inInteractiveControl && resolvedText.length === 0 && node.children.length === 0 &&
+      rect.width >= 16 && rect.height >= 16 && rect.width <= 64 && rect.height <= 64 &&
+      Math.max(rect.width, rect.height) / Math.min(rect.width, rect.height) <= 2.5
+    ) {
+      pushUnlabeledIcon(cls, path, resId, regionId, ancestorAtomIds, rect);
     } else if (
       inOverlayLayer &&
       isCheckedTextNode &&
@@ -656,14 +655,8 @@ export function extractAndroidSubtreeAtoms(
   }
 
   return {
-    atoms,
-    typographySamples: typography.samples,
-    typographyTruncated: typography.truncated,
-    separatorRects,
-    domNodesVisited,
-    prunedSubtrees,
-    virtualItemsSampled,
-    samplingTruncated,
+    atoms, unlabeledIconTargets, typographySamples: typography.samples, typographyTruncated: typography.truncated,
+    separatorRects, domNodesVisited, prunedSubtrees, virtualItemsSampled, samplingTruncated,
   };
 }
 
@@ -783,6 +776,7 @@ export function parseAndroidUiAutomatorXml(
     density,
     ...(packageName ? { packageName } : {}),
     atoms,
+    ...(extracted.unlabeledIconTargets.length > 0 ? { unlabeledIconTargets: extracted.unlabeledIconTargets } : {}),
     ...(extracted.typographySamples.length > 0 ? { typographySamples: extracted.typographySamples } : {}),
     ...(extracted.typographyTruncated ? { typographyTruncated: true } : {}),
     ...(pageMeta ? { pageMeta } : {}),

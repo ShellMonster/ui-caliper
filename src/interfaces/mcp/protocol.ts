@@ -40,7 +40,12 @@ export function optionalMcpString(
   args: Record<string, unknown>,
   fieldName: string,
 ): string | undefined {
-  const value = args[fieldName];
+  const desc = Object.getOwnPropertyDescriptor(args, fieldName);
+  if (!desc) return undefined;
+  if (!('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+    throw new McpInvalidParamsError(`Accessor property "${fieldName}" is not allowed`);
+  }
+  const value = desc.value;
   if (value === undefined) return undefined;
   if (typeof value !== 'string' || !value.trim()) {
     throw new McpInvalidParamsError(`${fieldName} must be a non-empty string`);
@@ -52,7 +57,12 @@ export function optionalMcpBoolean(
   args: Record<string, unknown>,
   fieldName: string,
 ): boolean | undefined {
-  const value = args[fieldName];
+  const desc = Object.getOwnPropertyDescriptor(args, fieldName);
+  if (!desc) return undefined;
+  if (!('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+    throw new McpInvalidParamsError(`Accessor property "${fieldName}" is not allowed`);
+  }
+  const value = desc.value;
   if (value === undefined) return undefined;
   if (typeof value !== 'boolean') {
     throw new McpInvalidParamsError(`${fieldName} must be a boolean`);

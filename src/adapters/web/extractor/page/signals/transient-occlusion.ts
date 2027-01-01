@@ -23,9 +23,30 @@ const MAX_RAYS_PER_PAIR = 5;
 const MODAL_OR_MENU_SELECTOR =
   'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="listbox"]';
 
+function isFullscreenFixedScrimElement(
+  el: HTMLElement,
+  vw: number,
+  vh: number,
+  getRect: ExtractorContext['getRect'],
+  getStyle: ExtractorContext['getStyle'],
+): boolean {
+  const st = getStyle(el);
+  if (st.position !== 'fixed') return false;
+  if (st.display === 'none' || st.visibility === 'hidden') return false;
+  const opacity = Number.parseFloat(st.opacity);
+  if (!Number.isFinite(opacity) || opacity < 0.15) return false;
+  const r = getRect(el);
+  if (r.width < vw * 0.9 || r.height < vh * 0.9) return false;
+  const bg = parseCssRgba(st.backgroundColor);
+  if (bg && bg[3] * opacity >= 0.15) return true;
+  const backdrop = (st as CSSStyleDeclaration & { backdropFilter?: string }).backdropFilter;
+  return Boolean(backdrop && backdrop !== 'none');
+}
+
 function hasFullscreenModalScrim(
   ctx: ExtractorContext,
   sample: SampleResult,
+  visibility: VisibilityResult,
 ): boolean {
   const { vw, vh, getRect, getStyle } = ctx;
   const modalEls = sample.select(MODAL_OR_MENU_SELECTOR, 16);
@@ -39,19 +60,47 @@ function hasFullscreenModalScrim(
     const r = getRect(el);
     if (r.width >= 40 && r.height >= 40) return true;
   }
-  const scanCap = Math.min(sample.signalNodes.length, 200);
-  for (let i = 0; i < scanCap; i++) {
-    const el = sample.signalNodes[i];
-    const st = getStyle(el);
-    if (st.position !== 'fixed') continue;
-    if (st.display === 'none' || st.visibility === 'hidden') continue;
-    const opacity = Number.parseFloat(st.opacity);
-    if (!Number.isFinite(opacity) || opacity < 0.15) continue;
-    const r = getRect(el);
-    if (r.width >= vw * 0.9 && r.height >= vh * 0.9) {
-      const bg = parseCssRgba(st.backgroundColor);
-      if (bg && bg[3] * opacity >= 0.15) return true;
+
+  // O(1) 5-point viewport piercing: finds any fullscreen fixed scrim regardless of how many
+  // small non-scrim elements precede it in DOM order.
+  if (typeof document.elementsFromPoint === 'function') {
+    const probePoints: ReadonlyArray<readonly [number, number]> = [
+      [vw * 0.5, vh * 0.5],
+      [vw * 0.25, vh * 0.25],
+      [vw * 0.75, vh * 0.25],
+      [vw * 0.25, vh * 0.75],
+      [vw * 0.75, vh * 0.75],
+    ];
+    const seen = new Set<Element>();
+    for (const [px, py] of probePoints) {
+      const hits = visibility.getHitElementsAt(
+        Math.max(1, Math.min(vw - 1, px)),
+        Math.max(1, Math.min(vh - 1, py)),
+      );
+      for (let i = 0; i < hits.length; i++) {
+        const hit = hits[i];
+        if (seen.has(hit)) continue;
+        seen.add(hit);
+        if (
+          hit instanceof HTMLElement &&
+          isFullscreenFixedScrimElement(hit, vw, vh, getRect, getStyle)
+        ) {
+          return true;
+        }
+      }
     }
+  }
+
+  // Bounded head+tail fallback for pointer-events:none scrims (portals typically append near body end).
+  const nodes = sample.signalNodes;
+  const total = nodes.length;
+  const headCap = Math.min(total, 100);
+  for (let i = 0; i < headCap; i++) {
+    if (isFullscreenFixedScrimElement(nodes[i], vw, vh, getRect, getStyle)) return true;
+  }
+  const tailStart = Math.max(headCap, total - 100);
+  for (let i = tailStart; i < total; i++) {
+    if (isFullscreenFixedScrimElement(nodes[i], vw, vh, getRect, getStyle)) return true;
   }
   return false;
 }
@@ -197,7 +246,7 @@ export function collectTransientChromeOcclusions(
     };
   });
 
-  if (banners.length === 0 || hasFullscreenModalScrim(ctx, sample)) {
+  if (banners.length === 0 || hasFullscreenModalScrim(ctx, sample, visibility)) {
     return { transientBanners, transientChromeOcclusions: [] };
   }
 

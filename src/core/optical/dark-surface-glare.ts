@@ -90,6 +90,16 @@ function isEligibleSmallDecorativeIconSlot(
   }
 
   const r = atom.visualRect ?? atom.rect;
+  if (
+    !Number.isFinite(r.left) ||
+    !Number.isFinite(r.top) ||
+    !Number.isFinite(r.right) ||
+    !Number.isFinite(r.bottom) ||
+    !Number.isFinite(r.width) ||
+    !Number.isFinite(r.height)
+  ) {
+    return false;
+  }
   if (r.width < 16 || r.height < 16 || r.width > 72 || r.height > 72) return false;
   if (r.left < 0 || r.top < 0 || r.right > viewport.width || r.bottom > viewport.height) {
     return false;
@@ -103,15 +113,6 @@ function boxIoU(a: BoxRect, b: BoxRect): number {
   const ia = inter.width * inter.height;
   const ua = a.width * a.height + b.width * b.height - ia;
   return ua > 0 ? ia / ua : 0;
-}
-
-function isBrightLowSat(r: number, g: number, b: number): boolean {
-  const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
-  if (maxC < 220) return false;
-  const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
-  if ((maxC - minC) * 100 > maxC * 14) return false;
-  if (minC >= 222) return true;
-  return fastLuminance(r, g, b) >= 0.72;
 }
 
 function isQrOrBarcodePattern(
@@ -220,6 +221,26 @@ export function analyzeDarkSurfaceGlare(
   input: AnalyzeDarkSurfaceGlareInput,
 ): DarkSurfaceGlareResult {
   const { screenshot, atoms, viewport, scaleFactor, occlusionIndex } = input;
+  if (
+    typeof scaleFactor !== 'number' ||
+    !Number.isFinite(scaleFactor) ||
+    scaleFactor <= 0 ||
+    !Number.isFinite(viewport.width) ||
+    viewport.width <= 0 ||
+    !Number.isFinite(viewport.height) ||
+    viewport.height <= 0
+  ) {
+    return {
+      state: 'skipped',
+      skipReason: 'invalid-scale-factor',
+      canvasDominantLuminance: 1,
+      canvasDarkRatio: 0,
+      roisEvaluated: 0,
+      roisTruncated: 0,
+      totalPixelsProcessed: 0,
+      patches: [],
+    };
+  }
   if (!screenshot) {
     return {
       state: 'skipped',
@@ -318,7 +339,7 @@ export function analyzeDarkSurfaceGlare(
 
     // 1. Build 2D binary integral image + natural-photo color check in single O(w*h) scan
     const stride = w + 1;
-    integral.fill(0, 0, (h + 1) * stride);
+    integral.fill(0, 0, stride);
     let brightCount = 0;
     let colorfulOrMidtone = 0;
     let borderBright = 0;
@@ -330,22 +351,28 @@ export function analyzeDarkSurfaceGlare(
       const py = y0 + ly;
       const prevRowOff = ly * stride;
       const curRowOff = (ly + 1) * stride;
+      integral[curRowOff] = 0;
       const onVertBorder = ly < borderMargin || ly >= h - borderMargin;
-      for (let lx = 0; lx < w; lx++) {
-        const idx = (py * imgW + (x0 + lx)) * 4;
+      let idx = (py * imgW + x0) * 4;
+      for (let lx = 0; lx < w; lx++, idx += 4) {
         const r = data[idx];
         const g = data[idx + 1];
         const b = data[idx + 2];
-        const isBright = isBrightLowSat(r, g, b);
+        const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+        const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+        const diff = maxC - minC;
+        const isBright =
+          maxC >= 220 &&
+          diff * 100 <= maxC * 14 &&
+          (minC >= 222 || fastLuminance(r, g, b) >= 0.72);
         if (isBright) {
           brightCount++;
           rowSum++;
-        } else {
-          const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
-          const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
-          const sat = maxC > 0 ? (maxC - minC) / maxC : 0;
+        } else if (diff * 100 > maxC * 22) {
+          colorfulOrMidtone++;
+        } else if (maxC > 100) {
           const lum = fastLuminance(r, g, b);
-          if (sat > 0.22 || (lum > 0.14 && lum < 0.7)) colorfulOrMidtone++;
+          if (lum > 0.14 && lum < 0.7) colorfulOrMidtone++;
         }
         if (onVertBorder || lx < borderMargin || lx >= w - borderMargin) {
           borderTotal++;
@@ -369,80 +396,91 @@ export function analyzeDarkSurfaceGlare(
     if (!isOuterRingDark(data, imgW, imgH, x0, y0, w, h, outerRingOffset)) continue;
 
     // 2. O(1)-per-pixel square morphological erosion via 2D integral image
-    eroded.fill(0, 0, roiPixels);
     const yStart = erosionRadiusPx;
     const yEnd = h - erosionRadiusPx;
     const xStart = erosionRadiusPx;
     const xEnd = w - erosionRadiusPx;
-    let erodedTotal = 0;
+    const interiorPixels = (yEnd - yStart) * (xEnd - xStart);
+    const minCorePx = Math.ceil(MIN_GLARE_ERODED_CORE_AREA_LOGICAL_SQ * scaleFactor * scaleFactor);
+    if (interiorPixels < minCorePx) continue;
 
-    for (let ly = yStart; ly < yEnd; ly++) {
-      const topRow = (ly - erosionRadiusPx) * stride;
-      const botRow = (ly + erosionRadiusPx + 1) * stride;
-      const outRow = ly * w;
-      for (let lx = xStart; lx < xEnd; lx++) {
-        const leftCol = lx - erosionRadiusPx;
-        const rightCol = lx + erosionRadiusPx + 1;
-        const sum =
-          integral[botRow + rightCol] -
-          integral[topRow + rightCol] -
-          integral[botRow + leftCol] +
-          integral[topRow + leftCol];
-        if (sum === kernelNeed) {
-          eroded[outRow + lx] = 1;
-          erodedTotal++;
+    let maxComponentPx = 0;
+    if (brightCount === roiPixels) {
+      // Every pixel in the ROI is bright-low-sat -> entire interior passes erosion as 1 component.
+      maxComponentPx = interiorPixels;
+    } else {
+      eroded.fill(0, 0, roiPixels);
+      let erodedTotal = 0;
+
+      for (let ly = yStart; ly < yEnd; ly++) {
+        const topRow = (ly - erosionRadiusPx) * stride;
+        const botRow = (ly + erosionRadiusPx + 1) * stride;
+        const outRow = ly * w;
+        for (let lx = xStart; lx < xEnd; lx++) {
+          const leftCol = lx - erosionRadiusPx;
+          const rightCol = lx + erosionRadiusPx + 1;
+          const sum =
+            integral[botRow + rightCol] -
+            integral[topRow + rightCol] -
+            integral[botRow + leftCol] +
+            integral[topRow + leftCol];
+          if (sum === kernelNeed) {
+            eroded[outRow + lx] = 1;
+            erodedTotal++;
+          }
         }
       }
-    }
 
-    const minCorePx = Math.ceil(MIN_GLARE_ERODED_CORE_AREA_LOGICAL_SQ * scaleFactor * scaleFactor);
-    if (erodedTotal < minCorePx) continue;
-
-    // 3. 4-connected BFS with pre-allocated Uint32Array queue (mark visited on enqueue)
-    visited.fill(0, 0, roiPixels);
-    let maxComponentPx = 0;
-    for (let ly = yStart; ly < yEnd; ly++) {
-      const rowOff = ly * w;
-      for (let lx = xStart; lx < xEnd; lx++) {
-        const startPos = rowOff + lx;
-        if (eroded[startPos] === 0 || visited[startPos] !== 0) continue;
-        let head = 0;
-        let tail = 0;
-        visited[startPos] = 1;
-        queue[tail++] = startPos;
-        while (head < tail) {
-          const pos = queue[head++];
-          const cx = pos % w;
-          if (cx > 0) {
-            const n = pos - 1;
-            if (eroded[n] === 1 && visited[n] === 0) {
-              visited[n] = 1;
-              queue[tail++] = n;
+      if (erodedTotal < minCorePx) continue;
+      if (erodedTotal === interiorPixels) {
+        maxComponentPx = erodedTotal;
+      } else {
+        // 3. 4-connected BFS with pre-allocated Uint32Array queue (mark visited on enqueue)
+        visited.fill(0, 0, roiPixels);
+        for (let ly = yStart; ly < yEnd; ly++) {
+          const rowOff = ly * w;
+          for (let lx = xStart; lx < xEnd; lx++) {
+            const startPos = rowOff + lx;
+            if (eroded[startPos] === 0 || visited[startPos] !== 0) continue;
+            let head = 0;
+            let tail = 0;
+            visited[startPos] = 1;
+            queue[tail++] = startPos;
+            while (head < tail) {
+              const pos = queue[head++];
+              const cx = pos % w;
+              if (cx > 0) {
+                const n = pos - 1;
+                if (eroded[n] === 1 && visited[n] === 0) {
+                  visited[n] = 1;
+                  queue[tail++] = n;
+                }
+              }
+              if (cx + 1 < w) {
+                const n = pos + 1;
+                if (eroded[n] === 1 && visited[n] === 0) {
+                  visited[n] = 1;
+                  queue[tail++] = n;
+                }
+              }
+              if (pos >= w) {
+                const n = pos - w;
+                if (eroded[n] === 1 && visited[n] === 0) {
+                  visited[n] = 1;
+                  queue[tail++] = n;
+                }
+              }
+              if (pos + w < roiPixels) {
+                const n = pos + w;
+                if (eroded[n] === 1 && visited[n] === 0) {
+                  visited[n] = 1;
+                  queue[tail++] = n;
+                }
+              }
             }
-          }
-          if (cx + 1 < w) {
-            const n = pos + 1;
-            if (eroded[n] === 1 && visited[n] === 0) {
-              visited[n] = 1;
-              queue[tail++] = n;
-            }
-          }
-          if (pos >= w) {
-            const n = pos - w;
-            if (eroded[n] === 1 && visited[n] === 0) {
-              visited[n] = 1;
-              queue[tail++] = n;
-            }
-          }
-          if (pos + w < roiPixels) {
-            const n = pos + w;
-            if (eroded[n] === 1 && visited[n] === 0) {
-              visited[n] = 1;
-              queue[tail++] = n;
-            }
+            if (tail > maxComponentPx) maxComponentPx = tail;
           }
         }
-        if (tail > maxComponentPx) maxComponentPx = tail;
       }
     }
 

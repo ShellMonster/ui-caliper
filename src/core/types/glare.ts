@@ -12,6 +12,7 @@ export interface DarkSurfaceGlarePatch {
 
 export type DarkSurfaceGlareSkipReason =
   | 'missing-screenshot'
+  | 'invalid-scale-factor'
   | 'not-dark-canvas'
   | 'no-eligible-icon-slots';
 

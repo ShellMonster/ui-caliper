@@ -369,10 +369,8 @@ describe('Android control state recognition — GAP-4: independently clickable I
     expect(parsed.atoms.map((a) => a.text)).toEqual([
       'Min 12dp',
       'Accessible 48dp',
-      undefined, // nameless clickable 20dp ImageView is now retained with accessibleNameState: 'empty'
       'Small ImageButton',
     ]);
-    expect(parsed.atoms[2]?.accessibleNameState).toBe('empty');
 
     const { findings } = analyzeAtomsAndOptical({ ...parsed, platform: 'android' });
     expect(findings.filter((f) => f.rule === 'touch-target-too-small').map((f) => ({
@@ -380,7 +378,6 @@ describe('Android control state recognition — GAP-4: independently clickable I
       layoutSize: Math.min(f.subject.rect.width, f.subject.rect.height),
     }))).toEqual([
       { text: 'Min 12dp', layoutSize: 12 },
-      { text: undefined, layoutSize: 20 },
       { text: 'Small ImageButton', layoutSize: 20 },
     ]);
   });

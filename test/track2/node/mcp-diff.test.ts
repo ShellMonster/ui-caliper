@@ -178,7 +178,8 @@ function makeView(options: {
 describe('MCP layout_probe_diff — schema & security boundaries', () => {
   it('enforces exact contract schema and rejects dangerous/disallowed scan parameters', () => {
     expect(MCP_DIFF_TOOL_SCHEMA.name).toBe('layout_probe_diff');
-    expect(MCP_DIFF_TOOL_SCHEMA.inputSchema.required).toEqual(['beforeReportJsonPath', 'scan']);
+    expect(MCP_DIFF_TOOL_SCHEMA.inputSchema.required).toEqual(['beforeReportJsonPath']);
+    expect(MCP_DIFF_TOOL_SCHEMA.inputSchema.oneOf).toHaveLength(2);
 
     const ok = parseMcpDiffParams({
       beforeReportJsonPath: '/tmp/before.json',

@@ -41,6 +41,8 @@ export interface AndroidParseResult {
   readonly density: number;
   readonly packageName?: string;
   readonly atoms: VisualAtom[];
+  /** Sidecar nameless clickable icon targets for L1 `icon-control-accessible-name` only (never enters VisualAtom[] / L0). */
+  readonly unlabeledIconTargets?: readonly VisualAtom[];
   readonly typographySamples?: readonly TypographySample[];
   readonly typographyTruncated?: boolean;
   readonly pageMeta?: PageDomMeta;

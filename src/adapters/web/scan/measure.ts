@@ -13,7 +13,7 @@ import { normalizeReportLang } from '../../../core/i18n.js';
 import { validateAdvisoryProfileOption } from '../../../core/options-validation.js';
 import { analyzeAtomsAndOptical } from '../../../core/pipeline.js';
 import { mergeL1GuidelineReferences } from '../../../core/pipeline/assemble.js';
-import { MAX_PNG_DIMENSION, MAX_PNG_PIXELS } from '../../../core/png-codec.js';
+import { MAX_PNG_DIMENSION, MAX_PNG_PIXELS, type PixelImage } from '../../../core/png-codec.js';
 import type { RailGridAnalysis } from '../../../core/types/analysis.js';
 import type { ViewportPreset } from '../../../core/types/base.js';
 import type { BoxRect } from '../../../core/types/bounds.js';
@@ -106,6 +106,8 @@ export interface MeasureEnhancedMeta {
    * clean optical screenshot capture, baseline analysis, and baseline redline/crop screenshots.
    */
   readonly runAfterBaselineCapture?: () => Promise<PostBaselineDynamicResult | undefined>;
+  /** Optional read-only hook invoked before the decoded baseline screenshot buffer is released. */
+  readonly onBaselineDecodedFrame?: (decodedScreenshot: PixelImage, scaleFactor: number) => void;
 }
 
 export async function extractView(
@@ -500,6 +502,10 @@ export async function measureView(
     });
     pixelFallback = fbRes.pixelFallback;
     unscorableReason = fbRes.unscorableReason;
+  }
+
+  if (decodedScreenshot && enhanced?.onBaselineDecodedFrame) {
+    enhanced.onBaselineDecodedFrame(decodedScreenshot, scaleFactor);
   }
 
   // Release full-frame decoded pixel buffer before running baseline screenshots or dynamic probes.

@@ -17,6 +17,40 @@ function hasNonEmptyText(raw: string | null | undefined): boolean {
   return typeof raw === 'string' && raw.replace(/\s+/g, ' ').trim().length > 0;
 }
 
+function isAriaHiddenWithin(node: Element, root: Element): boolean {
+  let cur: Element | null = node;
+  let hops = 0;
+  while (cur && hops < 16) {
+    if (cur.getAttribute('aria-hidden') === 'true') return true;
+    if (cur === root) break;
+    cur = cur.parentElement;
+    hops++;
+  }
+  return false;
+}
+
+function hasNonEmptyReferencedName(refEl: Element): boolean {
+  if (hasNonEmptyText(refEl.getAttribute('aria-label'))) return true;
+  if (hasNonEmptyText(refEl.textContent)) return true;
+  const imgs = refEl.querySelectorAll('img[alt]');
+  for (let i = 0; i < Math.min(imgs.length, MAX_DESCENDANT_MEDIA_SCAN); i++) {
+    if (isAriaHiddenWithin(imgs[i], refEl)) continue;
+    if (hasNonEmptyText(imgs[i].getAttribute('alt'))) return true;
+  }
+  const svgs = refEl.querySelectorAll('svg');
+  for (let i = 0; i < Math.min(svgs.length, MAX_DESCENDANT_MEDIA_SCAN); i++) {
+    const svg = svgs[i];
+    if (isAriaHiddenWithin(svg, refEl)) continue;
+    if (hasNonEmptyText(svg.getAttribute('aria-label'))) return true;
+    const svgTitle = svg.querySelector('title');
+    if (svgTitle && !isAriaHiddenWithin(svgTitle, refEl) && hasNonEmptyText(svgTitle.textContent)) {
+      return true;
+    }
+  }
+  if (hasNonEmptyText(refEl.getAttribute('title'))) return true;
+  return false;
+}
+
 /**
  * Verifies that an icon-only control actually renders a graphic/icon primitive
  * (`<svg>`, `<img>`, `<canvas>`, `<picture>`, CSS `background-image`, or painted pseudo-element)
@@ -65,14 +99,15 @@ export function resolveAccessibleNameState(
   if (role === 'presentation' || role === 'none') return 'unknown';
   if (el.closest('[inert]')) return 'unknown';
 
-  // 1. aria-labelledby (explicitly traverses referenced hidden/display:none nodes per W3C AccName)
+  // 1. aria-labelledby (traverses referenced hidden/display:none nodes per W3C AccName;
+  // falls through to aria-label & subsequent steps if the combined referenced name trims empty)
   const labelledBy = el.getAttribute('aria-labelledby');
   if (labelledBy && labelledBy.trim().length > 0) {
     const root = getQueryRoot(el);
     const ids = labelledBy.trim().split(/\s+/).slice(0, MAX_LABELLED_BY_IDS);
     for (let i = 0; i < ids.length; i++) {
       const refEl = root.getElementById(ids[i]);
-      if (refEl && hasNonEmptyText(refEl.textContent)) {
+      if (refEl && hasNonEmptyReferencedName(refEl)) {
         return 'present';
       }
     }
@@ -106,19 +141,23 @@ export function resolveAccessibleNameState(
     }
   }
 
-  // 5a. Descendant <img alt>
+  // 5a. Descendant <img alt> (excluding aria-hidden="true" subtrees per W3C AccName / Chromium AX)
   const imgs = el.querySelectorAll('img[alt]');
   for (let i = 0; i < Math.min(imgs.length, MAX_DESCENDANT_MEDIA_SCAN); i++) {
+    if (isAriaHiddenWithin(imgs[i], el)) continue;
     if (hasNonEmptyText(imgs[i].getAttribute('alt'))) return 'present';
   }
 
-  // 5b. Descendant <svg><title> or <svg aria-label>
+  // 5b. Descendant <svg><title> or <svg aria-label> (excluding aria-hidden="true" subtrees)
   const svgs = el.querySelectorAll('svg');
   for (let i = 0; i < Math.min(svgs.length, MAX_DESCENDANT_MEDIA_SCAN); i++) {
     const svg = svgs[i];
+    if (isAriaHiddenWithin(svg, el)) continue;
     if (hasNonEmptyText(svg.getAttribute('aria-label'))) return 'present';
     const svgTitle = svg.querySelector('title');
-    if (svgTitle && hasNonEmptyText(svgTitle.textContent)) return 'present';
+    if (svgTitle && !isAriaHiddenWithin(svgTitle, el) && hasNonEmptyText(svgTitle.textContent)) {
+      return 'present';
+    }
   }
 
   // 6. Fallback `title` attribute

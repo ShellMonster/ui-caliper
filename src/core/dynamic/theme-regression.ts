@@ -17,6 +17,31 @@ export const MIN_CONTRAST_REGRESSION_DROP = 1.2;
 export const FROZEN_LIGHT_SURFACE_MIN_LUMINANCE = 0.7;
 export const FROZEN_SURFACE_MAX_RGB_DELTA = 15;
 
+/**
+ * Single source of truth for cross-context & live-switch stable target identity.
+ * Ensures cold light (`A`), live dark (`B`), restored light (`A'`), and independent
+ * cold dark (`C`) produce identical keys for the same element regardless of whether
+ * a per-page `sweepSessionId` (`domNodeId`) was attached.
+ */
+export function resolveThemeTargetStableKey(
+  atom: Readonly<{
+    readonly testId?: string;
+    readonly selector?: string;
+    readonly domNodeId?: string;
+  }>,
+): string {
+  if (typeof atom.testId === 'string' && atom.testId.trim().length > 0) {
+    return `testId:${atom.testId.trim()}`;
+  }
+  if (typeof atom.selector === 'string' && atom.selector.trim().length > 0) {
+    return `sel:${atom.selector.trim()}`;
+  }
+  if (typeof atom.domNodeId === 'string' && atom.domNodeId.trim().length > 0) {
+    return `dom:${atom.domNodeId.trim()}`;
+  }
+  return 'sel:unknown';
+}
+
 export type RgbTriplet = readonly [number, number, number];
 
 export interface ThemeStateTargetSummary {

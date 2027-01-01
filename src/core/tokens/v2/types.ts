@@ -95,6 +95,7 @@ export type ConventionMetric =
   | 'maxTextLines'
   | 'safeAreaCoverage'
   | 'darkSurfaceLuminance'
+  | 'darkSurfaceWhitePatch'
   | 'equalWidth';
 
 export interface ConventionViolation {

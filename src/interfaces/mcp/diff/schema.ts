@@ -95,7 +95,18 @@ export const MCP_DIFF_TOOL_SCHEMA = {
   inputSchema: {
     type: 'object',
     additionalProperties: false,
-    required: ['beforeReportJsonPath', 'scan'],
+    required: ['beforeReportJsonPath'],
+    oneOf: [
+      {
+        required: ['scan'],
+        not: { required: ['afterReportJsonPath'] },
+      },
+      {
+        properties: { mode: { const: 'cross-state' } },
+        required: ['mode', 'afterReportJsonPath'],
+        not: { required: ['scan'] },
+      },
+    ],
     properties: {
       mode: {
         type: 'string',
@@ -263,28 +274,34 @@ export function parseMcpDiffParams(rawArgs: unknown): ParsedMcpDiffParams {
 
   if (mode === 'regression' || rawScanProp !== undefined) {
     rawScan = requireRecord(rawScanProp, 'scan');
+    const cleanScan: Record<string, unknown> = {};
     for (const key of Object.getOwnPropertyNames(rawScan)) {
-      readOwnData(rawScan, key);
+      const val = readOwnData<unknown>(rawScan, key);
       if (!SAFE_WEB_SCAN_ALLOWED_KEYS.has(key)) {
         throw new McpInvalidParamsError(
           `Unsupported or disallowed parameter "scan.${key}" for layout_probe_diff`,
         );
       }
+      cleanScan[key] = val;
     }
 
-    if (!Array.isArray(rawScan.urls) || rawScan.urls.length === 0) {
+    const rawUrls = cleanScan.urls;
+    if (!Array.isArray(rawUrls) || rawUrls.length === 0) {
       throw new McpInvalidParamsError('scan.urls must be a non-empty string array');
     }
-    urls = rawScan.urls.map((u, idx) => {
+    urls = [];
+    for (let idx = 0; idx < rawUrls.length; idx++) {
+      const u = readOwnData<unknown>(rawUrls as unknown as Record<string, unknown>, String(idx));
       if (typeof u !== 'string' || !u.trim()) {
         throw new McpInvalidParamsError(`scan.urls[${idx}] must be a non-empty string`);
       }
-      return u;
-    });
+      urls.push(u);
+    }
+    cleanScan.urls = urls;
 
     standards = withInvalidParams(() => {
-      const guidelines = readOwnData<unknown>(rawScan!, 'guidelines');
-      const layoutSpec = readOwnData<unknown>(rawScan!, 'layoutSpec');
+      const guidelines = cleanScan.guidelines;
+      const layoutSpec = cleanScan.layoutSpec;
       if (guidelines !== undefined) validateGuidelineProfile(guidelines);
       const parsedSpec = layoutSpec !== undefined ? parseLayoutSpec(layoutSpec) : undefined;
       return {
@@ -293,8 +310,8 @@ export function parseMcpDiffParams(rawArgs: unknown): ParsedMcpDiffParams {
       };
     });
 
-    scanLang = withInvalidParams(() => parseLanguage(readOwnData<unknown>(rawScan!, 'lang'), 'scan.lang'));
-    scan = parseMcpSafeWebScanInput({ ...rawScan, lang: scanLang ?? topLang });
+    scanLang = withInvalidParams(() => parseLanguage(cleanScan.lang, 'scan.lang'));
+    scan = parseMcpSafeWebScanInput({ ...cleanScan, lang: scanLang ?? topLang });
     if (!isRecord(rawScan)) {
       throw new McpInvalidParamsError('scan must be an object');
     }

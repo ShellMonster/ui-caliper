@@ -196,6 +196,7 @@ export function evaluateIconAccessibleNames(
   viewport: BoxRect,
   unit: CoordUnit,
   lang: ReportLang,
+  extraIconTargets?: readonly VisualAtom[],
 ): { readonly skipReason: string } | { readonly items: GuidelineItem[]; readonly truncated: number } {
   const rule = GUIDELINE_CATALOG['icon-control-accessible-name'];
   const { platform: _p, profile: _pr, message, exceptions, ...meta } = rule;
@@ -203,8 +204,14 @@ export function evaluateIconAccessibleNames(
   let truncated = 0;
   let evaluated = 0;
   let unknownCount = 0;
+  const seenIds = new Set<string>();
 
-  for (const atom of atoms) {
+  const candidates =
+    extraIconTargets && extraIconTargets.length > 0 ? [...atoms, ...extraIconTargets] : atoms;
+
+  for (const atom of candidates) {
+    if (seenIds.has(atom.id)) continue;
+    seenIds.add(atom.id);
     if (atom.kind !== 'control') continue;
     if (atom.isGraphicControl !== true && atom.controlTag !== 'icon-button') continue;
     if (atom.isDisabled || atom.isUnpaintedOverlay || atom.isBrandLogo) continue;

@@ -11,12 +11,14 @@ import {
 } from './nearest.js';
 import { evaluateControlHeightsRule } from './evaluate-control-heights.js';
 import {
-  evaluateDarkSurfaceSlotRules,
-  evaluateEdgeToEdgeSurfaceRules,
-  evaluateEqualWidthGroupRules,
   evaluateMaxTextLinesRules,
   evaluateSiblingSpacingRules,
 } from './evaluate-conventions.js';
+import {
+  evaluateDarkSurfaceSlotRules,
+  evaluateEdgeToEdgeSurfaceRules,
+  evaluateEqualWidthGroupRules,
+} from './evaluate-surface-conventions.js';
 import { buildPassedSpecProofs, type PassedProofCandidate } from './proofs.js';
 import {
   physicalToLogicalActionBarSlot,

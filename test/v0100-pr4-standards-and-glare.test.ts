@@ -106,7 +106,9 @@ describe('PR 4 Module 4a — L1 icon-control-accessible-name across Android / iO
   </node>
 </hierarchy>`;
     const parsed = parseAndroidUiAutomatorXml(xml, { density: 3, screenWidthPx: 1080, screenHeightPx: 2400 });
-    const nameless = parsed.atoms.find((a) => a.testId === 'com.demo.app:id/icon_nameless');
+    // Nameless clickable ImageView stays OUT of VisualAtom[] (zero L0 finding / gridScore regression)
+    expect(parsed.atoms.find((a) => a.testId === 'com.demo.app:id/icon_nameless')).toBeUndefined();
+    const nameless = parsed.unlabeledIconTargets?.find((a) => a.testId === 'com.demo.app:id/icon_nameless');
     const named = parsed.atoms.find((a) => a.testId === 'com.demo.app:id/icon_named');
     expect(nameless).toBeDefined();
     expect(nameless?.controlTag).toBe('icon-button');
@@ -116,6 +118,7 @@ describe('PR 4 Module 4a — L1 icon-control-accessible-name across Android / iO
 
     const analysis = analyzeAtomsAndOptical({
       atoms: parsed.atoms,
+      unlabeledIconTargets: parsed.unlabeledIconTargets,
       viewport: parsed.viewport,
       platform: 'android',
       unit: 'dp',

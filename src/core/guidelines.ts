@@ -65,6 +65,7 @@ interface Context {
   readonly layoutMargins?: LayoutMargins;
   readonly webTargets?: readonly VisualAtom[];
   readonly webTargetsTruncated?: boolean;
+  readonly unlabeledIconTargets?: readonly VisualAtom[];
   readonly typographySamples?: readonly TypographySample[];
   readonly typographyTruncated?: boolean;
   readonly atoms: readonly VisualAtom[];
@@ -596,11 +597,18 @@ function evaluateGuidelines(ctx: Context, requested: Exclude<GuidelineProfile, '
       (a) =>
         (a.isGraphicControl === true || a.controlTag === 'icon-button') &&
         a.accessibleNameState !== undefined,
-    )
+    ) ||
+    (ctx.unlabeledIconTargets !== undefined && ctx.unlabeledIconTargets.length > 0)
   ) {
     add(
       'icon-control-accessible-name',
-      evaluateIconAccessibleNames(ctx.atoms, viewport, ctx.unit, ctx.lang),
+      evaluateIconAccessibleNames(
+        ctx.atoms,
+        viewport,
+        ctx.unit,
+        ctx.lang,
+        ctx.unlabeledIconTargets,
+      ),
     );
   }
   const reason = ruleSkips.find(s => s.skipReason === 'missing-measured-hit-rect') ?? ruleSkips[0];

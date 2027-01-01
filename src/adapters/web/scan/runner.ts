@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { BrowserContext } from 'playwright';
+import { mergeDynamicComparisonResults } from '../../../core/dynamic/compare.js';
+import type { ThemeStateSnapshot } from '../../../core/dynamic/theme-regression.js';
 import { normalizeReportLang, pickLang } from '../../../core/i18n.js';
 import { validatePopoverLayerRuleOptions } from '../../../core/layer-rules.js';
 import {
@@ -35,6 +37,11 @@ import {
   validateDynamicDispatchPlan,
 } from '../dynamic/dispatch.js';
 import type { FocusProbeTarget } from '../dynamic/focus.js';
+import {
+  buildThemeStateSnapshotFromFrame,
+  refineThemeSwitchWithColdDark,
+  type ThemeSwitchProbeRunResult,
+} from '../dynamic/theme-switch.js';
 import type { DomExtractOptions } from '../extractor/wire/types.js';
 import { evalLayerProbe } from '../layer-probe/invoke.js';
 import type { DiscoveredInitialOverlay } from '../layer-probe/types.js';
@@ -217,10 +224,16 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
   try {
     const pool = createSessionPool();
     const scanId = randomUUID();
+    const themeSwitchLightRuns = new Map<
+      string,
+      { readonly groupIdx: number; readonly run: ThemeSwitchProbeRunResult }
+    >();
+    const themeSwitchColdDarkSnapshots = new Map<string, ThemeStateSnapshot>();
 
     const scanGroup = async (group: PlannedTargetGroup, groupIdx: number): Promise<ScanView[]> => {
       const { url, viewport: vp, mobileEmulation: mobile, folds: plannedFoldEntries } = group;
       const scheme = options.colorScheme !== undefined ? group.scheme : undefined;
+      const themePairKey = `${url}\0${vp.id}\0${mobile ? 'm' : 'd'}`;
       const plannedFolds = plannedFoldEntries.length;
       const fold0ChildLayers = Math.max(0, (plannedFoldEntries[0]?.layerSlots ?? 1) - 1);
       const targetOrigin = parseTargetOrigin(url);
@@ -406,6 +419,26 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
                   planned: totalPlannedObservations,
                   hasConsentWall: consent.detected && !consent.dismissed,
                   extraOpticalOcclusions: consent.isolationRects,
+                  ...(options.themeSwitchProbe === true &&
+                  options.colorScheme === 'both' &&
+                  scheme === 'dark' &&
+                  foldIndex === 0
+                    ? {
+                        onBaselineDecodedFrame: (decoded, effectiveScale) => {
+                          themeSwitchColdDarkSnapshots.set(
+                            themePairKey,
+                            buildThemeStateSnapshotFromFrame({
+                              scheme: 'dark',
+                              unit: 'px',
+                              atoms: extracted.atoms,
+                              decodedScreenshot: decoded,
+                              scaleFactor: effectiveScale,
+                              lang: resolvedLang,
+                            }),
+                          );
+                        },
+                      }
+                    : {}),
                   ...(shouldRunDynamicProbes
                     ? {
                         runAfterBaselineCapture: async () => {
@@ -434,6 +467,10 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
                                     scaleFactor: 2,
                                     initialScheme: scheme ?? 'light',
                                     viewport: extracted.viewport,
+                                    ...(options.colorScheme === 'both' &&
+                                    themeSwitchColdDarkSnapshots.has(themePairKey)
+                                      ? { coldDarkSnapshot: themeSwitchColdDarkSnapshots.get(themePairKey) }
+                                      : {}),
                                   },
                                 }
                               : {}),
@@ -446,6 +483,16 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
                                 }
                               : {}),
                           });
+                          if (
+                            options.colorScheme === 'both' &&
+                            scheme === 'light' &&
+                            dynamicRes.themeSwitch
+                          ) {
+                            themeSwitchLightRuns.set(themePairKey, {
+                              groupIdx,
+                              run: dynamicRes.themeSwitch,
+                            });
+                          }
                           return {
                             focusEvaluations: dynamicRes.focus?.evaluations,
                             focusReferences: dynamicRes.focus?.referenceItems,
@@ -696,6 +743,19 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
         pump();
       });
     }
+    if (options.themeSwitchProbe === true && options.colorScheme === 'both') {
+      for (const [pairKey, entry] of themeSwitchLightRuns) {
+        const coldDark = themeSwitchColdDarkSnapshots.get(pairKey);
+        const lightViews = resultsByGroup[entry.groupIdx];
+        const base = lightViews?.[0];
+        const refined = coldDark ? refineThemeSwitchWithColdDark(entry.run, coldDark, resolvedLang) : undefined;
+        if (refined && base?.analysis) {
+          const merged = mergeDynamicComparisonResults(base.analysis.comparisons, { themeSwitch: refined });
+          lightViews[0] = { ...base, analysis: { ...base.analysis, ...(merged ? { comparisons: merged } : {}) } };
+        }
+      }
+    }
+
     for (const groupViews of resultsByGroup) {
       if (groupViews) results.push(...groupViews);
     }

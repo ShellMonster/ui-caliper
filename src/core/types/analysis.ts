@@ -45,6 +45,8 @@ export interface CaptureSnapshot {
   readonly typographySamples?: readonly TypographySample[];
   /** True when typography sampling exceeded MAX_TYPOGRAPHY_SAMPLES or traversal budget. */
   readonly typographyTruncated?: boolean;
+  /** Sidecar nameless clickable icon targets evaluated only by L1 `icon-control-accessible-name` (never enters VisualAtom[] / L0). */
+  readonly unlabeledIconTargets?: readonly VisualAtom[];
 }
 
 export interface RailGridAnalysis extends RailGridResult {

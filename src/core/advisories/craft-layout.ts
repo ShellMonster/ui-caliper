@@ -29,6 +29,25 @@ function hasSeparatorBetween(a: BoxRect, b: BoxRect, separators: readonly BoxRec
   return false;
 }
 
+function hasHeadingBetween(a: BoxRect, b: BoxRect, headings: readonly BoxRect[]): boolean {
+  for (const h of headings) {
+    if (h.midY >= a.bottom - 1 && h.midY <= b.top + 1) {
+      const ox = Math.min(Math.max(a.right, b.right), h.right) - Math.max(Math.min(a.left, b.left), h.left);
+      if (ox >= 16) return true;
+    }
+  }
+  return false;
+}
+
+function isHeadingSampleRole(role: string): boolean {
+  return (
+    role === 'page-title' ||
+    role === 'section-heading' ||
+    role === 'card-title' ||
+    /^h[1-6]$/i.test(role)
+  );
+}
+
 function isBoxedSingleLineSettingControl(atom: VisualAtom): boolean {
   if (atom.kind !== 'control' || atom.isDisabled) return false;
   if (atom.hasDistinctSurface !== true) return false;
@@ -101,15 +120,25 @@ export function evaluateLayoutCraftAdvisories(params: {
   } else if (retainedAtoms.length < MIN_ISOMORPHIC_RHYTHM_ITEMS) {
     skips.push({ id: 'vertical-rhythm-gap-outlier', reason: 'insufficient-isomorphic-items' });
   } else {
+    const headingRects: BoxRect[] = [];
     const byParent = new Map<string, VisualAtom[]>();
     for (const a of retainedAtoms) {
-      if (!a.directParentId || a.isFloatingTool || a.isUnpaintedOverlay || a.kind === 'heading') continue;
       if (a.rect.width <= 0 || a.rect.height <= 0) continue;
+      if (a.kind === 'heading') {
+        headingRects.push(a.rect);
+        continue;
+      }
+      if (!a.directParentId || a.isFloatingTool || a.isUnpaintedOverlay) continue;
       const list = byParent.get(a.directParentId);
       if (list) {
         if (list.length < 64) list.push(a);
       } else {
         byParent.set(a.directParentId, [a]);
+      }
+    }
+    for (const s of typographySamples) {
+      if (!s.isDisabled && isHeadingSampleRole(s.role) && s.rect.width > 0 && s.rect.height > 0) {
+        headingRects.push(s.rect);
       }
     }
 
@@ -145,7 +174,8 @@ export function evaluateLayoutCraftAdvisories(params: {
           !atom.ancestorAtomIds.includes(prev.id) &&
           !prev.ancestorAtomIds.includes(atom.id) &&
           atom.rect.top >= prev.rect.bottom - 0.5 &&
-          !hasSeparatorBetween(prev.rect, atom.rect, separatorRects);
+          !hasSeparatorBetween(prev.rect, atom.rect, separatorRects) &&
+          !hasHeadingBetween(prev.rect, atom.rect, headingRects);
 
         if (sameShape) {
           curRun.push(atom);
@@ -268,28 +298,66 @@ export function evaluateLayoutCraftAdvisories(params: {
       readonly hasSubtitleOrMultiline: boolean;
     }
 
+    // Bucket labels strictly by containerKey and sort by midY for O((N+M) log M) same-container matching.
+    const labelsByContainer = new Map<string, typeof labelRows>();
+    for (const lbl of labelRows) {
+      const bucket = labelsByContainer.get(lbl.containerKey);
+      if (bucket) bucket.push(lbl);
+      else labelsByContainer.set(lbl.containerKey, [lbl]);
+    }
+    for (const bucket of labelsByContainer.values()) {
+      bucket.sort((a, b) => a.rect.midY - b.rect.midY);
+    }
+
+    const lowerBoundMidY = (bucket: readonly (typeof labelRows)[number][], targetY: number): number => {
+      let lo = 0;
+      let hi = bucket.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (bucket[mid].rect.midY < targetY) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo;
+    };
+
     const matchedRows: MatchedSettingsRow[] = [];
     for (const ctrl of boxedControls) {
       if (exemptControlHeightIds.has(ctrl.id)) continue;
+      const ctrlContainerKey =
+        ctrl.directParentId ?? sampleByAtomId.get(ctrl.id)?.groupContainerId ?? ctrl.regionId ?? 'root';
+      const containerLabels = labelsByContainer.get(ctrlContainerKey);
+      if (!containerLabels || containerLabels.length === 0) continue;
+
       const ctrlRect = ctrl.visualRect ?? ctrl.rect;
-      // Find labels horizontally to the left on the same row band
-      const rowLabels = labelRows.filter((lbl) => {
-        if (lbl.rect.right > ctrlRect.left + 8) return false;
-        const vDist = Math.abs(lbl.rect.midY - ctrlRect.midY);
-        return vDist <= Math.max(24, ctrlRect.height * 0.75);
-      });
-      if (rowLabels.length === 0) continue;
-      const hasSubtitleOrMultiline =
-        rowLabels.length > 1 || rowLabels.some((l) => l.lineCount > 1);
-      const primaryLbl = rowLabels.reduce((best, cur) =>
-        Math.abs(cur.rect.midY - ctrlRect.midY) < Math.abs(best.rect.midY - ctrlRect.midY)
-          ? cur
-          : best,
-      );
+      const vBand = Math.max(24, ctrlRect.height * 0.75);
+      const minY = ctrlRect.midY - vBand;
+      const maxY = ctrlRect.midY + vBand;
+      const startIdx = lowerBoundMidY(containerLabels, minY);
+
+      let rowLabelCount = 0;
+      let anyMultiline = false;
+      let primaryLbl: (typeof labelRows)[number] | undefined;
+      let primaryDist = Number.POSITIVE_INFINITY;
+
+      for (let i = startIdx; i < containerLabels.length; i++) {
+        const lbl = containerLabels[i];
+        if (lbl.rect.midY > maxY) break;
+        if (lbl.rect.right > ctrlRect.left + 8) continue;
+        rowLabelCount++;
+        if (lbl.lineCount > 1) anyMultiline = true;
+        const d = Math.abs(lbl.rect.midY - ctrlRect.midY);
+        if (d < primaryDist) {
+          primaryDist = d;
+          primaryLbl = lbl;
+        }
+      }
+
+      if (rowLabelCount === 0 || !primaryLbl) continue;
+      const hasSubtitleOrMultiline = rowLabelCount > 1 || anyMultiline;
       const fs = primaryLbl.fontSize || ctrl.fontSizePx || sampleByAtomId.get(ctrl.id)?.fontSize;
       if (!fs || !Number.isFinite(fs) || fs <= 0) continue;
       matchedRows.push({
-        containerKey: ctrl.directParentId ?? ctrl.regionId ?? primaryLbl.containerKey,
+        containerKey: ctrlContainerKey,
         rowTop: Math.min(primaryLbl.rect.top, ctrlRect.top),
         control: ctrl,
         fontSize: fs,
