@@ -233,7 +233,7 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
     const scanGroup = async (group: PlannedTargetGroup, groupIdx: number): Promise<ScanView[]> => {
       const { url, viewport: vp, mobileEmulation: mobile, folds: plannedFoldEntries } = group;
       const scheme = options.colorScheme !== undefined ? group.scheme : undefined;
-      const themePairKey = `${url}\0${vp.id}\0${mobile ? 'm' : 'd'}`;
+      const themePairKey = `${group.urlIndex}:${group.viewportIndex}:${vp.width}x${vp.height}:${mobile ? 'm' : 'd'}`;
       const plannedFolds = plannedFoldEntries.length;
       const fold0ChildLayers = Math.max(0, (plannedFoldEntries[0]?.layerSlots ?? 1) - 1);
       const targetOrigin = parseTargetOrigin(url);

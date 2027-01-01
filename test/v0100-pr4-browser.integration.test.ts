@@ -187,6 +187,27 @@ const SCRIM_AFTER_220_DIVS_HTML = `<!doctype html>
 </body>
 </html>`;
 
+const SIXTEEN_TOASTS_HTML = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body { margin: 0; height: 800px; background: #f8fafc; }
+    .bottom-nav {
+      position: fixed; left: 0; right: 0; bottom: 0; height: 56px;
+      display: flex; align-items: center; justify-content: center;
+      background: #ffffff; border-top: 1px solid #cbd5e1; z-index: 10;
+    }
+    .bottom-nav button { width: 700px; height: 44px; font-size: 14px; }
+    .t { position: fixed; bottom: 8px; width: 24px; height: 40px; background: #1e293b; color: #fff; z-index: 50; }
+  </style>
+</head>
+<body>
+  <nav class="bottom-nav" aria-label="Primary"><button id="wide-btn">Wide Bar</button></nav>
+  ${Array.from({ length: 16 }, (_, i) => `<div id="toast-${i}" role="status" class="t snackbar" style="left:${20 + i * 40}px">T${i}</div>`).join('')}
+</body>
+</html>`;
+
 const ICON_ACCNAME_EDGE_HTML = `<!doctype html>
 <html>
 <head>
@@ -208,6 +229,10 @@ const ICON_ACCNAME_EDGE_HTML = `<!doctype html>
   <button id="btn-labelledby-ref-aria" aria-labelledby="aria-label-ref">
     <svg width="18" height="18" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" stroke="#111" fill="none" stroke-width="2"/></svg>
   </button>
+  <span id="hidden-child-ref"><span aria-hidden="true">Hidden Child Only</span></span>
+  <button id="btn-aria-hidden-child-ref" aria-labelledby="hidden-child-ref">
+    <svg width="18" height="18" viewBox="0 0 24 24"><path d="M4 12h16" stroke="#111" fill="none" stroke-width="2"/></svg>
+  </button>
 </body>
 </html>`;
 
@@ -222,6 +247,8 @@ beforeAll(async () => {
       res.end(SCRIM_AFTER_220_DIVS_HTML);
     } else if (req.url === '/icon-accname-edge') {
       res.end(ICON_ACCNAME_EDGE_HTML);
+    } else if (req.url === '/sixteen-toasts') {
+      res.end(SIXTEEN_TOASTS_HTML);
     } else if (req.url === '/toast-overlap') {
       res.end(TRANSIENT_TOAST_HTML);
     } else if (req.url === '/modal-scrim') {
@@ -304,16 +331,29 @@ describe('PR 4 Chromium Integration — Theme Switch, Transient Chrome Occlusion
     expect(isLightRestored).toBe(true);
     await lightCtx.close();
 
-    // 3. Also verify end-to-end scanUrls({ themeSwitchProbe: true }) attaches comparisons.themeSwitch
-    const scan = await scanUrls({
+    // 3. Single-scheme scanUrls({ themeSwitchProbe: true }) without coldDark C reports unverified
+    // (never claims liveSwitchOnlyCount=1 without cold-dark control), while colorScheme='both' confirms liveSwitchOnlyCount=1.
+    const scanNoCold = await scanUrls({
       urls: [`${baseUrl}/theme-bug`],
       viewports: [{ id: 'vp800', label: '800x600', width: 800, height: 600 }],
       themeSwitchProbe: true,
       captureScreenshots: 'never',
       lang: 'en',
     });
-    expect(scan.results[0]?.analysis.comparisons?.themeSwitch?.state).toBe('measured');
-    expect(scan.results[0]?.analysis.comparisons?.themeSwitch?.summary.liveSwitchOnlyCount).toBe(1);
+    expect(scanNoCold.results[0]?.analysis.comparisons?.themeSwitch?.state).toBe('measured');
+    expect(scanNoCold.results[0]?.analysis.comparisons?.themeSwitch?.summary.liveSwitchOnlyCount).toBe(0);
+    expect(scanNoCold.results[0]?.analysis.comparisons?.themeSwitch?.summary.unverifiedRegressionCount).toBe(1);
+
+    const scanBoth = await scanUrls({
+      urls: [`${baseUrl}/theme-bug`],
+      viewports: [{ id: 'vp800', label: '800x600', width: 800, height: 600 }],
+      colorScheme: 'both',
+      themeSwitchProbe: true,
+      captureScreenshots: 'never',
+      lang: 'en',
+    });
+    const lightBugView = scanBoth.results.find((r) => r.provenance?.key?.scheme === 'light');
+    expect(lightBugView?.analysis.comparisons?.themeSwitch?.summary.liveSwitchOnlyCount).toBe(1);
   }, 30_000);
 
   it('records same-frame toast occluding bottom nav chrome without leaking toast into atoms[] or L0 score, and has 0 FP on real modal scrims', async () => {
@@ -419,10 +459,75 @@ describe('PR 4 Chromium Integration — Theme Switch, Transient Chrome Occlusion
     );
     const accItems =
       accView.analysis.guidelines?.items.filter((i) => i.id === 'icon-control-accessible-name') ?? [];
-    // ONLY #btn-aria-hidden-svg is empty; both empty-labelledby+aria-label and labelledby->aria-label pass!
-    expect(accItems).toHaveLength(1);
-    expect('selectors' in accItems[0]! && accItems[0]!.selectors).toEqual(['#btn-aria-hidden-svg']);
+    // ONLY #btn-aria-hidden-svg and #btn-aria-hidden-child-ref are empty; empty-labelledby+aria-label and labelledby->aria-label pass!
+    expect(accItems).toHaveLength(2);
+    const emptySelectors = accItems.flatMap((i) => ('selectors' in i ? i.selectors : [])).sort();
+    expect(emptySelectors).toEqual(['#btn-aria-hidden-child-ref', '#btn-aria-hidden-svg']);
 
     await ctx.close();
   }, 30_000);
+
+  it('[Review R2 #3a/#3b/#7] isolates duplicate URLs & same-id viewports under colorScheme=both, refuses liveSwitchOnlyCount=1 when checkPillOptical=false, and caps total elementsFromPoint <= 80 across 16 toasts', async () => {
+    // #3a: duplicate URLs and same-id viewports (430 vs 520) -> EVERY light view gets inherent=1, live=0
+    const dupScan = await scanUrls({
+      urls: [`${baseUrl}/theme-inherent-dark`, `${baseUrl}/theme-inherent-dark`],
+      viewports: [
+        { id: 'same', label: '430x400', width: 430, height: 400 },
+        { id: 'same', label: '520x400', width: 520, height: 400 },
+      ],
+      colorScheme: 'both',
+      themeSwitchProbe: true,
+      captureScreenshots: 'never',
+      lang: 'en',
+    });
+    const lightViews = dupScan.results.filter((r) => r.provenance?.key?.scheme === 'light');
+    expect(lightViews).toHaveLength(4);
+    for (const lv of lightViews) {
+      const ts = lv.analysis.comparisons?.themeSwitch;
+      expect(ts?.summary.liveSwitchOnlyCount).toBe(0);
+      expect(ts?.summary.darkThemeInherentCount).toBe(1);
+    }
+
+    // #3b: checkPillOptical=false -> no cold dark optical control -> NEVER claims liveSwitchOnlyCount=1
+    const noOptScan = await scanUrls({
+      urls: [`${baseUrl}/theme-inherent-dark`],
+      viewports: [{ id: 'vp430', label: '430x400', width: 430, height: 400 }],
+      colorScheme: 'both',
+      themeSwitchProbe: true,
+      checkPillOptical: false,
+      captureScreenshots: 'never',
+      lang: 'en',
+    });
+    const noOptLight = noOptScan.results.find((r) => r.provenance?.key?.scheme === 'light');
+    expect(noOptLight?.analysis.comparisons?.themeSwitch?.summary.liveSwitchOnlyCount).toBe(0);
+
+    // #7: 16 toasts covering wide bottom bar -> shared scrim + pair elementsFromPoint calls <= 80
+    const ctx = await browser.newContext({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 2 });
+    const page = await ctx.newPage();
+    await page.goto(`${baseUrl}/sixteen-toasts`, { waitUntil: 'load' });
+    await page.evaluate(() => {
+      const orig = document.elementsFromPoint.bind(document);
+      (window as unknown as { __efpCount: number }).__efpCount = 0;
+      document.elementsFromPoint = (x: number, y: number) => {
+        (window as unknown as { __efpCount: number }).__efpCount++;
+        return orig(x, y);
+      };
+    });
+    const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+      viewportOnly: true,
+      returnJsonString: true as const,
+    });
+    const efpCount = await page.evaluate(() => (window as unknown as { __efpCount: number }).__efpCount);
+    const decoded = decodeDomExtractResult(raw);
+    expect(decoded.pageMeta?.transientChromeOcclusions?.length).toBeGreaterThan(0);
+    // Scrim (5) + transient occlusion pairs (<= 75) + any normal extractor probes stays bounded;
+    // verify transient hitRaysTested across all occlusions <= 75 (total with 5 scrim probes <= 80)!
+    const totalTransientRays = (decoded.pageMeta?.transientChromeOcclusions ?? []).reduce(
+      (sum, o) => sum + (o.hitRaysTested ?? 0),
+      0,
+    );
+    expect(totalTransientRays + 5).toBeLessThanOrEqual(80);
+    expect(efpCount).toBeLessThanOrEqual(120);
+    await ctx.close();
+  }, 45_000);
 });

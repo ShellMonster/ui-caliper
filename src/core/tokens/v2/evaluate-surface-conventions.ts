@@ -4,6 +4,7 @@ import type { VisualAtom } from '../../types/atom.js';
 import type { BoxRect } from '../../types/bounds.js';
 import type { LayoutScope } from '../../types/l2/spec.js';
 import { atomScopeTokens } from './evaluate-conventions.js';
+import { formatMeasuredAgainstNearest, roundPreservingNonZero } from './nearest.js';
 import type { PassedProofCandidate } from './proofs.js';
 import type {
   DarkSurfaceSlotConventionRule,
@@ -66,9 +67,10 @@ function sampleRectLuminanceAndWhiteRatio(
     }
   }
   if (lums.length === 0) return null;
+  // Return unrounded ratios so threshold checks never falsely pass borderline values (e.g. 0.1049 > 0.1).
   return {
-    medianLuminance: round2(median(lums)),
-    whiteRatio: round2(whiteCount / lums.length),
+    medianLuminance: median(lums),
+    whiteRatio: whiteCount / lums.length,
   };
 }
 
@@ -289,7 +291,7 @@ export function evaluateDarkSurfaceSlotRules(
         }
         if (chosenHex) {
           const rgb = hexToRgb(chosenHex);
-          if (rgb) measuredLum = round2(relativeLuminance(rgb[0], rgb[1], rgb[2]));
+          if (rgb) measuredLum = relativeLuminance(rgb[0], rgb[1], rgb[2]);
         }
       }
 
@@ -302,8 +304,8 @@ export function evaluateDarkSurfaceSlotRules(
         continue;
       }
 
-      const failsLum = checkLum && measuredLum !== undefined && measuredLum > maxLum + 1e-6;
-      const failsWhite = checkWhite && whiteRatio !== undefined && whiteRatio > maxWhiteRatio + 1e-6;
+      const failsLum = checkLum && measuredLum !== undefined && measuredLum > maxLum + 1e-9;
+      const failsWhite = checkWhite && whiteRatio !== undefined && whiteRatio > maxWhiteRatio + 1e-9;
       if (failsLum) {
         violations.push({
           basis: 'project-convention-spec',
@@ -314,8 +316,8 @@ export function evaluateDarkSurfaceSlotRules(
           direction: dir,
           atomIds: [atom.id],
           expected: maxLum,
-          measured: measuredLum!,
-          delta: round2(measuredLum! - maxLum),
+          measured: formatMeasuredAgainstNearest(measuredLum!, maxLum, false, 0),
+          delta: roundPreservingNonZero(measuredLum! - maxLum),
         });
       }
       if (failsWhite) {
@@ -328,8 +330,8 @@ export function evaluateDarkSurfaceSlotRules(
           direction: dir,
           atomIds: [atom.id],
           expected: maxWhiteRatio,
-          measured: whiteRatio!,
-          delta: round2(whiteRatio! - maxWhiteRatio),
+          measured: formatMeasuredAgainstNearest(whiteRatio!, maxWhiteRatio, false, 0),
+          delta: roundPreservingNonZero(whiteRatio! - maxWhiteRatio),
         });
       }
       if (!failsLum && !failsWhite) {

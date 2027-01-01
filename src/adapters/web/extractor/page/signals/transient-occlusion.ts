@@ -47,6 +47,7 @@ function hasFullscreenModalScrim(
   ctx: ExtractorContext,
   sample: SampleResult,
   visibility: VisibilityResult,
+  rayBudget: { used: number },
 ): boolean {
   const { vw, vh, getRect, getStyle } = ctx;
   const modalEls = sample.select(MODAL_OR_MENU_SELECTOR, 16);
@@ -61,8 +62,7 @@ function hasFullscreenModalScrim(
     if (r.width >= 40 && r.height >= 40) return true;
   }
 
-  // O(1) 5-point viewport piercing: finds any fullscreen fixed scrim regardless of how many
-  // small non-scrim elements precede it in DOM order.
+  // O(1) 5-point viewport piercing sharing the global MAX_TOTAL_RAYS (80) frame budget.
   if (typeof document.elementsFromPoint === 'function') {
     const probePoints: ReadonlyArray<readonly [number, number]> = [
       [vw * 0.5, vh * 0.5],
@@ -73,6 +73,8 @@ function hasFullscreenModalScrim(
     ];
     const seen = new Set<Element>();
     for (const [px, py] of probePoints) {
+      if (rayBudget.used >= MAX_TOTAL_RAYS) break;
+      rayBudget.used++;
       const hits = visibility.getHitElementsAt(
         Math.max(1, Math.min(vw - 1, px)),
         Math.max(1, Math.min(vh - 1, py)),
@@ -246,7 +248,8 @@ export function collectTransientChromeOcclusions(
     };
   });
 
-  if (banners.length === 0 || hasFullscreenModalScrim(ctx, sample, visibility)) {
+  const rayBudget = { used: 0 };
+  if (banners.length === 0 || hasFullscreenModalScrim(ctx, sample, visibility, rayBudget)) {
     return { transientBanners, transientChromeOcclusions: [] };
   }
 
@@ -270,9 +273,8 @@ export function collectTransientChromeOcclusions(
     return { transientBanners, transientChromeOcclusions: [] };
   }
 
-  // 4. Bounded narrow-phase intersection + multi-point hit ray verification (<= 16 pairs, <= 80 rays)
+  // 4. Bounded narrow-phase intersection + multi-point hit ray verification (<= 16 pairs, <= 80 rays total incl. scrim)
   const occlusions: TransientChromeOcclusion[] = [];
-  let raysUsed = 0;
   const canHitTest = typeof document.elementsFromPoint === 'function';
 
   for (let bi = 0; bi < banners.length && occlusions.length < MAX_TRANSIENT_CHROME_OCCLUSIONS; bi++) {
@@ -308,7 +310,7 @@ export function collectTransientChromeOcclusions(
 
       let hitRaysTested = 0;
       let hitRaysIntercepted = 0;
-      if (canHitTest && !bannerPointerNone && raysUsed < MAX_TOTAL_RAYS) {
+      if (canHitTest && !bannerPointerNone && rayBudget.used < MAX_TOTAL_RAYS) {
         const pts: ReadonlyArray<readonly [number, number]> = [
           [(interL + interR) / 2, (interT + interB) / 2],
           [interL + ox * 0.25, interT + oy * 0.25],
@@ -316,11 +318,11 @@ export function collectTransientChromeOcclusions(
           [interL + ox * 0.25, interT + oy * 0.75],
           [interL + ox * 0.75, interT + oy * 0.75],
         ];
-        const limit = Math.min(MAX_RAYS_PER_PAIR, MAX_TOTAL_RAYS - raysUsed);
+        const limit = Math.min(MAX_RAYS_PER_PAIR, MAX_TOTAL_RAYS - rayBudget.used);
         for (let pi = 0; pi < limit; pi++) {
           const hx = Math.max(1, Math.min(vw - 1, pts[pi][0]));
           const hy = Math.max(1, Math.min(vh - 1, pts[pi][1]));
-          raysUsed++;
+          rayBudget.used++;
           hitRaysTested++;
           const hits = visibility.getHitElementsAt(hx, hy);
           for (let hi = 0; hi < hits.length; hi++) {

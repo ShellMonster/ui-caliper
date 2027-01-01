@@ -358,12 +358,21 @@ export function parseViewportSpec(raw: unknown, fieldName = 'viewports'): Viewpo
       .map((token) => token.trim())
       .filter(Boolean);
   } else if (Array.isArray(raw)) {
-    tokens = raw.map((item, index) => {
+    tokens = [];
+    for (let index = 0; index < raw.length; index++) {
+      const desc = Object.getOwnPropertyDescriptor(raw, String(index));
+      if (!desc) {
+        throw new TypeError(`${fieldName}[${index}] must be an own array element`);
+      }
+      if (!('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+        throw new TypeError(`Accessor element ${fieldName}[${index}] is not allowed`);
+      }
+      const item = desc.value;
       if (typeof item !== 'string' || !item.trim()) {
         throw new TypeError(`${fieldName}[${index}] must be a non-empty string`);
       }
-      return item.trim();
-    });
+      tokens.push(item.trim());
+    }
   } else {
     throw new TypeError(`${fieldName} must be a comma-separated string or string array`);
   }

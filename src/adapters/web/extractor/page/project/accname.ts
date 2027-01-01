@@ -29,9 +29,35 @@ function isAriaHiddenWithin(node: Element, root: Element): boolean {
   return false;
 }
 
+const MAX_REF_TEXT_NODES = 64;
+const MAX_REF_TEXT_DEPTH = 12;
+
+function hasNonEmptyVisibleRefText(rootEl: Element): boolean {
+  let visited = 0;
+  const walk = (node: Node, depth: number): boolean => {
+    if (visited >= MAX_REF_TEXT_NODES || depth > MAX_REF_TEXT_DEPTH) return false;
+    visited++;
+    if (node.nodeType === 3) {
+      return hasNonEmptyText(node.nodeValue);
+    }
+    if (node.nodeType !== 1) return false;
+    const el = node as Element;
+    if (depth > 0 && el.getAttribute('aria-hidden') === 'true') return false;
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'script' || tag === 'style' || tag === 'noscript') return false;
+    if (depth > 0 && hasNonEmptyText(el.getAttribute('aria-label'))) return true;
+    const children = el.childNodes;
+    for (let i = 0; i < children.length; i++) {
+      if (walk(children[i], depth + 1)) return true;
+    }
+    return false;
+  };
+  return walk(rootEl, 0);
+}
+
 function hasNonEmptyReferencedName(refEl: Element): boolean {
   if (hasNonEmptyText(refEl.getAttribute('aria-label'))) return true;
-  if (hasNonEmptyText(refEl.textContent)) return true;
+  if (hasNonEmptyVisibleRefText(refEl)) return true;
   const imgs = refEl.querySelectorAll('img[alt]');
   for (let i = 0; i < Math.min(imgs.length, MAX_DESCENDANT_MEDIA_SCAN); i++) {
     if (isAriaHiddenWithin(imgs[i], refEl)) continue;

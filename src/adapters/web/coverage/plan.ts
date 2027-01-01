@@ -44,6 +44,8 @@ export interface PlanCoverageInput {
 
 export interface PlannedObservation {
   readonly ordinal: number;
+  readonly urlIndex: number;
+  readonly viewportIndex: number;
   readonly url: string;
   readonly scheme: 'light' | 'dark';
   readonly viewport: ViewportPreset;
@@ -54,6 +56,8 @@ export interface PlannedObservation {
 }
 
 export interface PlannedTargetGroup {
+  readonly urlIndex: number;
+  readonly viewportIndex: number;
   readonly url: string;
   readonly scheme: 'light' | 'dark';
   readonly viewport: ViewportPreset;
@@ -69,6 +73,8 @@ export function groupPlannedObservations(
   plan: CoverageExecutionPlan,
 ): readonly PlannedTargetGroup[] {
   const groups: Array<{
+    readonly urlIndex: number;
+    readonly viewportIndex: number;
     readonly url: string;
     readonly scheme: 'light' | 'dark';
     readonly viewport: ViewportPreset;
@@ -81,6 +87,8 @@ export function groupPlannedObservations(
       prev !== undefined &&
       obs.fold > 0 &&
       obs.fold === prev.folds.length &&
+      prev.urlIndex === obs.urlIndex &&
+      prev.viewportIndex === obs.viewportIndex &&
       prev.url === obs.url &&
       prev.scheme === obs.scheme &&
       prev.viewport.id === obs.viewport.id &&
@@ -90,6 +98,8 @@ export function groupPlannedObservations(
       prev.folds.push(obs);
     } else {
       groups.push({
+        urlIndex: obs.urlIndex,
+        viewportIndex: obs.viewportIndex,
         url: obs.url,
         scheme: obs.scheme,
         viewport: obs.viewport,
@@ -250,7 +260,8 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
   let globalOrdinal = 0;
   let totalReservedSlots = 0;
 
-  for (const url of input.urls) {
+  for (let urlIndex = 0; urlIndex < input.urls.length; urlIndex++) {
+    const url = input.urls[urlIndex];
     if (cdpUrl && totalReservedSlots >= maxObservations) {
       truncated = true;
       break;
@@ -265,7 +276,8 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
 
     // Exact contract order: scheme -> width -> fold -> layer
     for (const scheme of schemes) {
-      for (const vp of viewports) {
+      for (let viewportIndex = 0; viewportIndex < viewports.length; viewportIndex++) {
+        const vp = viewports[viewportIndex];
         const mobileEmulation = resolveMobileEmulationForPreset(
           vp,
           coverageMode,
@@ -285,6 +297,8 @@ export function planCoverage(input: PlanCoverageInput): CoverageExecutionPlan {
           }
           observations.push({
             ordinal: globalOrdinal++,
+            urlIndex,
+            viewportIndex,
             url,
             scheme,
             viewport: vp,

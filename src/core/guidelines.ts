@@ -66,6 +66,7 @@ interface Context {
   readonly webTargets?: readonly VisualAtom[];
   readonly webTargetsTruncated?: boolean;
   readonly unlabeledIconTargets?: readonly VisualAtom[];
+  readonly unlabeledIconTargetsTruncated?: number;
   readonly typographySamples?: readonly TypographySample[];
   readonly typographyTruncated?: boolean;
   readonly atoms: readonly VisualAtom[];
@@ -608,6 +609,7 @@ function evaluateGuidelines(ctx: Context, requested: Exclude<GuidelineProfile, '
         ctx.unit,
         ctx.lang,
         ctx.unlabeledIconTargets,
+        ctx.unlabeledIconTargetsTruncated,
       ),
     );
   }

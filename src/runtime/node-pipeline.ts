@@ -156,6 +156,9 @@ export async function analyzeCaptureSnapshot(
     ...(snapshot.unlabeledIconTargets !== undefined
       ? { unlabeledIconTargets: snapshot.unlabeledIconTargets }
       : {}),
+    ...(snapshot.unlabeledIconTargetsTruncated !== undefined
+      ? { unlabeledIconTargetsTruncated: snapshot.unlabeledIconTargetsTruncated }
+      : {}),
   });
 
   const outDir = options.outDir ? resolve(options.outDir) : undefined;

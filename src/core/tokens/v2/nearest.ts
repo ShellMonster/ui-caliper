@@ -70,7 +70,15 @@ export function formatMeasuredAgainstNearest(
  */
 export function prepareSortedScale(values: readonly number[]): readonly number[] {
   if (values.length === 0) return [];
-  const copy = [...values].sort((a, b) => a - b);
+  const copy: number[] = [];
+  for (let i = 0; i < values.length; i++) {
+    const desc = Object.getOwnPropertyDescriptor(values, String(i));
+    if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+      throw new TypeError(`Invalid or accessor scale entry at index ${i}`);
+    }
+    copy.push(desc.value as number);
+  }
+  copy.sort((a, b) => a - b);
   const out: number[] = [copy[0]];
   for (let i = 1; i < copy.length; i++) {
     if (copy[i] !== copy[i - 1]) out.push(copy[i]);

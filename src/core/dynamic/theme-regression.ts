@@ -147,11 +147,23 @@ export interface ThemeSwitchComparison {
   readonly message: string;
 }
 
-function readOwn<T>(obj: unknown, key: string): T | undefined {
+function readOwn<T>(obj: unknown, key: string, path = key): T | undefined {
   if (!obj || typeof obj !== 'object') return undefined;
   const desc = Object.getOwnPropertyDescriptor(obj, key);
-  if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
-    return undefined;
+  if (!desc) return undefined;
+  if (!('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+    throw new TypeError(`Accessor property "${path}" is not allowed`);
+  }
+  return desc.value as T;
+}
+
+function readOwnArrayItem<T>(arr: readonly unknown[], index: number, path: string): T {
+  const desc = Object.getOwnPropertyDescriptor(arr, String(index));
+  if (!desc) {
+    throw new TypeError(`Missing or inherited array element at ${path}[${index}]`);
+  }
+  if (!('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+    throw new TypeError(`Accessor array element at ${path}[${index}] is not allowed`);
   }
   return desc.value as T;
 }
@@ -218,14 +230,14 @@ function validateSnapshot(snap: unknown, name: string): ThemeStateSnapshot {
   ) {
     throw new RangeError(`${name}.canvasLuminance must be a finite number in [0, 1]`);
   }
-  const rawTargets = readOwn<unknown>(snap, 'targets');
+  const rawTargets = readOwn<unknown>(snap, 'targets', `${name}.targets`);
   if (!Array.isArray(rawTargets)) {
     throw new TypeError(`${name}.targets must be an array`);
   }
-  const capped = rawTargets.slice(0, MAX_THEME_SWITCH_TARGETS);
+  const limit = Math.min(rawTargets.length, MAX_THEME_SWITCH_TARGETS);
   const targets: ThemeStateTargetSummary[] = [];
-  for (let i = 0; i < capped.length; i++) {
-    const raw = readOwn<unknown>(rawTargets, String(i));
+  for (let i = 0; i < limit; i++) {
+    const raw = readOwnArrayItem<unknown>(rawTargets, i, `${name}.targets`);
     if (!isPlainObject(raw)) {
       throw new TypeError(`${name}.targets[${i}] must be a plain object`);
     }
@@ -488,7 +500,7 @@ export function compareThemeSwitch(input: ThemeSwitchRegressionInput): ThemeSwit
         classification = 'dark-theme-inherent-failure';
       } else if (aPrimePass === false) {
         classification = undefined;
-      } else if (aPrimePass === true || cPass === true) {
+      } else if (cPass === true) {
         classification = 'live-switch-only-regression';
       } else {
         classification = 'live-switch-unverified-regression';

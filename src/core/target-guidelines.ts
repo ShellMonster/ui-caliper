@@ -197,11 +197,15 @@ export function evaluateIconAccessibleNames(
   unit: CoordUnit,
   lang: ReportLang,
   extraIconTargets?: readonly VisualAtom[],
+  extraIconTargetsTruncated = 0,
 ): { readonly skipReason: string } | { readonly items: GuidelineItem[]; readonly truncated: number } {
   const rule = GUIDELINE_CATALOG['icon-control-accessible-name'];
   const { platform: _p, profile: _pr, message, exceptions, ...meta } = rule;
   const items: GuidelineItem[] = [];
-  let truncated = 0;
+  let truncated =
+    Number.isFinite(extraIconTargetsTruncated) && extraIconTargetsTruncated > 0
+      ? Math.floor(extraIconTargetsTruncated)
+      : 0;
   let evaluated = 0;
   let unknownCount = 0;
   const seenIds = new Set<string>();

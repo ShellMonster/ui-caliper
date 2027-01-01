@@ -101,11 +101,23 @@ export interface AnchorStabilityComparison {
   readonly message: string;
 }
 
-function readOwn<T>(obj: unknown, key: string): T | undefined {
+function readOwn<T>(obj: unknown, key: string, path = key): T | undefined {
   if (!obj || typeof obj !== 'object') return undefined;
   const desc = Object.getOwnPropertyDescriptor(obj, key);
-  if (!desc || !('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
-    return undefined;
+  if (!desc) return undefined;
+  if (!('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+    throw new TypeError(`Accessor property "${path}" is not allowed`);
+  }
+  return desc.value as T;
+}
+
+function readOwnArrayItem<T>(arr: readonly unknown[], index: number, path: string): T {
+  const desc = Object.getOwnPropertyDescriptor(arr, String(index));
+  if (!desc) {
+    throw new TypeError(`Missing or inherited array element at ${path}[${index}]`);
+  }
+  if (!('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+    throw new TypeError(`Accessor array element at ${path}[${index}] is not allowed`);
   }
   return desc.value as T;
 }
@@ -159,12 +171,19 @@ function validateBox(raw: unknown, path: string): BoxRect {
 const VALID_EDGES = new Set<string>(['start', 'end', 'center', 'left', 'right']);
 const VALID_ROLES = new Set<string>(['disclosure-toggle', 'chrome-action', 'declared-anchor']);
 
-function validateState(raw: unknown, name: string): AnchorStateSnapshot {
+interface ValidatedAnchorState {
+  readonly state: AnchorStateSnapshot;
+  readonly duplicateAnchorKeys: ReadonlySet<string>;
+}
+
+const MAX_RAW_ANCHOR_SCAN = MAX_ANCHOR_STABILITY_TARGETS * 16;
+
+function validateState(raw: unknown, name: string): ValidatedAnchorState {
   if (!isPlainObject(raw)) throw new TypeError(`${name} must be a plain object`);
-  const rawVp = readOwn<unknown>(raw, 'viewport');
+  const rawVp = readOwn<unknown>(raw, 'viewport', `${name}.viewport`);
   if (!isPlainObject(rawVp)) throw new TypeError(`${name}.viewport must be a plain object`);
-  const width = readOwn<unknown>(rawVp, 'width');
-  const height = readOwn<unknown>(rawVp, 'height');
+  const width = readOwn<unknown>(rawVp, 'width', `${name}.viewport.width`);
+  const height = readOwn<unknown>(rawVp, 'height', `${name}.viewport.height`);
   if (
     typeof width !== 'number' ||
     !Number.isFinite(width) ||
@@ -175,84 +194,117 @@ function validateState(raw: unknown, name: string): AnchorStateSnapshot {
   ) {
     throw new RangeError(`${name}.viewport width and height must be positive finite numbers`);
   }
-  const unit = readOwn<unknown>(raw, 'unit');
+  const unit = readOwn<unknown>(raw, 'unit', `${name}.unit`);
   if (unit !== 'px' && unit !== 'pt' && unit !== 'dp') {
     throw new RangeError(`${name}.unit must be "px", "pt", or "dp"`);
   }
-  const direction = readOwn<unknown>(raw, 'direction');
+  const direction = readOwn<unknown>(raw, 'direction', `${name}.direction`);
   if (direction !== undefined && direction !== 'ltr' && direction !== 'rtl') {
     throw new RangeError(`${name}.direction must be "ltr" or "rtl"`);
   }
-  const rawLandmarks = readOwn<unknown>(raw, 'landmarks');
+  const rawLandmarks = readOwn<unknown>(raw, 'landmarks', `${name}.landmarks`);
   if (!Array.isArray(rawLandmarks)) throw new TypeError(`${name}.landmarks must be an array`);
   const landmarks: AnchorLandmark[] = [];
   const lmCap = Math.min(rawLandmarks.length, MAX_ANCHOR_LANDMARKS);
   for (let i = 0; i < lmCap; i++) {
-    const item = readOwn<unknown>(rawLandmarks, String(i));
+    const item = readOwnArrayItem<unknown>(rawLandmarks, i, `${name}.landmarks`);
     if (!isPlainObject(item)) throw new TypeError(`${name}.landmarks[${i}] must be a plain object`);
-    const id = readOwn<unknown>(item, 'id');
+    const id = readOwn<unknown>(item, 'id', `${name}.landmarks[${i}].id`);
     if (typeof id !== 'string' || !id.trim()) {
       throw new TypeError(`${name}.landmarks[${i}].id must be a non-empty string`);
     }
     landmarks.push({
       id: id.trim(),
-      rect: validateBox(readOwn<unknown>(item, 'rect'), `${name}.landmarks[${i}].rect`),
+      rect: validateBox(readOwn<unknown>(item, 'rect', `${name}.landmarks[${i}].rect`), `${name}.landmarks[${i}].rect`),
     });
   }
 
-  const rawAnchors = readOwn<unknown>(raw, 'anchors');
+  const rawAnchors = readOwn<unknown>(raw, 'anchors', `${name}.anchors`);
   if (!Array.isArray(rawAnchors)) throw new TypeError(`${name}.anchors must be an array`);
+  // Scan all candidates (up to MAX_RAW_ANCHOR_SCAN) to detect duplicate keys BEFORE applying the
+  // 16-unique-key cap so a trailing duplicate (e.g. 17th entry) is NEVER silently truncated away.
+  const scanCap = Math.min(rawAnchors.length, MAX_RAW_ANCHOR_SCAN);
+  const seenKeys = new Set<string>();
+  const duplicateAnchorKeys = new Set<string>();
+  const keptKeyOrder: string[] = [];
+  const keptKeySet = new Set<string>();
   const anchors: AnchorTargetSnapshot[] = [];
-  const ancCap = Math.min(rawAnchors.length, MAX_ANCHOR_STABILITY_TARGETS);
-  for (let i = 0; i < ancCap; i++) {
-    const item = readOwn<unknown>(rawAnchors, String(i));
+
+  for (let i = 0; i < scanCap; i++) {
+    const item = readOwnArrayItem<unknown>(rawAnchors, i, `${name}.anchors`);
     if (!isPlainObject(item)) throw new TypeError(`${name}.anchors[${i}] must be a plain object`);
-    const stableKey = readOwn<unknown>(item, 'stableKey');
-    const selector = readOwn<unknown>(item, 'selector');
-    if (typeof stableKey !== 'string' || !stableKey.trim()) {
+    const rawKey = readOwn<unknown>(item, 'stableKey', `${name}.anchors[${i}].stableKey`);
+    const selector = readOwn<unknown>(item, 'selector', `${name}.anchors[${i}].selector`);
+    if (typeof rawKey !== 'string' || !rawKey.trim()) {
       throw new TypeError(`${name}.anchors[${i}].stableKey must be a non-empty string`);
     }
     if (typeof selector !== 'string' || !selector.trim()) {
       throw new TypeError(`${name}.anchors[${i}].selector must be a non-empty string`);
     }
-    const roleKind = readOwn<unknown>(item, 'roleKind');
+    const stableKey = rawKey.trim();
+    if (seenKeys.has(stableKey)) {
+      duplicateAnchorKeys.add(stableKey);
+    } else {
+      seenKeys.add(stableKey);
+    }
+
+    const roleKind = readOwn<unknown>(item, 'roleKind', `${name}.anchors[${i}].roleKind`);
     if (roleKind !== undefined && (typeof roleKind !== 'string' || !VALID_ROLES.has(roleKind))) {
       throw new RangeError(`${name}.anchors[${i}].roleKind is invalid`);
     }
-    const anchorEdge = readOwn<unknown>(item, 'anchorEdge');
+    const anchorEdge = readOwn<unknown>(item, 'anchorEdge', `${name}.anchors[${i}].anchorEdge`);
     if (anchorEdge !== undefined && (typeof anchorEdge !== 'string' || !VALID_EDGES.has(anchorEdge))) {
       throw new RangeError(`${name}.anchors[${i}].anchorEdge is invalid`);
     }
-    const containerHeight = readOwn<unknown>(item, 'containerHeight');
+    const containerHeight = readOwn<unknown>(item, 'containerHeight', `${name}.anchors[${i}].containerHeight`);
     if (
       containerHeight !== undefined &&
       (typeof containerHeight !== 'number' || !Number.isFinite(containerHeight) || containerHeight < 0)
     ) {
       throw new RangeError(`${name}.anchors[${i}].containerHeight must be non-negative finite`);
     }
-    anchors.push({
-      stableKey: stableKey.trim(),
-      atomId: typeof readOwn<unknown>(item, 'atomId') === 'string' ? readOwn<string>(item, 'atomId') : undefined,
-      selector: selector.trim(),
-      label: typeof readOwn<unknown>(item, 'label') === 'string' ? readOwn<string>(item, 'label') : undefined,
-      roleKind: roleKind as AnchorTargetRole | undefined,
-      anchorEdge: anchorEdge as AnchorEdgeMode | undefined,
-      rect: validateBox(readOwn<unknown>(item, 'rect'), `${name}.anchors[${i}].rect`),
-      containerHeight: containerHeight as number | undefined,
-    });
+    const parsedRect = validateBox(
+      readOwn<unknown>(item, 'rect', `${name}.anchors[${i}].rect`),
+      `${name}.anchors[${i}].rect`,
+    );
+
+    if (!keptKeySet.has(stableKey)) {
+      if (keptKeyOrder.length >= MAX_ANCHOR_STABILITY_TARGETS) {
+        continue;
+      }
+      keptKeySet.add(stableKey);
+      keptKeyOrder.push(stableKey);
+    }
+    if (keptKeySet.has(stableKey) && !duplicateAnchorKeys.has(stableKey)) {
+      const atomIdVal = readOwn<unknown>(item, 'atomId', `${name}.anchors[${i}].atomId`);
+      const labelVal = readOwn<unknown>(item, 'label', `${name}.anchors[${i}].label`);
+      anchors.push({
+        stableKey,
+        atomId: typeof atomIdVal === 'string' ? atomIdVal : undefined,
+        selector: selector.trim(),
+        label: typeof labelVal === 'string' ? labelVal : undefined,
+        roleKind: roleKind as AnchorTargetRole | undefined,
+        anchorEdge: anchorEdge as AnchorEdgeMode | undefined,
+        rect: parsedRect,
+        containerHeight: containerHeight as number | undefined,
+      });
+    }
   }
 
-  const scrollX = readOwn<unknown>(raw, 'scrollX');
-  const scrollY = readOwn<unknown>(raw, 'scrollY');
+  const scrollX = readOwn<unknown>(raw, 'scrollX', `${name}.scrollX`);
+  const scrollY = readOwn<unknown>(raw, 'scrollY', `${name}.scrollY`);
   return {
-    viewport: { width, height },
-    direction: direction as LayoutDirection | undefined,
-    unit,
-    scrollX: typeof scrollX === 'number' && Number.isFinite(scrollX) ? scrollX : undefined,
-    scrollY: typeof scrollY === 'number' && Number.isFinite(scrollY) ? scrollY : undefined,
-    keyboardVisible: readOwn<unknown>(raw, 'keyboardVisible') === true,
-    landmarks,
-    anchors,
+    state: {
+      viewport: { width, height },
+      direction: direction as LayoutDirection | undefined,
+      unit,
+      scrollX: typeof scrollX === 'number' && Number.isFinite(scrollX) ? scrollX : undefined,
+      scrollY: typeof scrollY === 'number' && Number.isFinite(scrollY) ? scrollY : undefined,
+      keyboardVisible: readOwn<unknown>(raw, 'keyboardVisible', `${name}.keyboardVisible`) === true,
+      landmarks,
+      anchors: anchors.filter((a) => !duplicateAnchorKeys.has(a.stableKey)),
+    },
+    duplicateAnchorKeys,
   };
 }
 
@@ -351,10 +403,13 @@ export function compareAnchorStability(input: CompareAnchorStabilityInput): Anch
     scenarioRaw === 'disclosure' || scenarioRaw === 'keyboard' || scenarioRaw === 'general'
       ? scenarioRaw
       : 'general';
-  const stateA = validateState(readOwn<unknown>(input, 'stateA'), 'stateA');
-  const stateB = validateState(readOwn<unknown>(input, 'stateB'), 'stateB');
-  const rawAPrime = readOwn<unknown>(input, 'stateAPrime');
-  const stateAPrime = rawAPrime !== undefined ? validateState(rawAPrime, 'stateAPrime') : undefined;
+  const validatedA = validateState(readOwn<unknown>(input, 'stateA', 'stateA'), 'stateA');
+  const validatedB = validateState(readOwn<unknown>(input, 'stateB', 'stateB'), 'stateB');
+  const rawAPrime = readOwn<unknown>(input, 'stateAPrime', 'stateAPrime');
+  const validatedAPrime = rawAPrime !== undefined ? validateState(rawAPrime, 'stateAPrime') : undefined;
+  const stateA = validatedA.state;
+  const stateB = validatedB.state;
+  const stateAPrime = validatedAPrime?.state;
 
   const direction: LayoutDirection = stateA.direction ?? stateB.direction ?? 'ltr';
   const unit = stateA.unit;
@@ -445,6 +500,9 @@ export function compareAnchorStability(input: CompareAnchorStabilityInput): Anch
   const idxAPrime = stateAPrime ? indexUnique(stateAPrime.anchors, (a) => a.stableKey) : undefined;
 
   const ambiguousSet = new Set<string>([
+    ...validatedA.duplicateAnchorKeys,
+    ...validatedB.duplicateAnchorKeys,
+    ...(validatedAPrime?.duplicateAnchorKeys ?? []),
     ...idxA.duplicates,
     ...idxB.duplicates,
     ...(idxAPrime?.duplicates ?? []),

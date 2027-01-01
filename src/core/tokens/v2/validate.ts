@@ -657,13 +657,31 @@ function parseConventions(raw: unknown, path: string): SiteConventionsSpec | und
     }
     return out;
   };
+  const parseClonedList = <T>(
+    field: unknown,
+    name: string,
+    max: number,
+    parser: (item: unknown, itemPath: string) => T,
+  ): T[] | undefined => {
+    if (field === undefined) return undefined;
+    if (!Array.isArray(field) || field.length > max) {
+      throw new TypeError(`${path}.${name} must be an array of at most ${max} rules`);
+    }
+    if (field.length === 0) return undefined;
+    const out: T[] = [];
+    for (let i = 0; i < field.length; i++) {
+      const entry = readOwnArrayItem<unknown>(field, i, `${path}.${name}`);
+      out.push(parser(entry, `${path}.${name}[${i}]`));
+    }
+    return out;
+  };
   typographyRoles = parseList(readOwnDataProp(raw, 'typographyRoles', path), 'typographyRoles', 128, validateTypographyRoleConvention);
   controlHeights = parseList(readOwnDataProp(raw, 'controlHeights', path), 'controlHeights', 128, validateControlHeightConvention);
-  siblingSpacing = parseList(readOwnDataProp(raw, 'siblingSpacing', path), 'siblingSpacing', 128, validateSiblingSpacingConvention);
-  maxTextLines = parseList(readOwnDataProp(raw, 'maxTextLines', path), 'maxTextLines', 128, validateMaxTextLinesConvention);
-  edgeToEdgeSurfaces = parseList(readOwnDataProp(raw, 'edgeToEdgeSurfaces', path), 'edgeToEdgeSurfaces', 64, validateEdgeToEdgeSurfaceConvention);
-  darkSurfaceSlots = parseList(readOwnDataProp(raw, 'darkSurfaceSlots', path), 'darkSurfaceSlots', 64, validateDarkSurfaceSlotConvention);
-  equalWidthGroups = parseList(readOwnDataProp(raw, 'equalWidthGroups', path), 'equalWidthGroups', 64, validateEqualWidthGroupConvention);
+  siblingSpacing = parseClonedList(readOwnDataProp(raw, 'siblingSpacing', path), 'siblingSpacing', 128, validateSiblingSpacingConvention);
+  maxTextLines = parseClonedList(readOwnDataProp(raw, 'maxTextLines', path), 'maxTextLines', 128, validateMaxTextLinesConvention);
+  edgeToEdgeSurfaces = parseClonedList(readOwnDataProp(raw, 'edgeToEdgeSurfaces', path), 'edgeToEdgeSurfaces', 64, validateEdgeToEdgeSurfaceConvention);
+  darkSurfaceSlots = parseClonedList(readOwnDataProp(raw, 'darkSurfaceSlots', path), 'darkSurfaceSlots', 64, validateDarkSurfaceSlotConvention);
+  equalWidthGroups = parseClonedList(readOwnDataProp(raw, 'equalWidthGroups', path), 'equalWidthGroups', 64, validateEqualWidthGroupConvention);
   if (
     drawerActions === undefined &&
     modalActions === undefined &&

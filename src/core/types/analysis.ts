@@ -47,6 +47,7 @@ export interface CaptureSnapshot {
   readonly typographyTruncated?: boolean;
   /** Sidecar nameless clickable icon targets evaluated only by L1 `icon-control-accessible-name` (never enters VisualAtom[] / L0). */
   readonly unlabeledIconTargets?: readonly VisualAtom[];
+  readonly unlabeledIconTargetsTruncated?: number;
 }
 
 export interface RailGridAnalysis extends RailGridResult {

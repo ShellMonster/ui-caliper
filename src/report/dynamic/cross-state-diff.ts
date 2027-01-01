@@ -13,14 +13,20 @@ import {
 import {
   compareThemeSwitch,
   type ThemeStateSnapshot,
-  type ThemeSwitchClassification,
   type ThemeSwitchComparison,
-  type ThemeSwitchSkipReason,
-  type ThemeSwitchTargetFinding,
 } from '../../core/dynamic/theme-regression.js';
 import type { VisualAtom } from '../../core/types/atom.js';
 import type { CoordUnit, LayoutDirection, PlatformKind, ReportLang } from '../../core/types/base.js';
 import type { PageScanResult, ScanView } from '../../core/types/scan.js';
+import {
+  isPlainObject,
+  readOwn,
+  readOwnArrayItem,
+  readOwnBoxRect,
+  readViewViewport,
+  sanitizeOfflineThemeSwitch,
+  sanitizeVisualAtom,
+} from './cross-state-sanitize.js';
 
 export interface CrossStateAnchorDeclaration {
   readonly stableKey: string;
@@ -69,18 +75,6 @@ export interface CrossStateViewDiffResult {
 const VALID_SCENARIOS = new Set<string>(['disclosure', 'keyboard', 'general']);
 const VALID_ROLES = new Set<string>(['disclosure-toggle', 'chrome-action', 'declared-anchor']);
 const VALID_EDGES = new Set<string>(['start', 'end', 'center', 'left', 'right']);
-const VALID_THEME_SKIP_REASONS = new Set<string>([
-  'dark-scheme-unsupported',
-  'restoration-failed',
-  'no-comparable-targets',
-  'probe-failed',
-]);
-const VALID_THEME_CLASSIFICATIONS = new Set<string>([
-  'live-switch-only-regression',
-  'dark-theme-inherent-failure',
-  'live-switch-unverified-regression',
-  'frozen-light-surface',
-]);
 const ALLOWED_CROSS_STATE_OPTION_KEYS = new Set<string>([
   'lang',
   'scenario',
@@ -92,213 +86,6 @@ const ALLOWED_CROSS_STATE_OPTION_KEYS = new Set<string>([
   'restoredView',
   'themeSnapshots',
 ]);
-
-function isPlainObject(v: unknown): v is Record<string, unknown> {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
-  const proto = Object.getPrototypeOf(v);
-  return proto === Object.prototype || proto === null;
-}
-
-function readOwn<T>(obj: unknown, key: string, path = key): T | undefined {
-  if (!obj || typeof obj !== 'object') return undefined;
-  const desc = Object.getOwnPropertyDescriptor(obj, key);
-  if (!desc) return undefined;
-  if (!('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
-    throw new TypeError(`Accessor property "${path}" is not allowed`);
-  }
-  return desc.value as T;
-}
-
-function readOwnArrayItem<T>(arr: readonly unknown[], idx: number, path: string): T {
-  const desc = Object.getOwnPropertyDescriptor(arr, String(idx));
-  if (!desc) {
-    throw new TypeError(`Missing or inherited array element at ${path}[${idx}]`);
-  }
-  if (!('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
-    throw new TypeError(`Accessor array element at ${path}[${idx}] is not allowed`);
-  }
-  return desc.value as T;
-}
-
-function readFiniteNum(obj: Record<string, unknown>, key: string, path: string): number {
-  const v = readOwn<unknown>(obj, key, `${path}.${key}`);
-  if (typeof v !== 'number' || !Number.isFinite(v)) {
-    throw new RangeError(`${path}.${key} must be a finite number`);
-  }
-  return v;
-}
-
-function readOptionalFiniteNum(obj: Record<string, unknown>, key: string, path: string): number | undefined {
-  const v = readOwn<unknown>(obj, key, `${path}.${key}`);
-  if (v === undefined) return undefined;
-  if (typeof v !== 'number' || !Number.isFinite(v)) {
-    throw new RangeError(`${path}.${key} must be a finite number`);
-  }
-  return v;
-}
-
-function readOptionalRgb(
-  obj: Record<string, unknown>,
-  key: string,
-  path: string,
-): readonly [number, number, number] | undefined {
-  const v = readOwn<unknown>(obj, key, `${path}.${key}`);
-  if (v === undefined) return undefined;
-  if (!Array.isArray(v) || v.length !== 3) {
-    throw new RangeError(`${path}.${key} must be an RGB triplet`);
-  }
-  const r = readOwnArrayItem<unknown>(v, 0, `${path}.${key}`);
-  const g = readOwnArrayItem<unknown>(v, 1, `${path}.${key}`);
-  const b = readOwnArrayItem<unknown>(v, 2, `${path}.${key}`);
-  if (
-    typeof r !== 'number' || !Number.isFinite(r) || r < 0 || r > 255 ||
-    typeof g !== 'number' || !Number.isFinite(g) || g < 0 || g > 255 ||
-    typeof b !== 'number' || !Number.isFinite(b) || b < 0 || b > 255
-  ) {
-    throw new RangeError(`${path}.${key} channels must be finite numbers in [0, 255]`);
-  }
-  return [r, g, b];
-}
-
-function sanitizeThemeTargetFinding(raw: unknown, path: string): ThemeSwitchTargetFinding {
-  if (!isPlainObject(raw)) throw new RangeError(`${path} must be a plain object`);
-  const stableKey = readOwn<unknown>(raw, 'stableKey', `${path}.stableKey`);
-  const selector = readOwn<unknown>(raw, 'selector', `${path}.selector`);
-  const label = readOwn<unknown>(raw, 'label', `${path}.label`);
-  const classification = readOwn<unknown>(raw, 'classification', `${path}.classification`);
-  const message = readOwn<unknown>(raw, 'message', `${path}.message`);
-  if (typeof stableKey !== 'string' || !stableKey.trim()) {
-    throw new RangeError(`${path}.stableKey must be a non-empty string`);
-  }
-  if (typeof selector !== 'string' || !selector.trim()) {
-    throw new RangeError(`${path}.selector must be a non-empty string`);
-  }
-  if (label !== undefined && typeof label !== 'string') {
-    throw new RangeError(`${path}.label must be a string`);
-  }
-  if (typeof classification !== 'string' || !VALID_THEME_CLASSIFICATIONS.has(classification)) {
-    throw new RangeError(`${path}.classification is invalid`);
-  }
-  if (typeof message !== 'string') {
-    throw new RangeError(`${path}.message must be a string`);
-  }
-  const contrastThreshold = readFiniteNum(raw, 'contrastThreshold', path);
-  const lightContrastRatio = readOptionalFiniteNum(raw, 'lightContrastRatio', path);
-  const liveDarkContrastRatio = readOptionalFiniteNum(raw, 'liveDarkContrastRatio', path);
-  const coldDarkContrastRatio = readOptionalFiniteNum(raw, 'coldDarkContrastRatio', path);
-  const restoredLightContrastRatio = readOptionalFiniteNum(raw, 'restoredLightContrastRatio', path);
-  const contrastDrop = readOptionalFiniteNum(raw, 'contrastDrop', path);
-  const bgRgbLight = readOptionalRgb(raw, 'bgRgbLight', path);
-  const bgRgbLiveDark = readOptionalRgb(raw, 'bgRgbLiveDark', path);
-  const bgRgbColdDark = readOptionalRgb(raw, 'bgRgbColdDark', path);
-  const bgRgbDelta = readOptionalFiniteNum(raw, 'bgRgbDelta', path);
-  return {
-    stableKey,
-    selector,
-    ...(label !== undefined ? { label } : {}),
-    classification: classification as ThemeSwitchClassification,
-    ...(lightContrastRatio !== undefined ? { lightContrastRatio } : {}),
-    ...(liveDarkContrastRatio !== undefined ? { liveDarkContrastRatio } : {}),
-    ...(coldDarkContrastRatio !== undefined ? { coldDarkContrastRatio } : {}),
-    ...(restoredLightContrastRatio !== undefined ? { restoredLightContrastRatio } : {}),
-    contrastThreshold,
-    ...(contrastDrop !== undefined ? { contrastDrop } : {}),
-    ...(bgRgbLight ? { bgRgbLight } : {}),
-    ...(bgRgbLiveDark ? { bgRgbLiveDark } : {}),
-    ...(bgRgbColdDark ? { bgRgbColdDark } : {}),
-    ...(bgRgbDelta !== undefined ? { bgRgbDelta } : {}),
-    message,
-  };
-}
-
-function sanitizeOfflineThemeSwitch(raw: unknown): ThemeSwitchComparison {
-  if (!isPlainObject(raw)) {
-    throw new RangeError('after.analysis.comparisons.themeSwitch must be a plain object');
-  }
-  const affectsScore = readOwn<unknown>(raw, 'affectsScore', 'themeSwitch.affectsScore');
-  const affectsGate = readOwn<unknown>(raw, 'affectsGate', 'themeSwitch.affectsGate');
-  if (affectsScore !== undefined && affectsScore !== false) {
-    throw new RangeError('themeSwitch.affectsScore must be false');
-  }
-  if (affectsGate !== undefined && affectsGate !== false) {
-    throw new RangeError('themeSwitch.affectsGate must be false');
-  }
-  const state = readOwn<unknown>(raw, 'state', 'themeSwitch.state');
-  if (state !== 'measured' && state !== 'skipped') {
-    throw new RangeError('themeSwitch.state must be "measured" or "skipped"');
-  }
-  const skipReason = readOwn<unknown>(raw, 'skipReason', 'themeSwitch.skipReason');
-  if (skipReason !== undefined && (typeof skipReason !== 'string' || !VALID_THEME_SKIP_REASONS.has(skipReason))) {
-    throw new RangeError('themeSwitch.skipReason is invalid');
-  }
-  const canvasLuminanceLight = readFiniteNum(raw, 'canvasLuminanceLight', 'themeSwitch');
-  const canvasLuminanceLiveDark = readFiniteNum(raw, 'canvasLuminanceLiveDark', 'themeSwitch');
-  const canvasLuminanceDelta = readFiniteNum(raw, 'canvasLuminanceDelta', 'themeSwitch');
-  const evaluatedTargets = readFiniteNum(raw, 'evaluatedTargets', 'themeSwitch');
-  if (!Number.isInteger(evaluatedTargets) || evaluatedTargets < 0) {
-    throw new RangeError('themeSwitch.evaluatedTargets must be a non-negative integer');
-  }
-  const rawAmbig = readOwn<unknown>(raw, 'ambiguousKeys', 'themeSwitch.ambiguousKeys');
-  if (!Array.isArray(rawAmbig)) {
-    throw new RangeError('themeSwitch.ambiguousKeys must be an array');
-  }
-  const ambiguousKeys: string[] = [];
-  for (let i = 0; i < rawAmbig.length; i++) {
-    const k = readOwnArrayItem<unknown>(rawAmbig, i, 'themeSwitch.ambiguousKeys');
-    if (typeof k !== 'string') throw new RangeError(`themeSwitch.ambiguousKeys[${i}] must be a string`);
-    ambiguousKeys.push(k);
-  }
-  const rawRegs = readOwn<unknown>(raw, 'regressions', 'themeSwitch.regressions');
-  if (!Array.isArray(rawRegs)) {
-    throw new RangeError('themeSwitch.regressions must be an array');
-  }
-  const regressions: ThemeSwitchTargetFinding[] = [];
-  for (let i = 0; i < rawRegs.length; i++) {
-    regressions.push(sanitizeThemeTargetFinding(readOwnArrayItem<unknown>(rawRegs, i, 'themeSwitch.regressions'), `themeSwitch.regressions[${i}]`));
-  }
-  const rawFrozen = readOwn<unknown>(raw, 'frozenSurfaces', 'themeSwitch.frozenSurfaces');
-  if (!Array.isArray(rawFrozen)) {
-    throw new RangeError('themeSwitch.frozenSurfaces must be an array');
-  }
-  const frozenSurfaces: ThemeSwitchTargetFinding[] = [];
-  for (let i = 0; i < rawFrozen.length; i++) {
-    frozenSurfaces.push(sanitizeThemeTargetFinding(readOwnArrayItem<unknown>(rawFrozen, i, 'themeSwitch.frozenSurfaces'), `themeSwitch.frozenSurfaces[${i}]`));
-  }
-  const rawSummary = readOwn<unknown>(raw, 'summary', 'themeSwitch.summary');
-  if (!isPlainObject(rawSummary)) {
-    throw new RangeError('themeSwitch.summary must be a plain object');
-  }
-  const readCount = (k: string): number => {
-    const n = readFiniteNum(rawSummary, k, 'themeSwitch.summary');
-    if (!Number.isInteger(n) || n < 0) throw new RangeError(`themeSwitch.summary.${k} must be a non-negative integer`);
-    return n;
-  };
-  const message = readOwn<unknown>(raw, 'message', 'themeSwitch.message');
-  if (typeof message !== 'string') {
-    throw new RangeError('themeSwitch.message must be a string');
-  }
-  return {
-    affectsScore: false,
-    affectsGate: false,
-    state,
-    ...(skipReason ? { skipReason: skipReason as ThemeSwitchSkipReason } : {}),
-    canvasLuminanceLight,
-    canvasLuminanceLiveDark,
-    canvasLuminanceDelta,
-    evaluatedTargets,
-    ambiguousKeys,
-    regressions,
-    frozenSurfaces,
-    summary: {
-      liveSwitchOnlyCount: readCount('liveSwitchOnlyCount'),
-      darkThemeInherentCount: readCount('darkThemeInherentCount'),
-      unverifiedRegressionCount: readCount('unverifiedRegressionCount'),
-      frozenSurfaceCount: readCount('frozenSurfaceCount'),
-      ambiguousCount: readCount('ambiguousCount'),
-    },
-    message,
-  };
-}
 
 function stableKeyOfAtom(atom: VisualAtom): string {
   if (atom.domNodeId) return `dom:${atom.domNodeId}`;
@@ -336,37 +123,54 @@ function pickFirstView(
   return input as ScanView | PageScanResult;
 }
 
-function collectAtomsFromView(view: ScanView | PageScanResult): readonly VisualAtom[] {
+function collectAtomsFromView(view: ScanView | PageScanResult, path: string): readonly VisualAtom[] {
   const byId = new Map<string, VisualAtom>();
-  const analysis = readOwn<Record<string, unknown>>(view, 'analysis', 'view.analysis');
-  const rawFindings = analysis ? readOwn<unknown>(analysis, 'findings', 'view.analysis.findings') : undefined;
+  const analysis = readOwn<Record<string, unknown>>(view, 'analysis', `${path}.analysis`);
+  const rawFindings = analysis
+    ? readOwn<unknown>(analysis, 'findings', `${path}.analysis.findings`)
+    : undefined;
   if (Array.isArray(rawFindings)) {
     for (let i = 0; i < rawFindings.length; i++) {
-      const f = readOwnArrayItem<Record<string, unknown>>(rawFindings, i, 'view.analysis.findings');
-      const subject = readOwn<VisualAtom>(f, 'subject', `findings[${i}].subject`);
-      const anchor = readOwn<VisualAtom>(f, 'anchor', `findings[${i}].anchor`);
+      const f = readOwnArrayItem<unknown>(rawFindings, i, `${path}.analysis.findings`);
+      if (!isPlainObject(f)) throw new TypeError(`${path}.analysis.findings[${i}] must be a plain object`);
+      const subject = sanitizeVisualAtom(
+        readOwn<unknown>(f, 'subject', `${path}.findings[${i}].subject`),
+        `${path}.findings[${i}].subject`,
+      );
+      const anchor = sanitizeVisualAtom(
+        readOwn<unknown>(f, 'anchor', `${path}.findings[${i}].anchor`),
+        `${path}.findings[${i}].anchor`,
+      );
       if (subject && !byId.has(subject.id)) byId.set(subject.id, subject);
       if (anchor && !byId.has(anchor.id)) byId.set(anchor.id, anchor);
     }
   }
-  const rawDecisions = analysis ? readOwn<unknown>(analysis, 'decisions', 'view.analysis.decisions') : undefined;
+  const rawDecisions = analysis
+    ? readOwn<unknown>(analysis, 'decisions', `${path}.analysis.decisions`)
+    : undefined;
   if (Array.isArray(rawDecisions)) {
     for (let i = 0; i < rawDecisions.length; i++) {
-      const d = readOwnArrayItem<Record<string, unknown>>(rawDecisions, i, 'view.analysis.decisions');
-      const atomId = readOwn<string>(d, 'atomId', `decisions[${i}].atomId`);
+      const d = readOwnArrayItem<unknown>(rawDecisions, i, `${path}.analysis.decisions`);
+      if (!isPlainObject(d)) throw new TypeError(`${path}.analysis.decisions[${i}] must be a plain object`);
+      const atomId = readOwn<unknown>(d, 'atomId', `${path}.decisions[${i}].atomId`);
       if (typeof atomId === 'string' && atomId && !byId.has(atomId)) {
-        const kind = readOwn<VisualAtom['kind']>(d, 'kind', `decisions[${i}].kind`) ?? 'control';
-        const label = readOwn<string>(d, 'label', `decisions[${i}].label`) ?? '';
-        const selector = readOwn<string>(d, 'selector', `decisions[${i}].selector`) ?? atomId;
-        const testId = readOwn<string>(d, 'testId', `decisions[${i}].testId`);
-        const rect = readOwn<VisualAtom['rect']>(d, 'rect', `decisions[${i}].rect`);
-        if (rect) {
+        const rawKind = readOwn<unknown>(d, 'kind', `${path}.decisions[${i}].kind`);
+        const kind: VisualAtom['kind'] =
+          rawKind === 'control' || rawKind === 'heading' || rawKind === 'card' || rawKind === 'table'
+            ? rawKind
+            : 'control';
+        const label = readOwn<unknown>(d, 'label', `${path}.decisions[${i}].label`);
+        const selector = readOwn<unknown>(d, 'selector', `${path}.decisions[${i}].selector`);
+        const testId = readOwn<unknown>(d, 'testId', `${path}.decisions[${i}].testId`);
+        const rawRect = readOwn<unknown>(d, 'rect', `${path}.decisions[${i}].rect`);
+        if (rawRect !== undefined) {
+          const rect = readOwnBoxRect(rawRect, `${path}.decisions[${i}].rect`);
           byId.set(atomId, {
             id: atomId,
             kind,
             tag: kind,
-            label,
-            selector,
+            label: typeof label === 'string' ? label : '',
+            selector: typeof selector === 'string' && selector ? selector : atomId,
             ...(typeof testId === 'string' && testId ? { testId } : {}),
             regionId: 'main',
             ancestorAtomIds: [],
@@ -394,7 +198,9 @@ function normalizeAnchorDeclarations(
     throw new TypeError('options.anchors must be an array');
   }
   if (raw.length > MAX_ANCHOR_STABILITY_TARGETS) {
-    throw new RangeError(`options.anchors must contain at most ${MAX_ANCHOR_STABILITY_TARGETS} entries`);
+    throw new RangeError(
+      `options.anchors must contain at most ${MAX_ANCHOR_STABILITY_TARGETS} entries`,
+    );
   }
   const map = new Map<string, CrossStateAnchorDeclaration>();
   for (let i = 0; i < raw.length; i++) {
@@ -428,7 +234,9 @@ function normalizeAnchorDeclarations(
         ...(anchorEdge !== undefined ? { anchorEdge: anchorEdge as AnchorEdgeMode } : {}),
       });
     } else {
-      throw new TypeError(`options.anchors[${i}] must be a non-empty string or plain declaration object`);
+      throw new TypeError(
+        `options.anchors[${i}] must be a non-empty string or plain declaration object`,
+      );
     }
   }
   return map.size > 0 ? map : undefined;
@@ -463,10 +271,16 @@ function buildStateSnapshotsFromViews(
   readonly stateB: AnchorStateSnapshot;
   readonly stateAPrime?: AnchorStateSnapshot;
 } {
-  const atomsA = collectAtomsFromView(before);
-  const atomsB = collectAtomsFromView(after);
-  const atomsP = restored ? collectAtomsFromView(restored) : undefined;
-  const unit: CoordUnit = before.unit ?? after.unit ?? 'px';
+  const vpA = readViewViewport(before, 'before');
+  const vpB = readViewViewport(after, 'after');
+  const vpP = restored ? readViewViewport(restored, 'restoredView') : undefined;
+  const atomsA = collectAtomsFromView(before, 'before');
+  const atomsB = collectAtomsFromView(after, 'after');
+  const atomsP = restored ? collectAtomsFromView(restored, 'restoredView') : undefined;
+  const unit: CoordUnit =
+    readOwn<CoordUnit>(before, 'unit', 'before.unit') ??
+    readOwn<CoordUnit>(after, 'unit', 'after.unit') ??
+    'px';
   const dir: LayoutDirection = options.direction ?? 'ltr';
 
   const declaredAnchors = normalizeAnchorDeclarations(options.anchors);
@@ -476,8 +290,8 @@ function buildStateSnapshotsFromViews(
   const toAnchorSnap = (
     atom: VisualAtom,
     key: string,
-    decl?: CrossStateAnchorDeclaration,
-    vh = before.viewport.height,
+    decl: CrossStateAnchorDeclaration | undefined,
+    vh: number,
   ): AnchorTargetSnapshot => ({
     stableKey: key,
     atomId: atom.id,
@@ -504,31 +318,30 @@ function buildStateSnapshotsFromViews(
       let aCount = 0;
       for (const atom of atomsA) {
         if (matchesDeclaredKey(atom, key)) {
-          anchorsA.push(toAnchorSnap(atom, key, decl, before.viewport.height));
+          anchorsA.push(toAnchorSnap(atom, key, decl, vpA.height));
           if (++aCount >= 2) break;
         }
       }
       let bCount = 0;
       for (const atom of atomsB) {
         if (matchesDeclaredKey(atom, key)) {
-          anchorsB.push(toAnchorSnap(atom, key, decl, after.viewport.height));
+          anchorsB.push(toAnchorSnap(atom, key, decl, vpB.height));
           if (++bCount >= 2) break;
         }
       }
-      if (atomsP) {
+      if (atomsP && vpP) {
         let pCount = 0;
         for (const atom of atomsP) {
           if (matchesDeclaredKey(atom, key)) {
-            anchorsP.push(toAnchorSnap(atom, key, decl, restored!.viewport.height));
+            anchorsP.push(toAnchorSnap(atom, key, decl, vpP.height));
             if (++pCount >= 2) break;
           }
         }
       }
     }
   } else {
-    // Auto-select up to 16 matched controls with stable identity; duplicate keys in either
-    // state A or B are always surfaced with 2 entries so compareAnchorStability marks them
-    // `ambiguous` regardless of input ordering.
+    // Auto-select up to 16 distinct keys; always push 2 entries for any duplicated key so
+    // `compareAnchorStability` marks it `ambiguous` regardless of position or input ordering.
     const byKeyA = new Map<string, VisualAtom[]>();
     for (const a of atomsA) {
       const k = stableKeyOfAtom(a);
@@ -543,8 +356,9 @@ function buildStateSnapshotsFromViews(
       if (list) list.push(b);
       else byKeyB.set(k, [b]);
     }
-    const selectedKeys: string[] = [];
+    let selectedKeyCount = 0;
     for (const [k, listA] of byKeyA) {
+      if (selectedKeyCount >= MAX_ANCHOR_STABILITY_TARGETS) break;
       if (!listA.some((a) => a.kind === 'control')) continue;
       const listB = byKeyB.get(k);
       if (!listB || listB.length === 0) continue;
@@ -554,33 +368,26 @@ function buildStateSnapshotsFromViews(
       const moved =
         Math.abs(firstB.rect.left - firstA.rect.left) > 4 ||
         Math.abs(firstB.rect.top - firstA.rect.top) > 4;
-      if (isDuplicate || moved || isChromeAtom(firstA, before.viewport.height)) {
+      if (isDuplicate || moved || isChromeAtom(firstA, vpA.height)) {
+        selectedKeyCount++;
+        anchorSet.add(k);
         const addA = isDuplicate ? Math.min(2, listA.length) : 1;
         const addB = isDuplicate ? Math.min(2, listB.length) : 1;
-        if (
-          anchorsA.length + addA > MAX_ANCHOR_STABILITY_TARGETS ||
-          anchorsB.length + addB > MAX_ANCHOR_STABILITY_TARGETS
-        ) {
-          continue;
-        }
-        selectedKeys.push(k);
-        anchorSet.add(k);
         for (let i = 0; i < addA; i++) {
-          anchorsA.push(toAnchorSnap(listA[i], k, undefined, before.viewport.height));
+          anchorsA.push(toAnchorSnap(listA[i], k, undefined, vpA.height));
         }
         for (let i = 0; i < addB; i++) {
-          anchorsB.push(toAnchorSnap(listB[i], k, undefined, after.viewport.height));
+          anchorsB.push(toAnchorSnap(listB[i], k, undefined, vpB.height));
         }
-        if (atomsP) {
+        if (atomsP && vpP) {
           let pCount = 0;
           for (const p of atomsP) {
             if (stableKeyOfAtom(p) === k) {
-              anchorsP.push(toAnchorSnap(p, k, undefined, restored!.viewport.height));
+              anchorsP.push(toAnchorSnap(p, k, undefined, vpP.height));
               if (++pCount >= 2) break;
             }
           }
         }
-        if (selectedKeys.length >= MAX_ANCHOR_STABILITY_TARGETS) break;
       }
     }
   }
@@ -602,7 +409,13 @@ function buildStateSnapshotsFromViews(
     for (const atom of atoms) {
       const k = stableKeyOfAtom(atom);
       if (anchorSet.has(k)) continue;
-      if (atom.kind === 'heading' || atom.kind === 'card' || atom.kind === 'table' || atom.inPageHeader || atom.inNavContainer) {
+      if (
+        atom.kind === 'heading' ||
+        atom.kind === 'card' ||
+        atom.kind === 'table' ||
+        atom.inPageHeader ||
+        atom.inNavContainer
+      ) {
         out.push({ id: k, rect: atom.rect });
       }
       if (out.length >= MAX_ANCHOR_LANDMARKS) break;
@@ -619,7 +432,7 @@ function buildStateSnapshotsFromViews(
   };
 
   const stateA: AnchorStateSnapshot = {
-    viewport: { width: before.viewport.width, height: before.viewport.height },
+    viewport: vpA,
     direction: dir,
     unit,
     keyboardVisible: options.keyboardBefore,
@@ -627,23 +440,24 @@ function buildStateSnapshotsFromViews(
     anchors: anchorsA,
   };
   const stateB: AnchorStateSnapshot = {
-    viewport: { width: after.viewport.width, height: after.viewport.height },
+    viewport: vpB,
     direction: dir,
     unit,
     keyboardVisible: options.keyboardAfter,
     landmarks: buildLandmarks(atomsB),
     anchors: anchorsB,
   };
-  const stateAPrime: AnchorStateSnapshot | undefined = restored
-    ? {
-        viewport: { width: restored.viewport.width, height: restored.viewport.height },
-        direction: dir,
-        unit,
-        keyboardVisible: options.keyboardBefore,
-        landmarks: buildLandmarks(atomsP ?? []),
-        anchors: anchorsP,
-      }
-    : undefined;
+  const stateAPrime: AnchorStateSnapshot | undefined =
+    restored && vpP
+      ? {
+          viewport: vpP,
+          direction: dir,
+          unit,
+          keyboardVisible: options.keyboardBefore,
+          landmarks: buildLandmarks(atomsP ?? []),
+          anchors: anchorsP,
+        }
+      : undefined;
 
   return { stateA, stateB, ...(stateAPrime ? { stateAPrime } : {}) };
 }

@@ -63,6 +63,7 @@ export function extractAndroidSubtreeAtoms(
 ): {
   readonly atoms: VisualAtom[];
   readonly unlabeledIconTargets: readonly VisualAtom[];
+  readonly unlabeledIconTargetsTruncated: number;
   readonly typographySamples: readonly TypographySample[];
   readonly typographyTruncated: boolean;
   readonly separatorRects: readonly BoxRect[];
@@ -83,8 +84,9 @@ export function extractAndroidSubtreeAtoms(
   let nextAtomId = 1;
   const atoms: VisualAtom[] = [];
   const unlabeledIconTargets: VisualAtom[] = [];
+  let unlabeledIconTargetsTruncated = 0;
   const pushUnlabeledIcon = (cls: string, nodePath: string, resId: string, regionId: string, anc: readonly string[], rect: BoxRect) => {
-    if (unlabeledIconTargets.length >= 64) return;
+    if (unlabeledIconTargets.length >= 256) { unlabeledIconTargetsTruncated++; return; }
     const selector = resId ? `${cls}#${resId.split('/').pop() ?? resId}` : nodePath;
     unlabeledIconTargets.push({
       id: `A-ICON-${unlabeledIconTargets.length + 1}`, kind: 'control', subKind: 'button', controlTag: 'icon-button',
@@ -655,8 +657,8 @@ export function extractAndroidSubtreeAtoms(
   }
 
   return {
-    atoms, unlabeledIconTargets, typographySamples: typography.samples, typographyTruncated: typography.truncated,
-    separatorRects, domNodesVisited, prunedSubtrees, virtualItemsSampled, samplingTruncated,
+    atoms, unlabeledIconTargets, unlabeledIconTargetsTruncated, typographySamples: typography.samples,
+    typographyTruncated: typography.truncated, separatorRects, domNodesVisited, prunedSubtrees, virtualItemsSampled, samplingTruncated,
   };
 }
 
@@ -777,6 +779,7 @@ export function parseAndroidUiAutomatorXml(
     ...(packageName ? { packageName } : {}),
     atoms,
     ...(extracted.unlabeledIconTargets.length > 0 ? { unlabeledIconTargets: extracted.unlabeledIconTargets } : {}),
+    ...(extracted.unlabeledIconTargetsTruncated > 0 ? { unlabeledIconTargetsTruncated: extracted.unlabeledIconTargetsTruncated } : {}),
     ...(extracted.typographySamples.length > 0 ? { typographySamples: extracted.typographySamples } : {}),
     ...(extracted.typographyTruncated ? { typographyTruncated: true } : {}),
     ...(pageMeta ? { pageMeta } : {}),

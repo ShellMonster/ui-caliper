@@ -1,5 +1,6 @@
 import { median, round2 } from '../geometry.js';
 import { compareCanonicalStrings } from '../order.js';
+import { buildBoundedSpatialIndex } from '../spatial-index.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { PlatformKind, ReportLang } from '../types/base.js';
 import type { BoxRect } from '../types/bounds.js';
@@ -18,23 +19,24 @@ function pairKey(a: string, b: string): string {
   return a < b ? `${a}|${b}` : `${b}|${a}`;
 }
 
-function hasSeparatorBetween(a: BoxRect, b: BoxRect, separators: readonly BoxRect[]): boolean {
-  for (const sep of separators) {
-    if (sep.height > 4 || sep.width < 24) continue;
-    if (sep.midY >= a.bottom - 1 && sep.midY <= b.top + 1) {
-      const ox = Math.min(Math.max(a.right, b.right), sep.right) - Math.max(Math.min(a.left, b.left), sep.left);
-      if (ox >= 16) return true;
-    }
+function hasBoxBetweenMonotonic(
+  a: BoxRect,
+  b: BoxRect,
+  sortedBoxes: readonly BoxRect[],
+  cursor: { idx: number },
+): boolean {
+  const minY = a.bottom - 1;
+  const maxY = b.top + 1;
+  while (cursor.idx < sortedBoxes.length && sortedBoxes[cursor.idx].midY < minY) {
+    cursor.idx++;
   }
-  return false;
-}
-
-function hasHeadingBetween(a: BoxRect, b: BoxRect, headings: readonly BoxRect[]): boolean {
-  for (const h of headings) {
-    if (h.midY >= a.bottom - 1 && h.midY <= b.top + 1) {
-      const ox = Math.min(Math.max(a.right, b.right), h.right) - Math.max(Math.min(a.left, b.left), h.left);
-      if (ox >= 16) return true;
-    }
+  const minX = Math.min(a.left, b.left);
+  const maxX = Math.max(a.right, b.right);
+  for (let i = cursor.idx; i < sortedBoxes.length; i++) {
+    const h = sortedBoxes[i];
+    if (h.midY > maxY) break;
+    const ox = Math.min(maxX, h.right) - Math.max(minX, h.left);
+    if (ox >= 16) return true;
   }
   return false;
 }
@@ -141,6 +143,10 @@ export function evaluateLayoutCraftAdvisories(params: {
         headingRects.push(s.rect);
       }
     }
+    const sortedHeadings = headingRects.sort((a, b) => a.midY - b.midY);
+    const sortedSeps = separatorRects
+      .filter((sep) => sep.height <= 4 && sep.width >= 24)
+      .sort((a, b) => a.midY - b.midY);
 
     let eligibleGroupFound = false;
     let outlierHit:
@@ -155,6 +161,8 @@ export function evaluateLayoutCraftAdvisories(params: {
     for (const [parentId, group] of byParent) {
       if (group.length < MIN_ISOMORPHIC_RHYTHM_ITEMS) continue;
       const ordered = [...group].sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+      const sepCursor = { idx: 0 };
+      const headCursor = { idx: 0 };
 
       // Partition into maximal consecutive isomorphic runs
       const runs: VisualAtom[][] = [];
@@ -174,8 +182,8 @@ export function evaluateLayoutCraftAdvisories(params: {
           !atom.ancestorAtomIds.includes(prev.id) &&
           !prev.ancestorAtomIds.includes(atom.id) &&
           atom.rect.top >= prev.rect.bottom - 0.5 &&
-          !hasSeparatorBetween(prev.rect, atom.rect, separatorRects) &&
-          !hasHeadingBetween(prev.rect, atom.rect, headingRects);
+          !hasBoxBetweenMonotonic(prev.rect, atom.rect, sortedSeps, sepCursor) &&
+          !hasBoxBetweenMonotonic(prev.rect, atom.rect, sortedHeadings, headCursor);
 
         if (sameShape) {
           curRun.push(atom);
@@ -298,71 +306,93 @@ export function evaluateLayoutCraftAdvisories(params: {
       readonly hasSubtitleOrMultiline: boolean;
     }
 
-    // Bucket labels strictly by containerKey and sort by midY for O((N+M) log M) same-container matching.
+    // Bucket labels strictly by containerKey and index via 2D STR R-Tree for O((N+M) log M)
+    // matching even when 400+ pairs share identical Y coordinates.
     const labelsByContainer = new Map<string, typeof labelRows>();
     for (const lbl of labelRows) {
       const bucket = labelsByContainer.get(lbl.containerKey);
       if (bucket) bucket.push(lbl);
       else labelsByContainer.set(lbl.containerKey, [lbl]);
     }
-    for (const bucket of labelsByContainer.values()) {
-      bucket.sort((a, b) => a.rect.midY - b.rect.midY);
-    }
-
-    const lowerBoundMidY = (bucket: readonly (typeof labelRows)[number][], targetY: number): number => {
-      let lo = 0;
-      let hi = bucket.length;
-      while (lo < hi) {
-        const mid = (lo + hi) >>> 1;
-        if (bucket[mid].rect.midY < targetY) lo = mid + 1;
-        else hi = mid;
-      }
-      return lo;
-    };
-
-    const matchedRows: MatchedSettingsRow[] = [];
+    const controlsByContainer = new Map<string, VisualAtom[]>();
     for (const ctrl of boxedControls) {
       if (exemptControlHeightIds.has(ctrl.id)) continue;
-      const ctrlContainerKey =
+      const ck =
         ctrl.directParentId ?? sampleByAtomId.get(ctrl.id)?.groupContainerId ?? ctrl.regionId ?? 'root';
-      const containerLabels = labelsByContainer.get(ctrlContainerKey);
-      if (!containerLabels || containerLabels.length === 0) continue;
+      if (!labelsByContainer.has(ck)) continue;
+      const bucket = controlsByContainer.get(ck);
+      if (bucket) bucket.push(ctrl);
+      else controlsByContainer.set(ck, [ctrl]);
+    }
 
-      const ctrlRect = ctrl.visualRect ?? ctrl.rect;
-      const vBand = Math.max(24, ctrlRect.height * 0.75);
-      const minY = ctrlRect.midY - vBand;
-      const maxY = ctrlRect.midY + vBand;
-      const startIdx = lowerBoundMidY(containerLabels, minY);
-
-      let rowLabelCount = 0;
-      let anyMultiline = false;
-      let primaryLbl: (typeof labelRows)[number] | undefined;
-      let primaryDist = Number.POSITIVE_INFINITY;
-
-      for (let i = startIdx; i < containerLabels.length; i++) {
-        const lbl = containerLabels[i];
-        if (lbl.rect.midY > maxY) break;
-        if (lbl.rect.right > ctrlRect.left + 8) continue;
-        rowLabelCount++;
-        if (lbl.lineCount > 1) anyMultiline = true;
-        const d = Math.abs(lbl.rect.midY - ctrlRect.midY);
-        if (d < primaryDist) {
-          primaryDist = d;
-          primaryLbl = lbl;
-        }
-      }
-
-      if (rowLabelCount === 0 || !primaryLbl) continue;
-      const hasSubtitleOrMultiline = rowLabelCount > 1 || anyMultiline;
-      const fs = primaryLbl.fontSize || ctrl.fontSizePx || sampleByAtomId.get(ctrl.id)?.fontSize;
-      if (!fs || !Number.isFinite(fs) || fs <= 0) continue;
-      matchedRows.push({
-        containerKey: ctrlContainerKey,
-        rowTop: Math.min(primaryLbl.rect.top, ctrlRect.top),
-        control: ctrl,
-        fontSize: fs,
-        hasSubtitleOrMultiline,
+    const matchedRows: MatchedSettingsRow[] = [];
+    for (const [ctrlContainerKey, ctrls] of controlsByContainer) {
+      const containerLabels = labelsByContainer.get(ctrlContainerKey)!;
+      const labelIndex = buildBoundedSpatialIndex(
+        containerLabels.map((lbl, li) => ({
+          minX: lbl.rect.right,
+          maxX: lbl.rect.right,
+          minY: lbl.rect.midY,
+          maxY: lbl.rect.midY,
+          orderKey: String(li),
+          value: lbl,
+        })),
+      );
+      const orderedCtrls = [...ctrls].sort((a, b) => {
+        const ra = a.visualRect ?? a.rect;
+        const rb = b.visualRect ?? b.rect;
+        return ra.midY - rb.midY || ra.left - rb.left;
       });
+
+      let prevRowMidY = Number.NEGATIVE_INFINITY;
+      let prevRowRight = Number.NEGATIVE_INFINITY;
+      for (const ctrl of orderedCtrls) {
+        const ctrlRect = ctrl.visualRect ?? ctrl.rect;
+        const vBand = Math.max(24, ctrlRect.height * 0.75);
+        const sameRowAsPrev = Math.abs(ctrlRect.midY - prevRowMidY) <= vBand;
+        const leftBound = sameRowAsPrev
+          ? Math.max(ctrlRect.left - 480, prevRowRight)
+          : ctrlRect.left - 480;
+        prevRowMidY = ctrlRect.midY;
+        prevRowRight = ctrlRect.right;
+
+        const q = labelIndex.queryBounded(
+          leftBound,
+          ctrlRect.midY - vBand,
+          ctrlRect.left + 8,
+          ctrlRect.midY + vBand,
+          { maxResults: 8 },
+        );
+        if (q.items.length === 0) continue;
+
+        let rowLabelCount = 0;
+        let anyMultiline = false;
+        let primaryLbl: (typeof labelRows)[number] | undefined;
+        let primaryDist = Number.POSITIVE_INFINITY;
+
+        for (const lbl of q.items) {
+          if (lbl.rect.right > ctrlRect.left + 8) continue;
+          rowLabelCount++;
+          if (lbl.lineCount > 1) anyMultiline = true;
+          const d = Math.abs(lbl.rect.midY - ctrlRect.midY);
+          if (d < primaryDist) {
+            primaryDist = d;
+            primaryLbl = lbl;
+          }
+        }
+
+        if (rowLabelCount === 0 || !primaryLbl) continue;
+        const hasSubtitleOrMultiline = rowLabelCount > 1 || anyMultiline || !q.complete;
+        const fs = primaryLbl.fontSize || ctrl.fontSizePx || sampleByAtomId.get(ctrl.id)?.fontSize;
+        if (!fs || !Number.isFinite(fs) || fs <= 0) continue;
+        matchedRows.push({
+          containerKey: ctrlContainerKey,
+          rowTop: Math.min(primaryLbl.rect.top, ctrlRect.top),
+          control: ctrl,
+          fontSize: fs,
+          hasSubtitleOrMultiline,
+        });
+      }
     }
 
     // Group matched single-line rows by containerKey

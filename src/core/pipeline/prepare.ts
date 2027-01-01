@@ -45,6 +45,7 @@ export interface CoreAtomAnalysisInput {
   readonly webTargetsTruncated?: boolean;
   /** Sidecar nameless clickable icon targets evaluated only by L1 `icon-control-accessible-name` (never enters VisualAtom[] / L0). */
   readonly unlabeledIconTargets?: readonly VisualAtom[];
+  readonly unlabeledIconTargetsTruncated?: number;
   readonly atoms: readonly VisualAtom[];
   readonly viewport: { readonly width: number; readonly height: number };
   readonly platform?: PlatformKind;

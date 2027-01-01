@@ -1,4 +1,6 @@
 import { round2 } from '../../geometry.js';
+import { compareCanonicalStrings } from '../../order.js';
+import { buildBoundedSpatialIndex } from '../../spatial-index.js';
 import type { VisualAtom } from '../../types/atom.js';
 import type { LayoutScope } from '../../types/l2/spec.js';
 import { formatMeasuredAgainstNearest, matchTokenValue, prepareSortedScale } from './nearest.js';
@@ -186,100 +188,98 @@ export function evaluateSiblingSpacingRules(
       if (horizSeps.length === 0) {
         specSkips.push({ ruleId, metric: 'separatorClearance', reason: 'no-separators' });
       } else {
-        // Pre-sort separators by `top` (for nearest below) and `bottom` (for nearest above)
-        // so each control checks at most 1 nearest valid separator per vertical direction in O(log S).
-        const sepsByTop = [...horizSeps].sort((x, y) => x.top - y.top);
-        const sepsByBottom = [...horizSeps].sort((x, y) => x.bottom - y.bottom);
-
-        const lowerBoundTop = (target: number): number => {
-          let lo = 0;
-          let hi = sepsByTop.length;
-          while (lo < hi) {
-            const mid = (lo + hi) >>> 1;
-            if (sepsByTop[mid].top < target) lo = mid + 1;
-            else hi = mid;
-          }
-          return lo;
-        };
-        const upperBoundBottom = (target: number): number => {
-          let lo = 0;
-          let hi = sepsByBottom.length;
-          while (lo < hi) {
-            const mid = (lo + hi) >>> 1;
-            if (sepsByBottom[mid].bottom <= target) lo = mid + 1;
-            else hi = mid;
-          }
-          return lo - 1;
-        };
+        // 2D STR R-Tree over horizontal separators eliminates O(N*S) scans when separators are
+        // horizontally offset from controls, while canonical ID order guarantees deterministic caps.
+        const sepIndex = buildBoundedSpatialIndex(
+          horizSeps.map((sep, si) => ({
+            minX: sep.left,
+            maxX: sep.right,
+            minY: sep.top,
+            maxY: sep.bottom,
+            orderKey: String(si),
+            value: sep,
+          })),
+        );
+        const orderedControls = [...matched].sort((x, y) => compareCanonicalStrings(x.id, y.id));
 
         let sepChecked = 0;
         let sepViolationsEmitted = 0;
         let sepViolationsCapped = false;
 
-        for (const a of matched) {
+        for (const a of orderedControls) {
+          if (sepViolationsCapped) break;
           const r = a.visualRect ?? a.rect;
           const minOx = Math.min(20, r.width * 0.5);
+          const localSeps = sepIndex.queryBounded(r.left, r.top - 64, r.right, r.bottom + 64).items;
+          let bestAbove = Number.POSITIVE_INFINITY;
+          let bestBelow = Number.POSITIVE_INFINITY;
+
+          for (const sep of localSeps) {
+            const ox = Math.min(r.right, sep.right) - Math.max(r.left, sep.left);
+            if (ox < minOx) continue;
+            if (sep.top >= r.bottom) {
+              const dist = sep.top - r.bottom;
+              if (dist <= 64 && dist < bestBelow) bestBelow = dist;
+            } else if (sep.bottom <= r.top) {
+              const dist = r.top - sep.bottom;
+              if (dist <= 64 && dist < bestAbove) bestAbove = dist;
+            }
+          }
+
           const nearestDists: number[] = [];
+          if (bestBelow <= 64) nearestDists.push(bestBelow);
+          if (bestAbove <= 64) nearestDists.push(bestAbove);
+          if (nearestDists.length === 0) continue;
 
-          // Nearest separator below r (sep.top >= r.bottom, dist <= 64)
-          const startBelow = lowerBoundTop(r.bottom);
-          for (let si = startBelow; si < sepsByTop.length; si++) {
-            const sep = sepsByTop[si];
-            const dist = sep.top - r.bottom;
-            if (dist > 64) break;
-            const ox = Math.min(r.right, sep.right) - Math.max(r.left, sep.left);
-            if (ox >= minOx) {
-              nearestDists.push(dist);
-              break;
-            }
-          }
-
-          // Nearest separator above r (sep.bottom <= r.top, dist <= 64)
-          const startAbove = upperBoundBottom(r.top);
-          for (let si = startAbove; si >= 0; si--) {
-            const sep = sepsByBottom[si];
-            const dist = r.top - sep.bottom;
-            if (dist > 64) break;
-            const ox = Math.min(r.right, sep.right) - Math.max(r.left, sep.left);
-            if (ox >= minOx) {
-              nearestDists.push(dist);
-              break;
-            }
-          }
-
+          const failingDists: number[] = [];
+          const passingDists: number[] = [];
           for (const dist of nearestDists) {
             sepChecked++;
             if (dist + tol < rule.minSeparatorClearance) {
-              if (sepViolationsEmitted < MAX_SEP_VIOLATIONS_PER_RULE) {
-                sepViolationsEmitted++;
-                violations.push({
-                  basis: 'project-convention-spec',
-                  ruleId,
-                  kind: 'siblingSpacing',
-                  metric: 'separatorClearance',
-                  scope,
-                  direction: dir,
-                  atomIds: [a.id],
-                  expected: rule.minSeparatorClearance,
-                  measured: round2(dist),
-                  unit: input.unit,
-                  delta: round2(dist - rule.minSeparatorClearance),
-                  tolerance: tol,
-                });
-              } else {
+              failingDists.push(dist);
+            } else {
+              passingDists.push(dist);
+            }
+          }
+
+          for (const dist of failingDists) {
+            if (sepViolationsEmitted < MAX_SEP_VIOLATIONS_PER_RULE) {
+              sepViolationsEmitted++;
+              violations.push({
+                basis: 'project-convention-spec',
+                ruleId,
+                kind: 'siblingSpacing',
+                metric: 'separatorClearance',
+                scope,
+                direction: dir,
+                atomIds: [a.id],
+                expected: rule.minSeparatorClearance,
+                measured: round2(dist),
+                unit: input.unit,
+                delta: round2(dist - rule.minSeparatorClearance),
+                tolerance: tol,
+              });
+              if (sepViolationsEmitted >= MAX_SEP_VIOLATIONS_PER_RULE) {
                 sepViolationsCapped = true;
+                break;
               }
             } else {
-              proofCandidates.push({
-                viewKey: input.viewKey,
-                scopeId: input.scopeId,
-                ruleId,
-                atomIds: [a.id],
-                fact: 'siblingSpacing',
-                value: round2(dist),
-                verified: true,
-              });
+              sepViolationsCapped = true;
+              break;
             }
+          }
+
+          // Never issue passed proof if this control had any violation or if truncation was reached.
+          if (failingDists.length === 0 && !sepViolationsCapped && passingDists.length > 0) {
+            proofCandidates.push({
+              viewKey: input.viewKey,
+              scopeId: input.scopeId,
+              ruleId,
+              atomIds: [a.id],
+              fact: 'siblingSpacing',
+              value: round2(Math.min(...passingDists)),
+              verified: true,
+            });
           }
         }
         if (sepChecked === 0) {

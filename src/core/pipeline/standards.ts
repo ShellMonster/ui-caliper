@@ -348,6 +348,7 @@ export function runStandardsStage(
     webTargets: input.webTargets,
     webTargetsTruncated: input.webTargetsTruncated,
     unlabeledIconTargets: input.unlabeledIconTargets,
+    unlabeledIconTargetsTruncated: input.unlabeledIconTargetsTruncated,
     typographySamples: l0.typographySamples,
     typographyTruncated: l0.typographyCoverage.truncated,
     atoms: l0.retainedAtoms,

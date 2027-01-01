@@ -9,7 +9,8 @@ import {
   readOwnArrayItem,
   readOwnDataProp,
 } from '../../spec-validation.js';
-import type { PlatformKind } from '../../types/base.js';
+import type { CoordUnit, PlatformKind } from '../../types/base.js';
+import type { LayoutScope } from '../../types/l2/spec.js';
 import type {
   DarkSurfaceSlotConventionRule,
   EdgeToEdgeSurfaceConventionRule,
@@ -32,29 +33,54 @@ const VALID_EQUAL_WIDTH_ROLES: ReadonlySet<string> = new Set([
   'segmented-tab',
 ]);
 
-function validateOptionalUnit(
-  raw: Record<string, unknown>,
+function cloneScope(raw: unknown, path: string): LayoutScope {
+  assertSpecScope(raw, path);
+  if (typeof raw === 'string') return raw;
+  const rec = raw as Record<string, unknown>;
+  const key = Object.keys(rec)[0] as 'testId' | 'regionId' | 'selector';
+  const val = readOwnDataProp<string>(rec, key, path)!;
+  return { [key]: val } as LayoutScope;
+}
+
+function cloneOptionalWidth(
+  raw: unknown,
   path: string,
-): void {
+): { readonly min?: number; readonly maxExclusive?: number } | undefined {
+  if (raw === undefined) return undefined;
+  assertSpecWidthRange(raw, path);
+  const rec = raw as Record<string, unknown>;
+  const min = readOwnDataProp<number>(rec, 'min', path);
+  const maxExclusive = readOwnDataProp<number>(rec, 'maxExclusive', path);
+  return {
+    ...(min !== undefined ? { min } : {}),
+    ...(maxExclusive !== undefined ? { maxExclusive } : {}),
+  };
+}
+
+function readOptionalUnit(
+  raw: Record<string, unknown>,
+  platform: PlatformKind | undefined,
+  path: string,
+): CoordUnit | undefined {
   const unit = readOwnDataProp<unknown>(raw, 'unit', path);
-  if (unit === undefined) return;
+  if (unit === undefined) return undefined;
   if (typeof unit !== 'string' || !UNITS.has(unit)) {
     throw new RangeError(`${path}.unit must be px, dp or pt`);
   }
-  const platform = readOwnDataProp<unknown>(raw, 'platform', path);
   if (platform === undefined) {
     throw new RangeError(`${path}.unit requires an explicit ${path}.platform`);
   }
-  const expected = defaultUnitForPlatform(platform as PlatformKind);
+  const expected = defaultUnitForPlatform(platform);
   if (unit !== expected) {
     throw new RangeError(`${path}.unit must be ${expected} for ${platform}`);
   }
+  return unit as CoordUnit;
 }
 
 export function validateSiblingSpacingConvention(
   raw: unknown,
   path: string,
-): asserts raw is SiblingSpacingConventionRule {
+): SiblingSpacingConventionRule {
   assertRecordKeys(raw, path, [
     'id',
     'platform',
@@ -68,25 +94,32 @@ export function validateSiblingSpacingConvention(
     'tolerance',
     'unit',
   ]);
-  if (raw.id !== undefined) assertSpecName(raw.id, `${path}.id`);
-  if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
-  if (raw.scope !== undefined) assertSpecScope(raw.scope, `${path}.scope`);
-  if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
-  if (raw.axis !== undefined && raw.axis !== 'horizontal' && raw.axis !== 'vertical') {
+  const id = readOwnDataProp<unknown>(raw, 'id', path);
+  if (id !== undefined) assertSpecName(id, `${path}.id`);
+  const platform = readOwnDataProp<unknown>(raw, 'platform', path);
+  if (platform !== undefined) assertSpecPlatform(platform, `${path}.platform`);
+  const rawScope = readOwnDataProp<unknown>(raw, 'scope', path);
+  const scope = rawScope !== undefined ? cloneScope(rawScope, `${path}.scope`) : undefined;
+  const width = cloneOptionalWidth(readOwnDataProp<unknown>(raw, 'width', path), `${path}.width`);
+  const axis = readOwnDataProp<unknown>(raw, 'axis', path);
+  if (axis !== undefined && axis !== 'horizontal' && axis !== 'vertical') {
     throw new RangeError(`${path}.axis must be "horizontal" or "vertical"`);
   }
 
   let hasExpectation = false;
+  let cleanAllowedGaps: number[] | undefined;
   const allowedGaps = readOwnDataProp<unknown>(raw, 'allowedGaps', path);
   if (allowedGaps !== undefined) {
     if (!Array.isArray(allowedGaps) || allowedGaps.length === 0 || allowedGaps.length > 64) {
       throw new RangeError(`${path}.allowedGaps must be a non-empty array of at most 64 numbers`);
     }
+    cleanAllowedGaps = [];
     for (let i = 0; i < allowedGaps.length; i++) {
       const v = readOwnArrayItem<unknown>(allowedGaps, i, `${path}.allowedGaps`);
       if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 512) {
         throw new RangeError(`${path}.allowedGaps[${i}] must be a finite number in [0, 512]`);
       }
+      cleanAllowedGaps.push(v);
     }
     hasExpectation = true;
   }
@@ -104,21 +137,12 @@ export function validateSiblingSpacingConvention(
     }
     hasExpectation = true;
   }
-  if (
-    minGap !== undefined &&
-    maxGap !== undefined &&
-    (minGap as number) > (maxGap as number)
-  ) {
+  if (minGap !== undefined && maxGap !== undefined && (minGap as number) > (maxGap as number)) {
     throw new RangeError(`${path}.minGap must not exceed maxGap`);
   }
   const minSep = readOwnDataProp<unknown>(raw, 'minSeparatorClearance', path);
   if (minSep !== undefined) {
-    if (
-      typeof minSep !== 'number' ||
-      !Number.isFinite(minSep) ||
-      minSep < 0 ||
-      minSep > 128
-    ) {
+    if (typeof minSep !== 'number' || !Number.isFinite(minSep) || minSep < 0 || minSep > 128) {
       throw new RangeError(`${path}.minSeparatorClearance must be a finite number in [0, 128]`);
     }
     hasExpectation = true;
@@ -130,51 +154,73 @@ export function validateSiblingSpacingConvention(
       throw new RangeError(`${path}.tolerance must be in [0, 64]`);
     }
   }
-  validateOptionalUnit(raw, path);
+  const unit = readOptionalUnit(raw, platform as PlatformKind | undefined, path);
   if (!hasExpectation) {
     throw new RangeError(
       `${path} must specify at least one of allowedGaps, minGap, maxGap or minSeparatorClearance`,
     );
   }
+  return {
+    ...(id !== undefined ? { id: id as string } : {}),
+    ...(platform !== undefined ? { platform: platform as PlatformKind } : {}),
+    ...(scope !== undefined ? { scope } : {}),
+    ...(width !== undefined ? { width } : {}),
+    ...(axis !== undefined ? { axis: axis as 'horizontal' | 'vertical' } : {}),
+    ...(cleanAllowedGaps !== undefined ? { allowedGaps: cleanAllowedGaps } : {}),
+    ...(minGap !== undefined ? { minGap: minGap as number } : {}),
+    ...(maxGap !== undefined ? { maxGap: maxGap as number } : {}),
+    ...(minSep !== undefined ? { minSeparatorClearance: minSep as number } : {}),
+    ...(tol !== undefined ? { tolerance: tol as number } : {}),
+    ...(unit !== undefined ? { unit } : {}),
+  };
 }
 
 export function validateMaxTextLinesConvention(
   raw: unknown,
   path: string,
-): asserts raw is MaxTextLinesConventionRule {
+): MaxTextLinesConventionRule {
   assertRecordKeys(raw, path, ['id', 'platform', 'scope', 'width', 'role', 'maxLines']);
-  if (raw.id !== undefined) assertSpecName(raw.id, `${path}.id`);
-  if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
-  if (raw.scope !== undefined) assertSpecScope(raw.scope, `${path}.scope`);
-  if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
+  const id = readOwnDataProp<unknown>(raw, 'id', path);
+  if (id !== undefined) assertSpecName(id, `${path}.id`);
+  const platform = readOwnDataProp<unknown>(raw, 'platform', path);
+  if (platform !== undefined) assertSpecPlatform(platform, `${path}.platform`);
+  const rawScope = readOwnDataProp<unknown>(raw, 'scope', path);
+  const scope = rawScope !== undefined ? cloneScope(rawScope, `${path}.scope`) : undefined;
+  const width = cloneOptionalWidth(readOwnDataProp<unknown>(raw, 'width', path), `${path}.width`);
   const role = readOwnDataProp<unknown>(raw, 'role', path);
   if (role !== undefined && (typeof role !== 'string' || !role.trim())) {
     throw new TypeError(`${path}.role must be a non-empty string`);
   }
   const maxLines = readOwnDataProp<unknown>(raw, 'maxLines', path);
-  if (
-    typeof maxLines !== 'number' ||
-    !Number.isInteger(maxLines) ||
-    maxLines < 1 ||
-    maxLines > 20
-  ) {
+  if (typeof maxLines !== 'number' || !Number.isInteger(maxLines) || maxLines < 1 || maxLines > 20) {
     throw new RangeError(`${path}.maxLines must be an integer in [1, 20]`);
   }
+  return {
+    ...(id !== undefined ? { id: id as string } : {}),
+    ...(platform !== undefined ? { platform: platform as PlatformKind } : {}),
+    ...(scope !== undefined ? { scope } : {}),
+    ...(width !== undefined ? { width } : {}),
+    ...(role !== undefined ? { role: role as string } : {}),
+    maxLines,
+  };
 }
 
 export function validateEdgeToEdgeSurfaceConvention(
   raw: unknown,
   path: string,
-): asserts raw is EdgeToEdgeSurfaceConventionRule {
+): EdgeToEdgeSurfaceConventionRule {
   assertRecordKeys(raw, path, ['id', 'platform', 'scope', 'width', 'edges', 'tolerance', 'unit']);
-  if (raw.id !== undefined) assertSpecName(raw.id, `${path}.id`);
-  if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
-  assertSpecScope(raw.scope, `${path}.scope`);
-  if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
+  const id = readOwnDataProp<unknown>(raw, 'id', path);
+  if (id !== undefined) assertSpecName(id, `${path}.id`);
+  const platform = readOwnDataProp<unknown>(raw, 'platform', path);
+  if (platform !== undefined) assertSpecPlatform(platform, `${path}.platform`);
+  const scope = cloneScope(readOwnDataProp<unknown>(raw, 'scope', path), `${path}.scope`);
+  const width = cloneOptionalWidth(readOwnDataProp<unknown>(raw, 'width', path), `${path}.width`);
   const edges = readOwnDataProp<unknown>(raw, 'edges', path);
   if (!Array.isArray(edges) || edges.length === 0 || edges.length > 4) {
     throw new RangeError(`${path}.edges must be a non-empty array of 1..4 edges`);
   }
+  const cleanEdges: SafeAreaEdgeName[] = [];
   const seen = new Set<SafeAreaEdgeName>();
   for (let i = 0; i < edges.length; i++) {
     const e = readOwnArrayItem<unknown>(edges, i, `${path}.edges`);
@@ -185,20 +231,31 @@ export function validateEdgeToEdgeSurfaceConvention(
       throw new RangeError(`${path}.edges contains duplicate edge "${e}"`);
     }
     seen.add(e as SafeAreaEdgeName);
+    cleanEdges.push(e as SafeAreaEdgeName);
   }
-  if (raw.tolerance !== undefined) {
-    assertNonNegativeFinite(raw.tolerance, `${path}.tolerance`);
-    if ((raw.tolerance as number) > 32) {
+  const tol = readOwnDataProp<unknown>(raw, 'tolerance', path);
+  if (tol !== undefined) {
+    assertNonNegativeFinite(tol, `${path}.tolerance`);
+    if ((tol as number) > 32) {
       throw new RangeError(`${path}.tolerance must be in [0, 32]`);
     }
   }
-  validateOptionalUnit(raw, path);
+  const unit = readOptionalUnit(raw, platform as PlatformKind | undefined, path);
+  return {
+    ...(id !== undefined ? { id: id as string } : {}),
+    ...(platform !== undefined ? { platform: platform as PlatformKind } : {}),
+    scope,
+    ...(width !== undefined ? { width } : {}),
+    edges: cleanEdges,
+    ...(tol !== undefined ? { tolerance: tol as number } : {}),
+    ...(unit !== undefined ? { unit } : {}),
+  };
 }
 
 export function validateDarkSurfaceSlotConvention(
   raw: unknown,
   path: string,
-): asserts raw is DarkSurfaceSlotConventionRule {
+): DarkSurfaceSlotConventionRule {
   assertRecordKeys(raw, path, [
     'id',
     'platform',
@@ -208,48 +265,62 @@ export function validateDarkSurfaceSlotConvention(
     'maxLuminance',
     'maxWhitePatchRatio',
   ]);
-  if (raw.id !== undefined) assertSpecName(raw.id, `${path}.id`);
-  if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
-  assertSpecScope(raw.scope, `${path}.scope`);
-  if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
-  if (raw.forbidLightBackground !== undefined && raw.forbidLightBackground !== true) {
+  const id = readOwnDataProp<unknown>(raw, 'id', path);
+  if (id !== undefined) assertSpecName(id, `${path}.id`);
+  const platform = readOwnDataProp<unknown>(raw, 'platform', path);
+  if (platform !== undefined) assertSpecPlatform(platform, `${path}.platform`);
+  const scope = cloneScope(readOwnDataProp<unknown>(raw, 'scope', path), `${path}.scope`);
+  const width = cloneOptionalWidth(readOwnDataProp<unknown>(raw, 'width', path), `${path}.width`);
+  const forbidLightBackground = readOwnDataProp<unknown>(raw, 'forbidLightBackground', path);
+  if (forbidLightBackground !== undefined && forbidLightBackground !== true) {
     throw new RangeError(`${path}.forbidLightBackground must be true when provided`);
   }
-  if (raw.maxLuminance !== undefined) {
+  const maxLuminance = readOwnDataProp<unknown>(raw, 'maxLuminance', path);
+  if (maxLuminance !== undefined) {
     if (
-      typeof raw.maxLuminance !== 'number' ||
-      !Number.isFinite(raw.maxLuminance) ||
-      raw.maxLuminance < 0.05 ||
-      raw.maxLuminance > 0.9
+      typeof maxLuminance !== 'number' ||
+      !Number.isFinite(maxLuminance) ||
+      maxLuminance < 0.05 ||
+      maxLuminance > 0.9
     ) {
       throw new RangeError(`${path}.maxLuminance must be a finite number in [0.05, 0.9]`);
     }
   }
-  if (raw.maxWhitePatchRatio !== undefined) {
+  const maxWhitePatchRatio = readOwnDataProp<unknown>(raw, 'maxWhitePatchRatio', path);
+  if (maxWhitePatchRatio !== undefined) {
     if (
-      typeof raw.maxWhitePatchRatio !== 'number' ||
-      !Number.isFinite(raw.maxWhitePatchRatio) ||
-      raw.maxWhitePatchRatio <= 0 ||
-      raw.maxWhitePatchRatio > 1
+      typeof maxWhitePatchRatio !== 'number' ||
+      !Number.isFinite(maxWhitePatchRatio) ||
+      maxWhitePatchRatio <= 0 ||
+      maxWhitePatchRatio > 1
     ) {
       throw new RangeError(`${path}.maxWhitePatchRatio must be a finite number in (0, 1]`);
     }
   }
   if (
-    raw.forbidLightBackground === undefined &&
-    raw.maxLuminance === undefined &&
-    raw.maxWhitePatchRatio === undefined
+    forbidLightBackground === undefined &&
+    maxLuminance === undefined &&
+    maxWhitePatchRatio === undefined
   ) {
     throw new RangeError(
       `${path} must specify forbidLightBackground: true, maxLuminance, or maxWhitePatchRatio`,
     );
   }
+  return {
+    ...(id !== undefined ? { id: id as string } : {}),
+    ...(platform !== undefined ? { platform: platform as PlatformKind } : {}),
+    scope,
+    ...(width !== undefined ? { width } : {}),
+    ...(forbidLightBackground === true ? { forbidLightBackground: true } : {}),
+    ...(maxLuminance !== undefined ? { maxLuminance: maxLuminance as number } : {}),
+    ...(maxWhitePatchRatio !== undefined ? { maxWhitePatchRatio: maxWhitePatchRatio as number } : {}),
+  };
 }
 
 export function validateEqualWidthGroupConvention(
   raw: unknown,
   path: string,
-): asserts raw is EqualWidthGroupConventionRule {
+): EqualWidthGroupConventionRule {
   assertRecordKeys(raw, path, [
     'id',
     'platform',
@@ -260,32 +331,48 @@ export function validateEqualWidthGroupConvention(
     'tolerance',
     'unit',
   ]);
-  if (raw.id !== undefined) assertSpecName(raw.id, `${path}.id`);
-  if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
-  if (raw.scope !== undefined) assertSpecScope(raw.scope, `${path}.scope`);
-  if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
-  if (raw.role !== undefined) {
-    if (typeof raw.role !== 'string' || !VALID_EQUAL_WIDTH_ROLES.has(raw.role)) {
+  const id = readOwnDataProp<unknown>(raw, 'id', path);
+  if (id !== undefined) assertSpecName(id, `${path}.id`);
+  const platform = readOwnDataProp<unknown>(raw, 'platform', path);
+  if (platform !== undefined) assertSpecPlatform(platform, `${path}.platform`);
+  const rawScope = readOwnDataProp<unknown>(raw, 'scope', path);
+  const scope = rawScope !== undefined ? cloneScope(rawScope, `${path}.scope`) : undefined;
+  const width = cloneOptionalWidth(readOwnDataProp<unknown>(raw, 'width', path), `${path}.width`);
+  const role = readOwnDataProp<unknown>(raw, 'role', path);
+  if (role !== undefined) {
+    if (typeof role !== 'string' || !VALID_EQUAL_WIDTH_ROLES.has(role)) {
       throw new RangeError(
         `${path}.role must be one of ${[...VALID_EQUAL_WIDTH_ROLES].join(', ')}`,
       );
     }
   }
-  if (raw.minGroupSize !== undefined) {
+  const minGroupSize = readOwnDataProp<unknown>(raw, 'minGroupSize', path);
+  if (minGroupSize !== undefined) {
     if (
-      typeof raw.minGroupSize !== 'number' ||
-      !Number.isInteger(raw.minGroupSize) ||
-      raw.minGroupSize < 2 ||
-      raw.minGroupSize > 32
+      typeof minGroupSize !== 'number' ||
+      !Number.isInteger(minGroupSize) ||
+      minGroupSize < 2 ||
+      minGroupSize > 32
     ) {
       throw new RangeError(`${path}.minGroupSize must be an integer in [2, 32]`);
     }
   }
-  if (raw.tolerance !== undefined) {
-    assertNonNegativeFinite(raw.tolerance, `${path}.tolerance`);
-    if ((raw.tolerance as number) > 32) {
+  const tol = readOwnDataProp<unknown>(raw, 'tolerance', path);
+  if (tol !== undefined) {
+    assertNonNegativeFinite(tol, `${path}.tolerance`);
+    if ((tol as number) > 32) {
       throw new RangeError(`${path}.tolerance must be in [0, 32]`);
     }
   }
-  validateOptionalUnit(raw, path);
+  const unit = readOptionalUnit(raw, platform as PlatformKind | undefined, path);
+  return {
+    ...(id !== undefined ? { id: id as string } : {}),
+    ...(platform !== undefined ? { platform: platform as PlatformKind } : {}),
+    ...(scope !== undefined ? { scope } : {}),
+    ...(width !== undefined ? { width } : {}),
+    ...(role !== undefined ? { role: role as EqualWidthGroupConventionRule['role'] } : {}),
+    ...(minGroupSize !== undefined ? { minGroupSize: minGroupSize as number } : {}),
+    ...(tol !== undefined ? { tolerance: tol as number } : {}),
+    ...(unit !== undefined ? { unit } : {}),
+  };
 }
