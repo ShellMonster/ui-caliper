@@ -1,10 +1,19 @@
+import { MAX_OPTICAL_OCCLUSIONS } from '../core/evidence/occlusion.js';
 import { clamp, round2 } from '../core/geometry.js';
 import { buildBoundedSpatialIndex } from '../core/spatial-index.js';
 import type { VisualAtom } from '../core/types/atom.js';
 import type { LayerKind } from '../core/types/base.js';
 import type { BoxRect } from '../core/types/bounds.js';
+import type { OpticalOcclusionOverflow } from '../core/types/paint.js';
 
 export const MIN_VISIBLE_BACKDROP_ALPHA = 0.05;
+export const MAX_SIBLING_BACKDROP_PROPAGATION_BUDGET = MAX_OPTICAL_OCCLUSIONS;
+
+export interface SharedFrameOpticalOcclusionPlan {
+  readonly occlusionsByLayer: ReadonlyArray<readonly BoxRect[] | undefined>;
+  readonly overflowByLayer: ReadonlyArray<OpticalOcclusionOverflow | undefined>;
+  readonly siblingBackdropPropagationTruncated: boolean;
+}
 
 export function isModalBackdropLayerKind(kind: LayerKind): boolean {
   return kind === 'sheet' || kind === 'dialog' || kind === 'drawer';
@@ -66,6 +75,12 @@ export interface NativeLayerOcclusionNode {
   readonly atoms: readonly VisualAtom[];
 }
 
+function boxFromEdges(left: number, top: number, right: number, bottom: number): BoxRect {
+  const width = round2(right - left);
+  const height = round2(bottom - top);
+  return { left, top, right, bottom, width, height, midX: round2(left + width / 2), midY: round2(top + height / 2) };
+}
+
 export function computeAtomsUnionRect(atoms: readonly VisualAtom[]): BoxRect | undefined {
   if (atoms.length === 0) return undefined;
   let left = Infinity;
@@ -79,18 +94,7 @@ export function computeAtomsUnionRect(atoms: readonly VisualAtom[]): BoxRect | u
     if (a.rect.bottom > bottom) bottom = a.rect.bottom;
   }
   if (!Number.isFinite(left) || right <= left || bottom <= top) return undefined;
-  const width = round2(right - left);
-  const height = round2(bottom - top);
-  return {
-    left: round2(left),
-    top: round2(top),
-    right: round2(right),
-    bottom: round2(bottom),
-    width,
-    height,
-    midX: round2(left + width / 2),
-    midY: round2(top + height / 2),
-  };
+  return boxFromEdges(round2(left), round2(top), round2(right), round2(bottom));
 }
 
 function clampRectToViewport(
@@ -114,18 +118,7 @@ function clampRectToViewport(
   const right = round2(clamp(rect.right, 0, viewport.width));
   const bottom = round2(clamp(rect.bottom, 0, viewport.height));
   if (right <= left || bottom <= top) return undefined;
-  const width = round2(right - left);
-  const height = round2(bottom - top);
-  return {
-    left,
-    top,
-    right,
-    bottom,
-    width,
-    height,
-    midX: round2(left + width / 2),
-    midY: round2(top + height / 2),
-  };
+  return boxFromEdges(left, top, right, bottom);
 }
 
 const SMALL_PRUNE_EXACT_LIMIT = 32;
@@ -137,141 +130,79 @@ function coversFullViewport(
   viewport: { readonly width: number; readonly height: number },
 ): boolean {
   return (
-    rect.left <= 0.5 &&
-    rect.top <= 0.5 &&
-    rect.right >= viewport.width - 0.5 &&
-    rect.bottom >= viewport.height - 0.5
+    rect.left <= 0 &&
+    rect.top <= 0 &&
+    rect.right >= viewport.width &&
+    rect.bottom >= viewport.height
   );
 }
 
+function mergeAxisAlignedBands(
+  rects: readonly BoxRect[],
+  axis: 'vertical' | 'horizontal',
+): readonly BoxRect[] {
+  if (rects.length <= 1) return rects;
+  const groups = new Map<string, BoxRect[]>();
+  for (let i = 0; i < rects.length; i++) {
+    const r = rects[i];
+    const key = axis === 'vertical' ? `${r.left},${r.right}` : `${r.top},${r.bottom}`;
+    const list = groups.get(key);
+    if (list) list.push(r);
+    else groups.set(key, [r]);
+  }
+  const out: BoxRect[] = [];
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      out.push(group[0]);
+      continue;
+    }
+    if (axis === 'vertical') {
+      group.sort((a, b) => a.top - b.top || a.bottom - b.bottom);
+      const l = group[0].left;
+      const r = group[0].right;
+      let t = group[0].top;
+      let b = group[0].bottom;
+      for (let i = 1; i < group.length; i++) {
+        const next = group[i];
+        if (next.top <= b) {
+          if (next.bottom > b) b = next.bottom;
+        } else {
+          out.push(boxFromEdges(l, t, r, b));
+          t = next.top;
+          b = next.bottom;
+        }
+      }
+      out.push(boxFromEdges(l, t, r, b));
+    } else {
+      group.sort((a, b) => a.left - b.left || a.right - b.right);
+      let l = group[0].left;
+      let r = group[0].right;
+      const t = group[0].top;
+      const b = group[0].bottom;
+      for (let i = 1; i < group.length; i++) {
+        const next = group[i];
+        if (next.left <= r) {
+          if (next.right > r) r = next.right;
+        } else {
+          out.push(boxFromEdges(l, t, r, b));
+          l = next.left;
+          r = next.right;
+        }
+      }
+      out.push(boxFromEdges(l, t, r, b));
+    }
+  }
+  return out;
+}
+
 /**
- * Lossless O(K log K) interval merge for overlapping or touching rects that share the exact
- * same horizontal span `[left, right]` (or exact same vertical span `[top, bottom]`).
- * Never bridges gaps between disjoint rects and never drops any covered area.
+ * Exact, zero-expansion O(K log K) interval merge for overlapping or touching rects that share
+ * the exact same horizontal span (`left === left && right === right`) or exact same vertical span
+ * (`top === top && bottom === bottom`). Never expands edges, never bridges gaps, never drops area.
  */
 function mergeAlignedBandRects(rects: readonly BoxRect[]): readonly BoxRect[] {
   if (rects.length <= 1) return rects;
-
-  // Pass 1: merge overlapping/touching rects with identical horizontal span [left, right]
-  const byXSpan = new Map<string, BoxRect[]>();
-  for (let i = 0; i < rects.length; i++) {
-    const r = rects[i];
-    const key = `${Math.round(r.left * 2)},${Math.round(r.right * 2)}`;
-    const list = byXSpan.get(key);
-    if (list) list.push(r);
-    else byXSpan.set(key, [r]);
-  }
-  const afterVertical: BoxRect[] = [];
-  for (const group of byXSpan.values()) {
-    if (group.length === 1) {
-      afterVertical.push(group[0]);
-      continue;
-    }
-    group.sort((a, b) => a.top - b.top || a.bottom - b.bottom);
-    let curL = group[0].left;
-    let curR = group[0].right;
-    let curT = group[0].top;
-    let curB = group[0].bottom;
-    for (let i = 1; i < group.length; i++) {
-      const next = group[i];
-      if (next.top <= curB + 0.5) {
-        if (next.bottom > curB) curB = next.bottom;
-        if (next.left < curL) curL = next.left;
-        if (next.right > curR) curR = next.right;
-      } else {
-        const w = round2(curR - curL);
-        const h = round2(curB - curT);
-        afterVertical.push({
-          left: round2(curL),
-          top: round2(curT),
-          right: round2(curR),
-          bottom: round2(curB),
-          width: w,
-          height: h,
-          midX: round2(curL + w / 2),
-          midY: round2(curT + h / 2),
-        });
-        curL = next.left;
-        curR = next.right;
-        curT = next.top;
-        curB = next.bottom;
-      }
-    }
-    const w = round2(curR - curL);
-    const h = round2(curB - curT);
-    afterVertical.push({
-      left: round2(curL),
-      top: round2(curT),
-      right: round2(curR),
-      bottom: round2(curB),
-      width: w,
-      height: h,
-      midX: round2(curL + w / 2),
-      midY: round2(curT + h / 2),
-    });
-  }
-
-  if (afterVertical.length <= 1) return afterVertical;
-
-  // Pass 2: merge overlapping/touching rects with identical vertical span [top, bottom]
-  const byYSpan = new Map<string, BoxRect[]>();
-  for (let i = 0; i < afterVertical.length; i++) {
-    const r = afterVertical[i];
-    const key = `${Math.round(r.top * 2)},${Math.round(r.bottom * 2)}`;
-    const list = byYSpan.get(key);
-    if (list) list.push(r);
-    else byYSpan.set(key, [r]);
-  }
-  const merged: BoxRect[] = [];
-  for (const group of byYSpan.values()) {
-    if (group.length === 1) {
-      merged.push(group[0]);
-      continue;
-    }
-    group.sort((a, b) => a.left - b.left || a.right - b.right);
-    let curL = group[0].left;
-    let curR = group[0].right;
-    let curT = group[0].top;
-    let curB = group[0].bottom;
-    for (let i = 1; i < group.length; i++) {
-      const next = group[i];
-      if (next.left <= curR + 0.5) {
-        if (next.right > curR) curR = next.right;
-        if (next.top < curT) curT = next.top;
-        if (next.bottom > curB) curB = next.bottom;
-      } else {
-        const w = round2(curR - curL);
-        const h = round2(curB - curT);
-        merged.push({
-          left: round2(curL),
-          top: round2(curT),
-          right: round2(curR),
-          bottom: round2(curB),
-          width: w,
-          height: h,
-          midX: round2(curL + w / 2),
-          midY: round2(curT + h / 2),
-        });
-        curL = next.left;
-        curR = next.right;
-        curT = next.top;
-        curB = next.bottom;
-      }
-    }
-    const w = round2(curR - curL);
-    const h = round2(curB - curT);
-    merged.push({
-      left: round2(curL),
-      top: round2(curT),
-      right: round2(curR),
-      bottom: round2(curB),
-      width: w,
-      height: h,
-      midX: round2(curL + w / 2),
-      midY: round2(curT + h / 2),
-    });
-  }
-  return merged;
+  return mergeAxisAlignedBands(mergeAxisAlignedBands(rects, 'vertical'), 'horizontal');
 }
 
 function containsRect(outer: BoxRect, inner: BoxRect): boolean {
@@ -429,8 +360,21 @@ export function computeSharedFrameOpticalOcclusions(
   viewport: { readonly width: number; readonly height: number },
   hasSharedScreenshot: boolean,
 ): ReadonlyArray<readonly BoxRect[] | undefined> {
+  return computeSharedFrameOpticalOcclusionPlan(nodes, viewport, hasSharedScreenshot)
+    .occlusionsByLayer;
+}
+
+export function computeSharedFrameOpticalOcclusionPlan(
+  nodes: readonly NativeLayerOcclusionNode[],
+  viewport: { readonly width: number; readonly height: number },
+  hasSharedScreenshot: boolean,
+): SharedFrameOpticalOcclusionPlan {
   if (!hasSharedScreenshot || nodes.length <= 1) {
-    return nodes.map(() => undefined);
+    return {
+      occlusionsByLayer: nodes.map(() => undefined),
+      overflowByLayer: nodes.map(() => undefined),
+      siblingBackdropPropagationTruncated: false,
+    };
   }
 
   const nodeCount = nodes.length;
@@ -607,11 +551,16 @@ export function computeSharedFrameOpticalOcclusions(
     }
   }
 
-  // O(N) suffix propagation for same-parent sibling modal backdrops: when a later sibling
+  // Bounded O(N) suffix propagation for same-parent sibling modal backdrops: when a later sibling
   // overlay carries explicit sibling `backdropRects` (never host `ancestorBackdropRects`),
   // propagate its occluding coverage onto earlier siblings in the same parent container AND
   // downward to all descendant layers nested under those earlier siblings.
+  // Single merged/full-viewport rects share one reference in O(N); unmergeable staggered rects
+  // obey a hard per-parent propagation budget (`MAX_SIBLING_BACKDROP_PROPAGATION_BUDGET`) and
+  // conservatively degrade remaining earlier siblings to `overflowByLayer` (never O(N^2) copy).
   const directSiblingBackdropOccluders: Array<readonly BoxRect[] | undefined> = new Array(nodeCount);
+  const directSiblingBackdropOverflow: Array<OpticalOcclusionOverflow | undefined> = new Array(nodeCount);
+  let siblingBackdropPropagationTruncated = false;
   const siblingsByParentKey = new Map<string, number[]>();
   for (let idx = 1; idx < nodeCount; idx++) {
     const order = nodes[idx].siblingDrawOrder;
@@ -629,10 +578,36 @@ export function computeSharedFrameOpticalOcclusions(
     );
     let suffixRects: readonly BoxRect[] | undefined;
     let suffixFull = false;
+    let propagatedRefTotal = 0;
+    let budgetExceeded = false;
+    let overflowRectCount = 0;
     for (let gi = group.length - 1; gi >= 0; gi--) {
       const idx = group[gi];
-      if (suffixRects && suffixRects.length > 0) {
-        directSiblingBackdropOccluders[idx] = suffixRects;
+      if (budgetExceeded) {
+        directSiblingBackdropOverflow[idx] = {
+          count: Math.max(MAX_OPTICAL_OCCLUSIONS + 1, overflowRectCount),
+          limit: MAX_OPTICAL_OCCLUSIONS,
+        };
+      } else if (suffixRects && suffixRects.length > 0) {
+        if (suffixRects.length === 1) {
+          directSiblingBackdropOccluders[idx] = suffixRects;
+        } else if (
+          propagatedRefTotal + suffixRects.length > MAX_SIBLING_BACKDROP_PROPAGATION_BUDGET
+        ) {
+          budgetExceeded = true;
+          siblingBackdropPropagationTruncated = true;
+          overflowRectCount = Math.max(
+            MAX_OPTICAL_OCCLUSIONS + 1,
+            propagatedRefTotal + suffixRects.length,
+          );
+          directSiblingBackdropOverflow[idx] = {
+            count: overflowRectCount,
+            limit: MAX_OPTICAL_OCCLUSIONS,
+          };
+        } else {
+          directSiblingBackdropOccluders[idx] = suffixRects;
+          propagatedRefTotal += suffixRects.length;
+        }
       }
       const node = nodes[idx];
       if (!node.backdropRects || node.backdropRects.length === 0) continue;
@@ -642,28 +617,40 @@ export function computeSharedFrameOpticalOcclusions(
       if (fullViewportRect && eff.length === 1 && coversFullViewport(eff[0], viewport)) {
         suffixRects = [fullViewportRect];
         suffixFull = true;
-      } else {
-        const merged: BoxRect[] = suffixRects ? [...suffixRects] : [];
-        appendRects(merged, eff);
-        const compacted = compactBackdropRects(merged);
-        if (compacted.length > 0) {
-          suffixRects = compacted;
-          if (
-            fullViewportRect &&
-            compacted.length === 1 &&
-            coversFullViewport(compacted[0], viewport)
-          ) {
-            suffixFull = true;
-          }
+        budgetExceeded = false;
+        continue;
+      }
+      if (budgetExceeded) {
+        overflowRectCount += eff.length;
+        continue;
+      }
+      if (
+        suffixRects &&
+        suffixRects.length === 1 &&
+        eff.every((r) => containsRect(suffixRects![0], r))
+      ) {
+        continue;
+      }
+      const merged: BoxRect[] = suffixRects ? [...suffixRects] : [];
+      appendRects(merged, eff);
+      const compacted = compactBackdropRects(merged);
+      if (compacted.length > 0) {
+        suffixRects = compacted;
+        if (
+          fullViewportRect &&
+          compacted.length === 1 &&
+          coversFullViewport(compacted[0], viewport)
+        ) {
+          suffixFull = true;
         }
       }
     }
   }
 
-  // Propagate sibling backdrop occlusions downward along `parentLayerIndex` chains in O(L)
-  // so descendant layers nested inside an occluded earlier sibling (e.g. Popover inside Sheet 1)
-  // inherit the later sibling's backdrop occlusion.
+  // Propagate sibling backdrop occlusions and overflow markers downward along `parentLayerIndex`
+  // chains in O(L) so descendant layers nested inside an occluded earlier sibling inherit them.
   const siblingBackdropOccluders: Array<readonly BoxRect[] | undefined> = new Array(nodeCount);
+  const siblingBackdropOverflow: Array<OpticalOcclusionOverflow | undefined> = new Array(nodeCount);
   const resolvedSibMask = new Uint8Array(nodeCount);
   for (let start = 1; start < nodeCount; start++) {
     if (resolvedSibMask[start]) continue;
@@ -671,9 +658,11 @@ export function computeSharedFrameOpticalOcclusions(
     const path: number[] = [];
     let cur: number | null = start;
     let inherited: readonly BoxRect[] | undefined;
+    let inheritedOverflow: OpticalOcclusionOverflow | undefined;
     while (cur !== null && cur > 0 && cur < nodeCount) {
       if (resolvedSibMask[cur]) {
         inherited = siblingBackdropOccluders[cur];
+        inheritedOverflow = siblingBackdropOverflow[cur];
         break;
       }
       if (visitEpoch[cur] === epoch) break;
@@ -684,21 +673,33 @@ export function computeSharedFrameOpticalOcclusions(
     for (let i = path.length - 1; i >= 0; i--) {
       const idx = path[i];
       const own = directSiblingBackdropOccluders[idx];
-      if (!inherited || inherited.length === 0) {
+      const ownOverflow = directSiblingBackdropOverflow[idx];
+      if (
+        fullViewportRect &&
+        ((inherited && inherited.length === 1 && coversFullViewport(inherited[0], viewport)) ||
+          (own && own.length === 1 && coversFullViewport(own[0], viewport)))
+      ) {
+        inherited = [fullViewportRect];
+        inheritedOverflow = undefined;
+      } else if (inheritedOverflow || ownOverflow) {
+        const count = Math.max(inheritedOverflow?.count ?? 0, ownOverflow?.count ?? 0);
+        inheritedOverflow = { count, limit: MAX_OPTICAL_OCCLUSIONS };
+        inherited = undefined;
+      } else if (!inherited || inherited.length === 0) {
         inherited = own;
       } else if (own && own.length > 0) {
-        if (
-          fullViewportRect &&
-          ((inherited.length === 1 && coversFullViewport(inherited[0], viewport)) ||
-            (own.length === 1 && coversFullViewport(own[0], viewport)))
-        ) {
-          inherited = [fullViewportRect];
+        const combined: BoxRect[] = [...inherited, ...own];
+        const compacted = compactBackdropRects(combined);
+        if (compacted.length > MAX_OPTICAL_OCCLUSIONS) {
+          siblingBackdropPropagationTruncated = true;
+          inheritedOverflow = { count: compacted.length, limit: MAX_OPTICAL_OCCLUSIONS };
+          inherited = undefined;
         } else {
-          const combined: BoxRect[] = [...inherited, ...own];
-          inherited = compactBackdropRects(combined);
+          inherited = compacted;
         }
       }
       siblingBackdropOccluders[idx] = inherited;
+      siblingBackdropOverflow[idx] = inheritedOverflow;
       resolvedSibMask[idx] = 1;
     }
   }
@@ -712,43 +713,61 @@ export function computeSharedFrameOpticalOcclusions(
           ? effectiveRects[windowOverlayNodeIndices[0]]
           : pruneSubsumedRects(windowOverlayRects);
 
-  return nodes.map((_, targetIdx) => {
+  const occlusionsByLayer: Array<readonly BoxRect[] | undefined> = new Array(nodeCount);
+  const overflowByLayer: Array<OpticalOcclusionOverflow | undefined> = new Array(nodeCount);
+
+  for (let targetIdx = 0; targetIdx < nodeCount; targetIdx++) {
     const desc = descendantOccluders[targetIdx];
     const hasDesc = desc !== undefined && desc.length > 0;
     const sibBackdrop = siblingBackdropOccluders[targetIdx];
     const hasSibBackdrop = sibBackdrop !== undefined && sibBackdrop.length > 0;
+    const sibOverflow = siblingBackdropOverflow[targetIdx];
     const inheritsWindows = rootRoles[targetIdx] === 'base' && prunedWindowOccluders !== undefined;
 
     if (
       fullViewportRect &&
-      ((descendantCoveredFull[targetIdx] === 1) ||
+      (descendantCoveredFull[targetIdx] === 1 ||
         (hasSibBackdrop && sibBackdrop.length === 1 && coversFullViewport(sibBackdrop[0], viewport)) ||
         (inheritsWindows && !hasWindowRole[targetIdx] && windowCoveredFull))
     ) {
-      return [fullViewportRect];
+      occlusionsByLayer[targetIdx] = [fullViewportRect];
+      continue;
+    }
+
+    if (sibOverflow) {
+      overflowByLayer[targetIdx] = sibOverflow;
+      continue;
     }
 
     if (!inheritsWindows) {
-      if (!hasDesc && !hasSibBackdrop) return undefined;
+      if (!hasDesc && !hasSibBackdrop) continue;
       if (hasDesc && !hasSibBackdrop) {
-        return descendantContributorCount[targetIdx] === 1 ? desc : pruneSubsumedRects(desc);
+        occlusionsByLayer[targetIdx] =
+          descendantContributorCount[targetIdx] === 1 ? desc : pruneSubsumedRects(desc);
+        continue;
       }
       if (!hasDesc && hasSibBackdrop) {
-        return sibBackdrop;
+        occlusionsByLayer[targetIdx] = sibBackdrop;
+        continue;
       }
       const combined: BoxRect[] = [];
       appendRects(combined, desc!);
       appendRects(combined, sibBackdrop!);
-      return pruneSubsumedRects(combined);
+      occlusionsByLayer[targetIdx] = pruneSubsumedRects(combined);
+      continue;
     }
 
     if (!hasWindowRole[targetIdx]) {
-      if (!hasDesc && !hasSibBackdrop) return prunedWindowOccluders;
+      if (!hasDesc && !hasSibBackdrop) {
+        occlusionsByLayer[targetIdx] = prunedWindowOccluders;
+        continue;
+      }
       const combined: BoxRect[] = [];
       if (hasDesc) appendRects(combined, desc!);
       if (hasSibBackdrop) appendRects(combined, sibBackdrop!);
       appendRects(combined, prunedWindowOccluders);
-      return pruneSubsumedRects(combined);
+      occlusionsByLayer[targetIdx] = pruneSubsumedRects(combined);
+      continue;
     }
 
     const combined: BoxRect[] = [];
@@ -760,6 +779,12 @@ export function computeSharedFrameOpticalOcclusions(
         appendRects(combined, effectiveRects[winIdx]);
       }
     }
-    return pruneSubsumedRects(combined);
-  });
+    occlusionsByLayer[targetIdx] = pruneSubsumedRects(combined);
+  }
+
+  return {
+    occlusionsByLayer,
+    overflowByLayer,
+    siblingBackdropPropagationTruncated,
+  };
 }

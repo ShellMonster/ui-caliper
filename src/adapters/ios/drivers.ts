@@ -11,7 +11,7 @@ import {
   normalizeNativeCaptureMeasurements,
   resolveNativeSafeArea,
 } from '../native-bounds-evidence.js';
-import { computeSharedFrameOpticalOcclusions } from '../native-layer-occlusions.js';
+import { computeSharedFrameOpticalOcclusionPlan } from '../native-layer-occlusions.js';
 import { parseIosAccessibilityTree } from './extract.js';
 import { parseIosLayersWithRelations } from './layers.js';
 import {
@@ -321,7 +321,7 @@ export async function captureIosDeviceSnapshots(
     normalizedMeasurements?.elementBounds,
   );
   const hasMultipleLayers = layers.length > 1;
-  const occlusionsByLayer = computeSharedFrameOpticalOcclusions(
+  const occlusionPlan = computeSharedFrameOpticalOcclusionPlan(
     occlusionNodes.map((node, idx) => ({
       ...node,
       atoms: matchedLayerAtoms[idx] ?? node.atoms,
@@ -331,7 +331,8 @@ export async function captureIosDeviceSnapshots(
   );
 
   return layers.map((parsed, idx) => {
-    const opticalOcclusions = occlusionsByLayer[idx];
+    const opticalOcclusions = occlusionPlan.occlusionsByLayer[idx];
+    const opticalOcclusionOverflow = occlusionPlan.overflowByLayer[idx];
     const safeArea = resolveNativeSafeArea(
       normalizedMeasurements?.windowSafeAreaInsets,
       parsed.safeArea,
@@ -355,6 +356,7 @@ export async function captureIosDeviceSnapshots(
       layer: hasMultipleLayers ? parsed.layer : undefined,
       ...(safeArea ? { safeArea } : {}),
       ...(opticalOcclusions ? { opticalOcclusions } : {}),
+      ...(opticalOcclusionOverflow ? { opticalOcclusionOverflow } : {}),
       rawScreenshotPng,
       ...(parsed.layoutMargins && { layoutMargins: parsed.layoutMargins }),
       stats: parsed.stats,

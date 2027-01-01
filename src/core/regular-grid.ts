@@ -152,20 +152,32 @@ function buildVisualRows(
     // Select deterministic non-overlapping items, preferring widths matching the row's
     // dominant width cluster when two controls are stacked at the same (left, top).
     // Pre-bucket widths in O(M) lazily so 5,000 coincident controls resolve in O(M) instead of O(M^2).
+    const maxWidthBucketDelta = Math.ceil(WIDTH_TOL_PX * 2);
+    const maxSafeWidthBucket = Number.MAX_SAFE_INTEGER - maxWidthBucketDelta - 1;
     let widthBuckets: Map<number, number> | null = null;
     const widthClusterCount = (targetW: number): number => {
+      if (!Number.isFinite(targetW)) return 0;
       if (!widthBuckets) {
         widthBuckets = new Map<number, number>();
         for (let j = 0; j < allItems.length; j++) {
-          const b = Math.round(allItems[j].rect.width * 2);
+          const w = allItems[j].rect.width;
+          if (!Number.isFinite(w)) continue;
+          const b = Math.round(w * 2);
           widthBuckets.set(b, (widthBuckets.get(b) ?? 0) + 1);
         }
+      }
+      const center = Math.round(targetW * 2);
+      if (!Number.isSafeInteger(center) || Math.abs(center) > maxSafeWidthBucket) {
+        return widthBuckets.get(center) ?? 0;
       }
       const lo = Math.ceil((targetW - WIDTH_TOL_PX) * 2);
       const hi = Math.floor((targetW + WIDTH_TOL_PX) * 2);
       let cnt = 0;
-      for (let b = lo; b <= hi; b++) {
-        cnt += widthBuckets.get(b) ?? 0;
+      for (let d = -maxWidthBucketDelta; d <= maxWidthBucketDelta; d++) {
+        const b = center + d;
+        if (b >= lo && b <= hi) {
+          cnt += widthBuckets.get(b) ?? 0;
+        }
       }
       return cnt;
     };

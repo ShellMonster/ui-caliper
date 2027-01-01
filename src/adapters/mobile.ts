@@ -127,11 +127,12 @@ export async function scanMobileTarget(options: MobileScanOptions): Promise<{
   async function analyzeLayer(snapshot: CaptureSnapshot) {
     const occlusionCount = snapshot.opticalOcclusions?.length ?? 0;
     const opticalOcclusionOverflow =
-      occlusionCount > MAX_OPTICAL_OCCLUSIONS
+      snapshot.opticalOcclusionOverflow ??
+      (occlusionCount > MAX_OPTICAL_OCCLUSIONS
         ? { count: occlusionCount, limit: MAX_OPTICAL_OCCLUSIONS }
-        : undefined;
+        : undefined);
     const snapshotForAnalysis: CaptureSnapshot = opticalOcclusionOverflow
-      ? { ...snapshot, opticalOcclusions: undefined }
+      ? { ...snapshot, opticalOcclusions: undefined, opticalOcclusionOverflow }
       : snapshot;
     const { reportWriteErrors, ...result } = await analyzeCaptureSnapshot(snapshotForAnalysis, {
       checkOutputPath,

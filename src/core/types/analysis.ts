@@ -9,6 +9,7 @@ import type { GuidelineAnalysis } from './l1/guideline.js';
 import type { SpecViolation } from './l2/spec.js';
 import type { AdvisoryResult } from './l3/advisory.js';
 import type { LayerMeta } from './scope.js';
+import type { OpticalOcclusionOverflow } from './paint.js';
 import type { PageDomMeta } from './signals.js';
 import type { TypographySample } from './typography.js';
 
@@ -36,6 +37,12 @@ export interface CaptureSnapshot {
    * optical judgments while preserving geometry and collision checks.
    */
   readonly opticalOcclusions?: readonly BoxRect[];
+  /**
+   * Conservative per-layer overflow marker emitted when native occlusion propagation exceeds
+   * its bounded budget (`MAX_OPTICAL_OCCLUSIONS`): skips pixel optical checks for this layer
+   * while preserving geometry checks.
+   */
+  readonly opticalOcclusionOverflow?: OpticalOcclusionOverflow;
   readonly rawScreenshotPng?: Buffer;
   readonly stats?: Partial<PerfStats>;
   readonly deviceInfo?: DeviceInfo;

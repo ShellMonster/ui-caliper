@@ -138,7 +138,7 @@ export async function analyzeCaptureSnapshot(
     snapshotSafeArea: snapshot.safeArea,
     layoutMargins: snapshot.layoutMargins,
     opticalOcclusions: snapshot.opticalOcclusions,
-    opticalOcclusionOverflow: options.opticalOcclusionOverflow,
+    opticalOcclusionOverflow: options.opticalOcclusionOverflow ?? snapshot.opticalOcclusionOverflow,
     lang: resolvedLang,
     stats: snapshot.stats,
     decodedScreenshot: decodedImage,

@@ -2,7 +2,7 @@ import { decodePng, framePixels, MAX_PNG_INPUT_BYTES } from '../../core/png-code
 import type { CaptureSnapshot } from '../../core/types/analysis.js';
 import type { PinnedFileIdentity } from '../../runtime/safe-fs.js';
 import type { NativeCaptureMeasurements } from '../native-bounds-evidence.js';
-import { computeSharedFrameOpticalOcclusions } from '../native-layer-occlusions.js';
+import { computeSharedFrameOpticalOcclusionPlan } from '../native-layer-occlusions.js';
 import { readBoundedFileWithIdentity } from '../native-xml-scanner.js';
 import { parseAndroidUiAutomatorXml } from './extract.js';
 import { parseAndroidLayersWithRelations } from './layers.js';
@@ -115,14 +115,15 @@ export async function loadAndroidDumpSnapshots(options: {
 
   const { layers, occlusionNodes } = parseAndroidLayersWithRelations(xml, effectiveParseOptions);
   const hasMultipleLayers = layers.length > 1;
-  const occlusionsByLayer = computeSharedFrameOpticalOcclusions(
+  const occlusionPlan = computeSharedFrameOpticalOcclusionPlan(
     occlusionNodes,
     layers[0]?.viewport ?? { width: 390, height: 844 },
     rawScreenshotPng !== undefined,
   );
 
   return layers.map((parsed, idx) => {
-    const opticalOcclusions = occlusionsByLayer[idx];
+    const opticalOcclusions = occlusionPlan.occlusionsByLayer[idx];
+    const opticalOcclusionOverflow = occlusionPlan.overflowByLayer[idx];
     return {
       platform: 'android',
       unit: 'dp',
@@ -145,6 +146,7 @@ export async function loadAndroidDumpSnapshots(options: {
       layer: hasMultipleLayers ? parsed.layer : undefined,
       ...(parsed.safeArea ? { safeArea: parsed.safeArea } : {}),
       ...(opticalOcclusions ? { opticalOcclusions } : {}),
+      ...(opticalOcclusionOverflow ? { opticalOcclusionOverflow } : {}),
       rawScreenshotPng,
       stats: parsed.stats,
       ...(parsed.packageName ? { appId: parsed.packageName } : {}),

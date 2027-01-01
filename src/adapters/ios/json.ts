@@ -183,6 +183,35 @@ function normalizeJsonNode(
   };
 }
 
+const LAYOUT_MARGIN_KEYS = ['left', 'right', 'top', 'bottom', 'source'] as const;
+const LAYOUT_MARGIN_KEY_SET = new Set<string>(LAYOUT_MARGIN_KEYS);
+
+function extractOwnLayoutMargins(raw: unknown): LayoutMargins {
+  if (
+    !raw ||
+    typeof raw !== 'object' ||
+    Array.isArray(raw) ||
+    ![Object.prototype, null].includes(Object.getPrototypeOf(raw))
+  ) {
+    throw new TypeError('layoutMargins must be an object');
+  }
+  const obj = raw as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (!LAYOUT_MARGIN_KEY_SET.has(key)) {
+      throw new TypeError(`Unknown field layoutMargins.${key}`);
+    }
+  }
+  const clean: Record<string, unknown> = {};
+  for (const key of LAYOUT_MARGIN_KEYS) {
+    const desc = Object.getOwnPropertyDescriptor(obj, key);
+    if (desc && 'value' in desc) {
+      clean[key] = desc.value;
+    }
+  }
+  validateLayoutMargins(clean);
+  return clean;
+}
+
 export function normalizeIosInput(
   raw: unknown,
   margins?: LayoutMargins,
@@ -229,8 +258,8 @@ export function normalizeIosInput(
     const obj = raw as Record<string, unknown>;
     const rawMargins = readOwnDataProp(obj, 'layoutMargins');
     if (rawMargins !== undefined) {
-      validateLayoutMargins(rawMargins);
-      margins ??= rawMargins as LayoutMargins;
+      const sanitizedMargins = extractOwnLayoutMargins(rawMargins);
+      margins ??= sanitizedMargins;
     }
     const rawValue = readOwnDataProp(obj, 'value');
     if (rawValue && typeof rawValue === 'object') {
