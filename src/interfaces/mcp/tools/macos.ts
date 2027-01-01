@@ -14,6 +14,7 @@ import {
 import {
   McpInvalidParamsError,
   optionalMcpBoolean,
+  optionalMcpNativeAdvisories,
   optionalMcpString,
   withInvalidParams,
   type McpPaginationParams,
@@ -72,13 +73,7 @@ export async function executeMcpMacOSScanTool(
       );
     }
 
-    const advisories = ((): 'off' | 'craft' | undefined => {
-      if (args.advisories === undefined) return undefined;
-      if (args.advisories !== 'off' && args.advisories !== 'craft') {
-        throw new McpInvalidParamsError('advisories for macOS scans must be "off" or "craft"');
-      }
-      return args.advisories;
-    })();
+    const advisories = optionalMcpNativeAdvisories(args, 'macOS');
 
     const common = parseScanRequest(
       {

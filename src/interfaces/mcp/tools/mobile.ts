@@ -8,6 +8,7 @@ import {
 } from '../../request-schema.js';
 import {
   McpInvalidParamsError,
+  optionalMcpNativeAdvisories,
   optionalMcpString,
   withInvalidParams,
   type McpPaginationParams,
@@ -28,13 +29,7 @@ export async function executeMcpMobileScanTool(
     }
     return args.platform;
   });
-  const advisories = withInvalidParams(() => {
-    if (args.advisories === undefined) return undefined;
-    if (args.advisories !== 'off' && args.advisories !== 'craft') {
-      throw new McpInvalidParamsError('advisories for mobile scans must be "off" or "craft"');
-    }
-    return args.advisories;
-  });
+  const advisories = withInvalidParams(() => optionalMcpNativeAdvisories(args, 'mobile'));
   const common = withInvalidParams(() =>
     parseScanRequest(
       {

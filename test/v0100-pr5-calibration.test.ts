@@ -403,33 +403,71 @@ describe('v0.10.0 PR5 Generic Real-World Calibration Regressions (Node)', () => 
       });
       expect(longHi.findings.filter((f) => f.rule === 'heading-size-inversion')).toHaveLength(1);
 
-      // Missing measured lineCount MUST NOT assume single-line for display eyebrow exemption (18 -> 48, gap 24)
-      const missingLineCount = analyzeTypographyRules({
+      // Missing measured lineCount MUST NOT assume single-line on EITHER eyebrow path
+      for (const flagEyebrow of [false, true]) {
+        for (const belowTop of [56, 64]) {
+          // gap = 16 (legacy eyebrow path) and gap = 24 (display eyebrow path)
+          const resMissing = analyzeTypographyRules({
+            retainedAtoms: [],
+            platform: 'web',
+            unit: 'px',
+            lang: 'en',
+            typographySamples: [
+              makeSample({
+                sampleId: `hi-no-lc-${flagEyebrow}-${belowTop}`,
+                role: 'section-heading',
+                headingLevel: 2,
+                fontSize: 18,
+                label: 'NEWS',
+                ...(flagEyebrow ? { isEyebrowCandidate: true } : {}),
+                rect: makeBoxRect(16, 16, 200, 40),
+              }),
+              makeSample({
+                sampleId: `lo-48-${flagEyebrow}-${belowTop}`,
+                role: 'section-heading',
+                headingLevel: 3,
+                fontSize: 48,
+                lineCount: 2,
+                label: 'Major headline',
+                rect: makeBoxRect(16, belowTop, 700, belowTop + 96),
+              }),
+            ],
+          });
+          const inv = resMissing.findings.filter((f) => f.rule === 'heading-size-inversion');
+          expect(inv).toHaveLength(1);
+          expect(inv[0].deltaPx).toBe(-30);
+        }
+      }
+
+      // With measured lineCount === 1, NEWS at gap 16 exempts cleanly
+      const measuredSingleLine = analyzeTypographyRules({
         retainedAtoms: [],
         platform: 'web',
         unit: 'px',
         lang: 'en',
         typographySamples: [
           makeSample({
-            sampleId: 'hi-no-lc',
-            role: 'page-title',
-            headingLevel: 1,
+            sampleId: 'hi-lc1',
+            role: 'section-heading',
+            headingLevel: 2,
             fontSize: 18,
-            label: 'Pricing',
+            lineCount: 1,
+            label: 'NEWS',
+            isEyebrowCandidate: true,
             rect: makeBoxRect(16, 16, 200, 40),
           }),
           makeSample({
-            sampleId: 'lo-48',
+            sampleId: 'lo-lc1',
             role: 'section-heading',
-            headingLevel: 2,
+            headingLevel: 3,
             fontSize: 48,
             lineCount: 2,
-            label: 'Flexible pricing designed to scale',
-            rect: makeBoxRect(16, 64, 700, 160), // gap = 24
+            label: 'Major headline',
+            rect: makeBoxRect(16, 56, 700, 152),
           }),
         ],
       });
-      expect(missingLineCount.findings.filter((f) => f.rule === 'heading-size-inversion')).toHaveLength(1);
+      expect(measuredSingleLine.findings.filter((f) => f.rule === 'heading-size-inversion')).toHaveLength(0);
     });
   });
 
@@ -540,129 +578,47 @@ describe('v0.10.0 PR5 Generic Real-World Calibration Regressions (Node)', () => 
         const macPath = join(tmp, 'macos.json');
         const macOut = join(tmp, 'macos-out');
         const winRect = makeBoxRect(0, 0, 800, 600);
+        const btnRect = makeBoxRect(40, 80, 160, 128);
         writeFileSync(
           macPath,
           JSON.stringify({
-            schemaVersion: MACOS_CAPTURE_SCHEMA_VERSION,
-            platform: 'macos',
-            unit: 'pt',
-            status: 'ok',
-            capturedAt: '2027-01-01T00:00:00Z',
-            permissions: { accessibility: true, screenRecording: false },
+            schemaVersion: MACOS_CAPTURE_SCHEMA_VERSION, platform: 'macos', unit: 'pt', status: 'ok',
+            capturedAt: '2027-01-01T00:00:00Z', permissions: { accessibility: true, screenRecording: false },
             request: {
-              pid: 1,
-              bundleId: 'com.example.app',
-              windowId: 1,
-              windowTitle: 'Settings',
-              geometryOnly: true,
-              screenshotOutPath: null,
-              maxDepth: 16,
-              maxNodes: 1000,
-              timeoutMs: 5000,
-              redactInputValues: true,
+              pid: 1, bundleId: 'com.example.app', windowId: 1, windowTitle: 'Settings', geometryOnly: true,
+              screenshotOutPath: null, maxDepth: 16, maxNodes: 1000, timeoutMs: 5000, redactInputValues: true,
             },
-            display: null,
-            displays: [],
+            display: null, displays: [],
             window: {
-              windowId: 1,
-              pid: 1,
-              bundleId: 'com.example.app',
-              appName: 'App',
-              title: 'Settings',
-              role: 'AXWindow',
-              subrole: null,
-              isMain: true,
-              isFocused: true,
-              frameGlobalPt: winRect,
-              frameLocalPt: winRect,
-              visibleFrameGlobalPt: winRect,
-              visibleFrameLocalPt: winRect,
-              isClippedByDisplay: false,
-              contentRectLocalPt: winRect,
-              titlebarHeightPt: 28,
-              toolbarHeightPt: 0,
-              coordinateSpace: {
-                globalOriginPt: { x: 0, y: 0 },
-                localOriginPt: { x: 0, y: 0 },
-                globalYAxis: 'down',
-                scaleFactor: 2,
-              },
+              windowId: 1, pid: 1, bundleId: 'com.example.app', appName: 'App', title: 'Settings', role: 'AXWindow',
+              subrole: null, isMain: true, isFocused: true, frameGlobalPt: winRect, frameLocalPt: winRect,
+              visibleFrameGlobalPt: winRect, visibleFrameLocalPt: winRect, isClippedByDisplay: false,
+              contentRectLocalPt: winRect, titlebarHeightPt: 28, toolbarHeightPt: 0,
+              coordinateSpace: { globalOriginPt: { x: 0, y: 0 }, localOriginPt: { x: 0, y: 0 }, globalYAxis: 'down', scaleFactor: 2 },
             },
             screenshot: {
-              status: 'skipped_geometry_only',
-              format: null,
-              filePath: null,
-              scaleFactor: null,
-              logicalSizePt: null,
-              physicalSizePx: null,
-              contentRectLocalPt: null,
-              failureReason: null,
+              status: 'skipped_geometry_only', format: null, filePath: null, scaleFactor: null,
+              logicalSizePt: null, physicalSizePx: null, contentRectLocalPt: null, failureReason: null,
             },
             root: {
-              id: 'w1',
-              parentId: null,
-              depth: 0,
-              role: 'AXWindow',
-              subrole: null,
-              roleCategory: 'window',
-              title: 'Settings',
-              label: null,
-              identifier: null,
-              value: null,
-              valueRedacted: false,
-              enabled: true,
-              focused: false,
-              selected: null,
-              frameGlobalPt: winRect,
-              frameLocalPt: winRect,
-              clippedLocalPt: winRect,
-              isClippedByWindow: false,
-              inTitlebar: false,
-              inToolbar: false,
-              inNavigation: false,
-              children: [
-                {
-                  id: 'b1',
-                  parentId: 'w1',
-                  depth: 1,
-                  role: 'AXButton',
-                  subrole: null,
-                  roleCategory: 'button',
-                  title: 'Apply',
-                  label: null,
-                  identifier: 'applyBtn',
-                  value: null,
-                  valueRedacted: false,
-                  enabled: true,
-                  focused: false,
-                  selected: null,
-                  frameGlobalPt: makeBoxRect(40, 80, 160, 128),
-                  frameLocalPt: makeBoxRect(40, 80, 160, 128),
-                  clippedLocalPt: makeBoxRect(40, 80, 160, 128),
-                  typography: { fontSize: 12, fontWeight: 500 },
-                  isClippedByWindow: false,
-                  inTitlebar: false,
-                  inToolbar: false,
-                  inNavigation: false,
-                  children: [],
-                },
-              ],
+              id: 'w1', parentId: null, depth: 0, role: 'AXWindow', subrole: null, roleCategory: 'window',
+              title: 'Settings', label: null, identifier: null, value: null, valueRedacted: false,
+              enabled: true, focused: false, selected: null, frameGlobalPt: winRect, frameLocalPt: winRect,
+              clippedLocalPt: winRect, isClippedByWindow: false, inTitlebar: false, inToolbar: false, inNavigation: false,
+              children: [{
+                id: 'b1', parentId: 'w1', depth: 1, role: 'AXButton', subrole: null, roleCategory: 'button',
+                title: 'Apply', label: null, identifier: 'applyBtn', value: null, valueRedacted: false,
+                enabled: true, focused: false, selected: null, frameGlobalPt: btnRect, frameLocalPt: btnRect,
+                clippedLocalPt: btnRect, typography: { fontSize: 12, fontWeight: 500 },
+                isClippedByWindow: false, inTitlebar: false, inToolbar: false, inNavigation: false, children: [],
+              }],
             },
             stats: {
-              nodesVisited: 2,
-              nodesEmitted: 2,
-              prunedHiddenCount: 0,
-              prunedOffscreenCount: 0,
-              prunedDepthCount: 0,
-              prunedNodeCapCount: 0,
-              redactedValueCount: 0,
-              maxDepthReached: 1,
-              truncated: false,
-              truncationReason: null,
-              elapsedMs: 1,
+              nodesVisited: 2, nodesEmitted: 2, prunedHiddenCount: 0, prunedOffscreenCount: 0,
+              prunedDepthCount: 0, prunedNodeCapCount: 0, redactedValueCount: 0, maxDepthReached: 1,
+              truncated: false, truncationReason: null, elapsedMs: 1,
             },
-            warnings: [],
-            error: null,
+            warnings: [], error: null,
           }),
         );
         const macRes = (await handleMcpJsonRpc({
@@ -685,9 +641,27 @@ describe('v0.10.0 PR5 Generic Real-World Calibration Regressions (Node)', () => 
         }>;
         expect(macViews[0]?.analysis?.advisories?.state).toBe('measured');
 
-        // Web-only "ai-slop" MUST still be rejected with -32602 on native MCP tools
+        // Standard advisories: "off" succeeds cleanly; web-only "ai-slop", getters (0 hits), and prototype-inherited advisories MUST return -32602
+        const mobOff = (await handleMcpJsonRpc({
+          jsonrpc: '2.0',
+          id: 10,
+          method: 'tools/call',
+          params: { name: 'layout_probe_mobile_scan', arguments: { platform: 'android', treePath: xmlPath, density: 3, advisories: 'off' } },
+        })) as { error?: { code: number }; result?: { isError?: boolean } };
+        expect(mobOff.error).toBeUndefined();
+        expect(mobOff.result?.isError).toBe(false);
+
+        const macOff = (await handleMcpJsonRpc({
+          jsonrpc: '2.0',
+          id: 11,
+          method: 'tools/call',
+          params: { name: 'layout_probe_macos_scan', arguments: { captureJsonPath: macPath, advisories: 'off' } },
+        })) as { error?: { code: number }; result?: { isError?: boolean } };
+        expect(macOff.error).toBeUndefined();
+        expect(macOff.result?.isError).toBe(false);
+
         for (const [name, baseArgs] of [
-          ['layout_probe_mobile_scan', { platform: 'android', treePath: xmlPath }],
+          ['layout_probe_mobile_scan', { platform: 'android', treePath: xmlPath, density: 3 }],
           ['layout_probe_macos_scan', { captureJsonPath: macPath }],
         ] as const) {
           const bad = (await handleMcpJsonRpc({
@@ -697,6 +671,51 @@ describe('v0.10.0 PR5 Generic Real-World Calibration Regressions (Node)', () => 
             params: { name, arguments: { ...baseArgs, advisories: 'ai-slop' } },
           })) as { error?: { code: number } };
           expect(bad.error?.code).toBe(-32602);
+
+          let getterHits = 0;
+          const getterArgs: Record<string, unknown> = { ...baseArgs };
+          Object.defineProperty(getterArgs, 'advisories', {
+            enumerable: true,
+            get() {
+              getterHits++;
+              return 'craft';
+            },
+          });
+          const getterRes = (await handleMcpJsonRpc({
+            jsonrpc: '2.0',
+            id: 4,
+            method: 'tools/call',
+            params: { name, arguments: getterArgs },
+          })) as { error?: { code: number } };
+          expect(getterRes.error?.code).toBe(-32602);
+          expect(getterHits).toBe(0);
+
+          let throwHits = 0;
+          const throwingArgs: Record<string, unknown> = { ...baseArgs };
+          Object.defineProperty(throwingArgs, 'advisories', {
+            enumerable: true,
+            get() {
+              throwHits++;
+              throw new Error('boom');
+            },
+          });
+          const throwRes = (await handleMcpJsonRpc({
+            jsonrpc: '2.0',
+            id: 5,
+            method: 'tools/call',
+            params: { name, arguments: throwingArgs },
+          })) as { error?: { code: number } };
+          expect(throwRes.error?.code).toBe(-32602);
+          expect(throwHits).toBe(0);
+
+          const protoArgs = Object.assign(Object.create({ advisories: 'craft' }), baseArgs);
+          const protoRes = (await handleMcpJsonRpc({
+            jsonrpc: '2.0',
+            id: 6,
+            method: 'tools/call',
+            params: { name, arguments: protoArgs },
+          })) as { error?: { code: number } };
+          expect(protoRes.error?.code).toBe(-32602);
         }
       } finally {
         rmSync(tmp, { recursive: true, force: true });

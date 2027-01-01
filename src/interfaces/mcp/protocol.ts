@@ -70,6 +70,44 @@ export function optionalMcpBoolean(
   return value;
 }
 
+export function hasInheritedMcpProperty(
+  args: Record<string, unknown>,
+  fieldName: string,
+): boolean {
+  let proto: object | null = Object.getPrototypeOf(args);
+  while (proto && proto !== Object.prototype) {
+    if (Object.getOwnPropertyDescriptor(proto, fieldName) !== undefined) {
+      return true;
+    }
+    proto = Object.getPrototypeOf(proto);
+  }
+  return false;
+}
+
+export function optionalMcpNativeAdvisories(
+  args: Record<string, unknown>,
+  toolLabel: string,
+): 'off' | 'craft' | undefined {
+  const desc = Object.getOwnPropertyDescriptor(args, 'advisories');
+  if (!desc) {
+    if (hasInheritedMcpProperty(args, 'advisories')) {
+      throw new McpInvalidParamsError('Inherited parameter "advisories" is not allowed');
+    }
+    return undefined;
+  }
+  if (!('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+    throw new McpInvalidParamsError('Accessor property "advisories" is not allowed');
+  }
+  const value = desc.value;
+  if (value === undefined) return undefined;
+  if (value !== 'off' && value !== 'craft') {
+    throw new McpInvalidParamsError(
+      `advisories for ${toolLabel} scans must be "off" or "craft"`,
+    );
+  }
+  return value;
+}
+
 export function withInvalidParams<T>(parse: () => T): T {
   try {
     return parse();

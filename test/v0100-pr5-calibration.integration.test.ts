@@ -171,4 +171,52 @@ describe('v0.10.0 PR5 Calibration Web Extraction (Chromium Integration)', () => 
     expect(colFindings.some((f) => f.subject.selector.includes('#db4') && f.deltaPx === 12)).toBe(true);
     expect(colFindings.some((f) => f.subject.selector.includes('#ab4') && f.deltaPx === 12)).toBe(true);
   }, 30_000);
+
+  it('preserves visible direct text after 63 empty <i> or 63 HTML comments and keeps 10,000 spans O(1)-bounded', async () => {
+    await page.setContent(`<!doctype html>
+      <html>
+        <head>
+          <style>
+            body { margin: 0; padding: 20px; font-family: Arial, sans-serif; }
+            .btn-tight { display: inline-block; width: 160px; height: 22px; font-size: 22px; line-height: 22px; background: #2563eb; color: #fff; border: 1px solid #1d4ed8; padding: 0; }
+          </style>
+        </head>
+        <body>
+          <main style="display:flex;flex-direction:column;gap:12px">
+            <button id="after-63-i" class="btn-tight"><span style="display:none">Ghost</span>${'<i></i>'.repeat(63)}Save</button>
+            <button id="after-63-comments" class="btn-tight"><span style="display:none">Ghost</span>${'<!-- -->'.repeat(63)}Save</button>
+            <button id="ten-k-spans" style="width:160px;height:36px;background:#2563eb;color:#fff;border:1px solid #1d4ed8"></button>
+          </main>
+        </body>
+      </html>`);
+
+    await page.evaluate(() => {
+      const host = document.getElementById('ten-k-spans');
+      if (host) host.innerHTML = '<span></span>'.repeat(10000) + 'Done';
+    });
+
+    const t0 = performance.now();
+    const raw = await page.evaluate(extractVisualAtomsInBrowser<true>, {
+      returnJsonString: true as const,
+    });
+    const elapsedMs = performance.now() - t0;
+    expect(elapsedMs).toBeLessThan(3000);
+
+    const decoded = decodeDomExtractResult(raw);
+    const analysis = analyzeAtomsAndOptical({
+      atoms: decoded.atoms,
+      viewport: decoded.viewport,
+      platform: 'web',
+      unit: 'px',
+      typographySamples: decoded.typographySamples,
+      typographyTruncated: decoded.typographyTruncated,
+      checkPillOptical: false,
+    });
+
+    const crampedSelectors = analysis.findings
+      .filter((f) => f.rule === 'text-line-box-cramped')
+      .map((f) => f.subject.selector);
+    expect(crampedSelectors.some((s) => s.includes('#after-63-i'))).toBe(true);
+    expect(crampedSelectors.some((s) => s.includes('#after-63-comments'))).toBe(true);
+  }, 30_000);
 });

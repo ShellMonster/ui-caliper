@@ -135,16 +135,22 @@ export function collectDirectTextNodes(
   return { rawText: raw.replace(/\s+/g, ' ').trim(), nodes, truncated };
 }
 
-export function hasNonWhitespaceDirectText(el: Element): boolean {
+export type DirectTextScanStatus = 'present' | 'absent' | 'truncated';
+
+export function scanDirectTextStatus(el: Element): DirectTextScanStatus {
   let steps = 0;
   for (let node = el.firstChild; node; node = node.nextSibling) {
-    if (steps >= MAX_DIRECT_SIBLING_STEPS) return false;
+    if (steps >= MAX_DIRECT_SIBLING_STEPS) return 'truncated';
     steps++;
     if (node.nodeType === 3 && (node.nodeValue ?? '').trim().length > 0) {
-      return true;
+      return 'present';
     }
   }
-  return false;
+  return 'absent';
+}
+
+export function hasNonWhitespaceDirectText(el: Element): boolean {
+  return scanDirectTextStatus(el) === 'present';
 }
 
 export function isTextFullyTransparent(st: CSSStyleDeclaration): boolean {
@@ -219,7 +225,13 @@ export function hasOnlyVisuallyHiddenText(
   if (isIrrecoverablyHiddenBox(selfStyle, selfRect)) return true;
 
   let sawHiddenText = false;
-  if (hasNonWhitespaceDirectText(el)) {
+  const selfDirectText = scanDirectTextStatus(el);
+  if (selfDirectText === 'truncated') {
+    // Direct child scan hit the 64-step bound before exhausting siblings:
+    // conservatively keep visible unless `el` itself hides all direct text.
+    if (!isVisuallyHiddenStyle(selfStyle, selfRect)) return false;
+    sawHiddenText = true;
+  } else if (selfDirectText === 'present') {
     if (!isVisuallyHiddenStyle(selfStyle, selfRect)) return false;
     sawHiddenText = true;
   }
@@ -230,8 +242,9 @@ export function hasOnlyVisuallyHiddenText(
   // Bounded lazy pre-order walk:
   // - Irrecoverably hidden subtrees are skipped in O(1) without descending or reading `.textContent`.
   // - `visibility: hidden` subtrees ARE descended so `visibility: visible` descendants are found.
-  // - Empty placeholder elements (`<i></i>`) do not starve budget; if the cap is reached before
-  //   exhausting the subtree, conservatively return `false` so unvisited visible text is never suppressed.
+  // - Empty leaf placeholders (`<i></i>`) do not starve budget; if either the direct-text scan
+  //   (64 steps) or cursor budget is reached before exhausting the subtree, conservatively return
+  //   `false` so unvisited visible text is never suppressed.
   let visited = 0;
   let totalSteps = 0;
   let truncated = false;
@@ -242,9 +255,8 @@ export function hasOnlyVisuallyHiddenText(
     }
     totalSteps++;
     const hasChildren = cur.firstElementChild !== null;
-    const hasDirectText = hasNonWhitespaceDirectText(cur);
-    if (!hasChildren && !hasDirectText) {
-      // Skip empty placeholder leaf nodes without charging the hidden-subtree budget.
+    if (!hasChildren && cur.firstChild === null) {
+      // Skip completely empty placeholder leaf nodes (`<i></i>`) without charging budget.
     } else {
       if (visited >= MAX_SR_ONLY_DESCENDANT_STEPS) {
         truncated = true;
@@ -254,13 +266,17 @@ export function hasOnlyVisuallyHiddenText(
       const cs = getStyle(cur);
       const cr = getRect(cur);
       if (isIrrecoverablyHiddenBox(cs, cr)) {
-        if (hasDirectText || cur.firstChild !== null) {
+        if (cur.firstChild !== null) {
           sawHiddenText = true;
         }
         // Skip the entire irrecoverable subtree in O(1) (never descend into 32k hidden descendants).
       } else {
+        const curDirectText = scanDirectTextStatus(cur);
         const selfHidden = isVisuallyHiddenStyle(cs, cr);
-        if (hasDirectText) {
+        if (curDirectText === 'truncated') {
+          if (!selfHidden) return false;
+          sawHiddenText = true;
+        } else if (curDirectText === 'present') {
           if (!selfHidden) return false;
           sawHiddenText = true;
         }
