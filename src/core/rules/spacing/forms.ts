@@ -363,8 +363,8 @@ export function checkFormLabelControlMisalign(
   );
   if (kvRightAtoms.length === 0) return;
 
-  const MAX_KV_NEIGHBORS = 24;
-  const kvBucketKey = (a: VisualAtom) => `${a.regionId}|${a.fixedOverlayGroupId ?? ''}`;
+  const MAX_KV_ACTIVE = 128;
+  const kvBucketKey = (a: VisualAtom) => `${a.regionId}|${a.fixedOverlayGroupId ?? ''}|${a.formId ?? ''}`;
   const lblBuckets = new Map<string, VisualAtom[]>();
   const rhsBuckets = new Map<string, VisualAtom[]>();
   for (const lbl of labelAtoms) {
@@ -390,19 +390,31 @@ export function checkFormLabelControlMisalign(
     bucketLabels.sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
     bucketRhs.sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
 
-    let loIdx = 0;
+    const active: VisualAtom[] = [];
+    let nextRhsIdx = 0;
     for (const lbl of bucketLabels) {
       if (session.isFindingsFull()) break;
-      while (loIdx < bucketRhs.length && bucketRhs[loIdx].rect.bottom < lbl.rect.top) {
-        loIdx++;
+      // Prune expired right-hand candidates first so they never consume active quota.
+      let writeIdx = 0;
+      for (let i = 0; i < active.length; i++) {
+        if (active[i].rect.bottom >= lbl.rect.top) {
+          active[writeIdx++] = active[i];
+        }
       }
+      active.length = writeIdx;
+
+      while (nextRhsIdx < bucketRhs.length && bucketRhs[nextRhsIdx].rect.top <= lbl.rect.bottom) {
+        const candidate = bucketRhs[nextRhsIdx++];
+        if (candidate.rect.bottom < lbl.rect.top) continue;
+        if (active.length < MAX_KV_ACTIVE) {
+          active.push(candidate);
+        }
+      }
+
       let best: VisualAtom | undefined;
       let bestGapX = Number.POSITIVE_INFINITY;
-      let scanned = 0;
-      for (let j = loIdx; j < bucketRhs.length && scanned < MAX_KV_NEIGHBORS; j++) {
-        const rhs = bucketRhs[j];
-        if (rhs.rect.top > lbl.rect.bottom) break;
-        scanned++;
+      for (let i = 0; i < active.length; i++) {
+        const rhs = active[i];
         if (
           rhs.id === lbl.id ||
           hasAncestorId(lbl, rhs.id, ancestorCache) ||

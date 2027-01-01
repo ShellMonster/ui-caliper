@@ -72,13 +72,26 @@ export function pushVerdict(
   state: ProbeVerdict['state'],
   reason?: string,
 ): void {
-  if (!out || out.length >= MAX_TYPOGRAPHY_PROBE_VERDICTS) return;
-  out.push({
+  if (!out) return;
+  const entry: ProbeVerdict = {
     subject: sampleToPaintRef(sample, scopeId),
     rule,
     state,
     ...(reason ? { reason } : {}),
-  });
+  };
+  if (out.length < MAX_TYPOGRAPHY_PROBE_VERDICTS) {
+    out.push(entry);
+    return;
+  }
+  // Never let `passed` entries starve `failed` or `unverified` entries within a rule's quota.
+  if (state === 'failed' || state === 'unverified') {
+    for (let i = out.length - 1; i >= 0; i--) {
+      if (out[i].state === 'passed') {
+        out[i] = entry;
+        return;
+      }
+    }
+  }
 }
 
 export function formatSigned(val: number): string {

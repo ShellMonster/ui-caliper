@@ -98,13 +98,17 @@ export function analyzeTypographyRules(input: AnalyzeTypographyInput): AnalyzeTy
   const atomById = new Map<string, VisualAtom>();
   for (const atom of retainedAtoms) atomById.set(atom.id, atom);
 
+  const peerVerdicts = probeVerdictsOut ? [] : undefined;
+  const inversionVerdicts = probeVerdictsOut ? [] : undefined;
+  const crampedVerdicts = probeVerdictsOut ? [] : undefined;
+
   const peerFindings = evaluatePeerFontSizeDrift({
     samples,
     atomById,
     unit,
     lang,
     scopeId,
-    probeVerdictsOut,
+    probeVerdictsOut: peerVerdicts,
   });
   const inversionFindings = evaluateHeadingSizeInversion({
     samples,
@@ -112,7 +116,7 @@ export function analyzeTypographyRules(input: AnalyzeTypographyInput): AnalyzeTy
     unit,
     lang,
     scopeId,
-    probeVerdictsOut,
+    probeVerdictsOut: inversionVerdicts,
   });
   const crampedFindings = evaluateTextLineBoxCramped({
     samples,
@@ -120,8 +124,14 @@ export function analyzeTypographyRules(input: AnalyzeTypographyInput): AnalyzeTy
     unit,
     lang,
     scopeId,
-    probeVerdictsOut,
+    probeVerdictsOut: crampedVerdicts,
   });
+
+  if (probeVerdictsOut) {
+    if (peerVerdicts?.length) probeVerdictsOut.push(...peerVerdicts);
+    if (inversionVerdicts?.length) probeVerdictsOut.push(...inversionVerdicts);
+    if (crampedVerdicts?.length) probeVerdictsOut.push(...crampedVerdicts);
+  }
 
   return {
     samples,

@@ -9,6 +9,7 @@ import {
 import { formatTruncatedLabelText } from '../../../page-shared/hash.js';
 import { parseCssRgba } from '../../../page-shared/paint.js';
 import { round2 } from '../../../page-shared/realm.js';
+import { MAX_TYPOGRAPHY_LINE_HEIGHT } from '../../wire/limits.js';
 import type { ExtractorContext } from '../context.js';
 import { parseStrictAriaHeadingLevel } from '../classify/heading.js';
 import type { TextReader } from '../read/text.js';
@@ -672,7 +673,9 @@ export function projectAtoms(
       wrappedLineCount: checkWrap ? textReader.countTextLines(item.el, item.buttonContent) : undefined,
       fontSizePx: Number.isFinite(fontSizeNum) ? round2(fontSizeNum) : undefined,
       fontWeight: Number.isFinite(fontWeightNum) ? fontWeightNum : undefined,
-      ...(Number.isFinite(lineHeightNum) && lineHeightNum > 0
+      ...(Number.isFinite(lineHeightNum) &&
+      round2(lineHeightNum) > 0 &&
+      round2(lineHeightNum) <= MAX_TYPOGRAPHY_LINE_HEIGHT
         ? { lineHeightPx: round2(lineHeightNum) }
         : {}),
       ...(textLineRects && textLineRects.length > 0 ? { lineCount: textLineRects.length } : {}),

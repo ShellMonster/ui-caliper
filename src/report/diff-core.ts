@@ -13,6 +13,7 @@ import {
   RULE_CATALOG,
   type FindingRule,
 } from '../core/rule-catalog.js';
+import { MAX_TYPOGRAPHY_SAMPLES } from '../core/typography-roles.js';
 import type { ProbeVerdict } from '../core/types/l0/extensions.js';
 import type { LayoutFinding } from '../core/types/l0/finding.js';
 import type { AtomDecision } from '../core/types/l0/rail.js';
@@ -72,9 +73,13 @@ function hasCompleteTypographyCoverage(views: readonly ScanView[]): boolean {
     return (
       tc?.state === 'measured' &&
       tc.truncated === false &&
+      typeof tc.samplesCollected === 'number' &&
+      Number.isInteger(tc.samplesCollected) &&
       typeof tc.samplesRetained === 'number' &&
       Number.isInteger(tc.samplesRetained) &&
-      tc.samplesRetained > 0
+      tc.samplesRetained > 0 &&
+      tc.samplesCollected >= tc.samplesRetained &&
+      tc.samplesRetained <= MAX_TYPOGRAPHY_SAMPLES
     );
   });
 }

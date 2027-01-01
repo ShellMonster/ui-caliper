@@ -8,6 +8,7 @@ import {
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import {
   MAX_TYPOGRAPHY_LABEL_LEN,
+  MAX_TYPOGRAPHY_LINE_HEIGHT,
   MAX_TYPOGRAPHY_LINE_RECTS,
   MAX_TYPOGRAPHY_SAMPLES,
   MAX_TYPOGRAPHY_SELECTOR_LEN,
@@ -223,7 +224,7 @@ export function collectTypographySamples(
       !cand.primaryControlEl &&
       textEl.tagName !== 'INPUT' &&
       textEl.tagName !== 'SELECT' &&
-      checkMixedFontSizes(textEl, fs, getStyle);
+      checkMixedFontSizes(textEl, getStyle);
 
     const lineBoxes =
       atom.textLineRects && atom.textLineRects.length > 0
@@ -236,7 +237,15 @@ export function collectTypographySamples(
           ? { lineCount: 1 }
           : measureTextLineBoxes(textEl, visibleClip);
 
-    const lineHeight = atom.lineHeightPx ?? parseLineHeightPx(st);
+    const rawLineHeight = atom.lineHeightPx ?? parseLineHeightPx(st);
+    const roundedLineHeight =
+      rawLineHeight !== undefined && Number.isFinite(rawLineHeight) ? round2(rawLineHeight) : undefined;
+    const lineHeight =
+      roundedLineHeight !== undefined &&
+      roundedLineHeight > 0 &&
+      roundedLineHeight <= MAX_TYPOGRAPHY_LINE_HEIGHT
+        ? roundedLineHeight
+        : undefined;
     const fontWeight = atom.fontWeight ?? Number.parseInt(st.fontWeight, 10);
     const headingLevel =
       typeof atom.headingLevel === 'number' && atom.headingLevel >= 1 && atom.headingLevel <= 6
@@ -269,6 +278,10 @@ export function collectTypographySamples(
       inCard,
       inOverlay,
       inTableHeader: cand.el.tagName === 'TH' || ariaRole === 'columnheader',
+      inTableCell: Boolean(
+        atom.inTableCell ||
+          getComposedClosest(cand.el, 'td, th, [role="cell"], [role="gridcell"], [role="columnheader"]'),
+      ),
       inListRow: false,
       headingLevel,
       hasDistinctSurface: atom.hasDistinctSurface,
@@ -356,9 +369,15 @@ export function collectTypographySamples(
     const visibleClip = isVisibleAndInViewport(el, rect, st);
     if (!visibleClip) continue;
 
-    const mixed = checkMixedFontSizes(el, fs, getStyle);
+    const mixed = checkMixedFontSizes(el, getStyle);
     const lineBoxes = measureTextLineBoxes(el, visibleClip, directTextNodes);
-    const lineHeight = parseLineHeightPx(st);
+    const rawLineHeight = parseLineHeightPx(st);
+    const lineHeight =
+      rawLineHeight !== undefined &&
+      rawLineHeight > 0 &&
+      rawLineHeight <= MAX_TYPOGRAPHY_LINE_HEIGHT
+        ? round2(rawLineHeight)
+        : undefined;
     const fontWeight = Number.parseInt(st.fontWeight, 10);
     const ariaRole = (el.getAttribute('role') ?? '').trim().toLowerCase();
     const hMatch = /^H([1-6])$/.exec(tag);
@@ -372,7 +391,16 @@ export function collectTypographySamples(
     const inCard = Boolean(getComposedClosest(el, 'article, [role="article"]'));
     const overlayEl = getComposedClosest(el, '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]');
     const inOverlay = Boolean(overlayEl);
-    const inTableHeader = tag === 'TH' || ariaRole === 'columnheader';
+    const inTableHeader =
+      tag === 'TH' ||
+      ariaRole === 'columnheader' ||
+      Boolean(getComposedClosest(el, 'th, [role="columnheader"]'));
+    const inTableCell =
+      inTableHeader ||
+      tag === 'TD' ||
+      ariaRole === 'cell' ||
+      ariaRole === 'gridcell' ||
+      Boolean(getComposedClosest(el, 'td, [role="cell"], [role="gridcell"]'));
     const listInfo = detectListRow(el);
     const groupEl = resolveTypographyGroupContainer(el);
     const groupContainerId = getGroupId(groupEl);
@@ -389,6 +417,7 @@ export function collectTypographySamples(
       inCard,
       inOverlay,
       inTableHeader,
+      inTableCell,
       inListRow: listInfo.inListRow,
       listRowPrimaryFs: listInfo.primaryFs,
       slotIndex: listInfo.slotIndex,

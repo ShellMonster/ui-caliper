@@ -16,13 +16,27 @@ const MIN_INVERSION_DELTA = 2.0;
 const MIN_INVERSION_RATIO = 1.12;
 const MAX_VERTICAL_GAP = 160;
 const MAX_EYEBROW_GAP = 16;
-const MAX_HEADING_LOOKAHEAD = 8;
+const MAX_HEADING_CHECKS_PER_HI = 24;
+const MAX_HEADING_TOTAL_CHECKS = 4096;
 const MIN_HORIZONTAL_OVERLAP_RATIO = 0.25;
+
+function findFirstIndexWithTopGe(sorted: readonly TypographySample[], minTop: number): number {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sorted[mid].rect.top < minTop) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
 
 /**
  * Evaluates L0 `heading-size-inversion` strictly within the same direct card or compact
- * parent container and overlay layer, with bounded local lookahead (O(N log N)) and
- * deterministic Eyebrow/Kicker exemption requiring gap <= 16u.
+ * parent container and overlay layer. Partitions by heading level with binary search so
+ * same-level headings incur 0 comparisons (O(N log N) overall). If a heading hits the
+ * per-heading or total check budget before leaving the 160u vertical window, emits
+ * `unverified` (never `passed`) so diff cannot falsely report `resolved`.
  */
 export function evaluateHeadingSizeInversion(params: {
   readonly samples: readonly TypographySample[];
@@ -48,88 +62,116 @@ export function evaluateHeadingSizeInversion(params: {
   }
 
   let seq = 0;
+  let totalChecks = 0;
   for (const key of [...byContainer.keys()].sort()) {
-    const headings = byContainer
+    const allHeadings = byContainer
       .get(key)!
       .sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
-    if (headings.length < 2) continue;
+    if (allHeadings.length < 2) continue;
 
-    for (let i = 0; i < headings.length; i++) {
-      const hi = headings[i];
-      let checked = 0;
+    // Partition by heading level (index 1..6) so same/higher ranks are never scanned.
+    const byLevel: TypographySample[][] = [[], [], [], [], [], [], []];
+    for (const h of allHeadings) {
+      byLevel[h.headingLevel!].push(h);
+    }
+
+    for (const hi of allHeadings) {
+      const hiRank = hi.headingLevel!;
+      if (hiRank >= 6) continue;
+
+      let checkedForHi = 0;
       let emittedForHi = false;
       let sawOkForHi = false;
-      for (let j = i + 1; j < headings.length && checked < MAX_HEADING_LOOKAHEAD; j++) {
-        const lo = headings[j];
-        const verticalGap = lo.rect.top - hi.rect.bottom;
-        if (verticalGap > MAX_VERTICAL_GAP) break;
-        if (verticalGap < -4) continue;
-        if (hi.headingLevel! >= lo.headingLevel!) continue;
+      let truncatedForHi = false;
+      const minLoTop = hi.rect.bottom - 4;
 
-        const overlapX = Math.min(hi.rect.right, lo.rect.right) - Math.max(hi.rect.left, lo.rect.left);
-        const minW = Math.min(hi.rect.width, lo.rect.width);
-        if (minW <= 0 || overlapX < minW * MIN_HORIZONTAL_OVERLAP_RATIO) continue;
+      for (let loRank = hiRank + 1; loRank <= 6 && !emittedForHi; loRank++) {
+        const lowerList = byLevel[loRank];
+        if (lowerList.length === 0) continue;
+        const startIdx = findFirstIndexWithTopGe(lowerList, minLoTop);
 
-        checked++;
-        const diff = round2(lo.fontSize - hi.fontSize);
-        const ratio = lo.fontSize / hi.fontSize;
-        if (
-          diff < MIN_INVERSION_DELTA - TYPOGRAPHY_FLOAT_EPS ||
-          ratio < MIN_INVERSION_RATIO - TYPOGRAPHY_FLOAT_EPS
-        ) {
-          sawOkForHi = true;
-          continue;
+        for (let j = startIdx; j < lowerList.length; j++) {
+          const lo = lowerList[j];
+          const verticalGap = lo.rect.top - hi.rect.bottom;
+          if (verticalGap > MAX_VERTICAL_GAP) break;
+
+          if (checkedForHi >= MAX_HEADING_CHECKS_PER_HI || totalChecks >= MAX_HEADING_TOTAL_CHECKS) {
+            truncatedForHi = true;
+            break;
+          }
+          checkedForHi++;
+          totalChecks++;
+
+          const overlapX = Math.min(hi.rect.right, lo.rect.right) - Math.max(hi.rect.left, lo.rect.left);
+          const minW = Math.min(hi.rect.width, lo.rect.width);
+          if (minW <= 0 || overlapX < minW * MIN_HORIZONTAL_OVERLAP_RATIO) continue;
+
+          const diff = round2(lo.fontSize - hi.fontSize);
+          const ratio = lo.fontSize / hi.fontSize;
+          if (
+            diff < MIN_INVERSION_DELTA - TYPOGRAPHY_FLOAT_EPS ||
+            ratio < MIN_INVERSION_RATIO - TYPOGRAPHY_FLOAT_EPS
+          ) {
+            sawOkForHi = true;
+            continue;
+          }
+
+          const isEyebrow =
+            verticalGap <= MAX_EYEBROW_GAP &&
+            (hi.lineCount ?? 1) === 1 &&
+            hi.label.trim().length <= 24 &&
+            (hi.isEyebrowCandidate === true ||
+              isEyebrowHeadingCandidate({
+                text: hi.label,
+                lineCount: hi.lineCount,
+                fontWeight: hi.fontWeight,
+                textColorRgb: hi.textColorRgb,
+                belowTextColorRgb: lo.textColorRgb,
+                verticalGap,
+              }));
+          if (isEyebrow) {
+            sawOkForHi = true;
+            continue;
+          }
+
+          seq++;
+          findings.push({
+            id: `HI-${seq}`,
+            rule: 'heading-size-inversion',
+            axis: 'size',
+            severity: diff >= 4 - TYPOGRAPHY_FLOAT_EPS ? 'error' : 'warn',
+            subject: sampleToVisualAtom(hi, atomById),
+            anchor: sampleToVisualAtom(lo, atomById),
+            deltaPx: round2(hi.fontSize - lo.fontSize),
+            crossRegion: false,
+            witnessId: hi.sampleId,
+            message: pickLang(
+              lang,
+              `同容器标题字号倒挂：h${hiRank}（${hi.label}，${hi.fontSize}${unit}）小于紧邻下级 h${loRank}（${lo.label}，${lo.fontSize}${unit}）`,
+              `Heading size inversion: h${hiRank} ("${hi.label}", ${hi.fontSize}${unit}) is smaller than adjacent lower-rank h${loRank} ("${lo.label}", ${lo.fontSize}${unit})`,
+            ),
+            evidence: { measurement: 'geometry', limitations: [] },
+            typographyMetrics: {
+              measuredFontSize: hi.fontSize,
+              expectedFontSize: lo.fontSize,
+              role: hi.role,
+              sampleId: hi.sampleId,
+              unit,
+            },
+          });
+          pushVerdict(probeVerdictsOut, hi, scopeId, 'heading-size-inversion', 'failed', 'size-inverted');
+          emittedForHi = true;
+          break;
         }
-
-        const isEyebrow =
-          verticalGap <= MAX_EYEBROW_GAP &&
-          (hi.lineCount ?? 1) === 1 &&
-          hi.label.trim().length <= 24 &&
-          (hi.isEyebrowCandidate === true ||
-            isEyebrowHeadingCandidate({
-              text: hi.label,
-              lineCount: hi.lineCount,
-              fontWeight: hi.fontWeight,
-              textColorRgb: hi.textColorRgb,
-              belowTextColorRgb: lo.textColorRgb,
-              verticalGap,
-            }));
-        if (isEyebrow) {
-          sawOkForHi = true;
-          continue;
-        }
-
-        seq++;
-        findings.push({
-          id: `HI-${seq}`,
-          rule: 'heading-size-inversion',
-          axis: 'size',
-          severity: diff >= 4 - TYPOGRAPHY_FLOAT_EPS ? 'error' : 'warn',
-          subject: sampleToVisualAtom(hi, atomById),
-          anchor: sampleToVisualAtom(lo, atomById),
-          deltaPx: round2(hi.fontSize - lo.fontSize),
-          crossRegion: false,
-          witnessId: hi.sampleId,
-          message: pickLang(
-            lang,
-            `同容器标题字号倒挂：h${hi.headingLevel}（${hi.label}，${hi.fontSize}${unit}）小于紧邻下级 h${lo.headingLevel}（${lo.label}，${lo.fontSize}${unit}）`,
-            `Heading size inversion: h${hi.headingLevel} ("${hi.label}", ${hi.fontSize}${unit}) is smaller than adjacent lower-rank h${lo.headingLevel} ("${lo.label}", ${lo.fontSize}${unit})`,
-          ),
-          evidence: { measurement: 'geometry', limitations: [] },
-          typographyMetrics: {
-            measuredFontSize: hi.fontSize,
-            expectedFontSize: lo.fontSize,
-            role: hi.role,
-            sampleId: hi.sampleId,
-            unit,
-          },
-        });
-        pushVerdict(probeVerdictsOut, hi, scopeId, 'heading-size-inversion', 'failed', 'size-inverted');
-        emittedForHi = true;
-        break;
+        if (truncatedForHi) break;
       }
-      if (!emittedForHi && sawOkForHi) {
-        pushVerdict(probeVerdictsOut, hi, scopeId, 'heading-size-inversion', 'passed', 'hierarchy-ok');
+
+      if (!emittedForHi) {
+        if (truncatedForHi) {
+          pushVerdict(probeVerdictsOut, hi, scopeId, 'heading-size-inversion', 'unverified', 'heading-budget-exhausted');
+        } else if (sawOkForHi) {
+          pushVerdict(probeVerdictsOut, hi, scopeId, 'heading-size-inversion', 'passed', 'hierarchy-ok');
+        }
       }
     }
   }

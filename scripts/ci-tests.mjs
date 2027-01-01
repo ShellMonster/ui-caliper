@@ -26,6 +26,7 @@ const groups = {
     'v092-pr3-browser-regressions.integration',
     'v0100-pr1-typography.integration',
     'v0100-pr1-review-fixes.integration',
+    'v0100-pr1-review-r2.integration',
   ],
   layers: ['web-layer-discovery'],
   reliability: ['astra-a4-web-reliability-mcp'],

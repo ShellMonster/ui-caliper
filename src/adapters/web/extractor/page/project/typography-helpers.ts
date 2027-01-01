@@ -9,6 +9,7 @@ import { parseCssRgba } from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import {
   MAX_TYPOGRAPHY_LABEL_LEN,
+  MAX_TYPOGRAPHY_LINE_HEIGHT,
   MAX_TYPOGRAPHY_LINE_RECTS,
 } from '../../wire/limits.js';
 
@@ -92,8 +93,12 @@ export function parseLineHeightPx(st: CSSStyleDeclaration): number | undefined {
   const raw = st.lineHeight;
   if (!raw || raw === 'normal') return undefined;
   const n = Number.parseFloat(raw);
-  if (!Number.isFinite(n) || n <= 0 || n > 1024) return undefined;
-  return round2(n);
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  const rounded = round2(n);
+  if (!Number.isFinite(rounded) || rounded <= 0 || rounded > MAX_TYPOGRAPHY_LINE_HEIGHT) {
+    return undefined;
+  }
+  return rounded;
 }
 
 export function parseRgb(st: CSSStyleDeclaration): readonly [number, number, number] | undefined {
@@ -135,7 +140,6 @@ export function isTextFullyTransparent(st: CSSStyleDeclaration): boolean {
 
 export function checkMixedFontSizes(
   el: Element,
-  baseFontSize: number,
   getStyle: (e: Element) => CSSStyleDeclaration,
 ): boolean {
   if (!el.firstElementChild) return false;
@@ -143,10 +147,13 @@ export function checkMixedFontSizes(
   let maxFs = 0;
   let textHostCount = 0;
   const selfHasDirectText = hasNonWhitespaceDirectText(el);
-  if (selfHasDirectText && Number.isFinite(baseFontSize) && baseFontSize > 0) {
-    minFs = baseFontSize;
-    maxFs = baseFontSize;
-    textHostCount = 1;
+  if (selfHasDirectText) {
+    const hostFs = Number.parseFloat(getStyle(el).fontSize);
+    if (Number.isFinite(hostFs) && hostFs >= 0.5) {
+      minFs = hostFs;
+      maxFs = hostFs;
+      textHostCount = 1;
+    }
   }
   const stack: Array<{ readonly node: Element; readonly depth: number }> = [];
   let first: Element | null = el.firstElementChild;
@@ -275,6 +282,7 @@ export function classifyElementRole(params: {
   readonly inCard: boolean;
   readonly inOverlay: boolean;
   readonly inTableHeader: boolean;
+  readonly inTableCell?: boolean;
   readonly inListRow: boolean;
   readonly listRowPrimaryFs?: number;
   readonly slotIndex?: number;
@@ -299,7 +307,7 @@ export function classifyElementRole(params: {
   if (params.inTableHeader || tag === 'TH' || ariaRole === 'columnheader') {
     return 'table-header';
   }
-  if (tag === 'TD' || ariaRole === 'cell' || ariaRole === 'gridcell') {
+  if (params.inTableCell || tag === 'TD' || ariaRole === 'cell' || ariaRole === 'gridcell') {
     return 'field-value';
   }
   if (
