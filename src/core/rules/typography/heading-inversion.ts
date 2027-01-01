@@ -126,7 +126,9 @@ export function evaluateHeadingSizeInversion(params: {
           const isShortSingleLineKicker =
             (hi.lineCount ?? 1) === 1 && trimmedHiLabel.length > 0 && trimmedHiLabel.length <= 24;
           const isDisplayEyebrow =
-            isShortSingleLineKicker &&
+            hi.lineCount === 1 &&
+            trimmedHiLabel.length > 0 &&
+            trimmedHiLabel.length <= 24 &&
             verticalGap >= -4 &&
             verticalGap <= MAX_DISPLAY_EYEBROW_GAP &&
             lo.fontSize >= MIN_DISPLAY_BELOW_FONT_SIZE - TYPOGRAPHY_FLOAT_EPS &&

@@ -1,10 +1,15 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { MACOS_CAPTURE_SCHEMA_VERSION } from '../src/adapters/macos/types.js';
 import { makeBoxRect } from '../src/core/geometry.js';
 import { analyzeAtomsAndOptical } from '../src/core/pipeline.js';
 import { analyzeTypographyRules } from '../src/core/rules/typography/run.js';
 import { buildTypographyPeerKey, classifyTextScript } from '../src/core/typography-roles.js';
 import type { VisualAtom } from '../src/core/types/atom.js';
 import type { TypographySample } from '../src/core/types/typography.js';
+import { handleMcpJsonRpc } from '../src/interfaces/mcp/handlers.js';
 
 function makeSample(
   overrides: Partial<TypographySample> & { sampleId: string; fontSize: number },
@@ -244,9 +249,20 @@ describe('v0.10.0 PR5 Generic Real-World Calibration Regressions (Node)', () => 
       expect(hits[0].subject.id).toBe('real-cramped');
     });
 
-    it('skips tiny <= 16x16 carousel pagination indicator dots', () => {
+    it('skips tiny <= 16x16 circular/dot indicators but NEVER exempts 16x16 square "OK" buttons or >=24u body-prose', () => {
       const res = analyzeTypographyRules({
-        retainedAtoms: [],
+        retainedAtoms: [
+          makeAtom('ok-sq', {
+            tag: 'button',
+            subKind: 'button',
+            controlTag: 'button',
+            label: 'OK',
+            text: 'OK',
+            borderRadiusPx: 0,
+            rect: makeBoxRect(100, 300, 116, 316),
+            visualRect: makeBoxRect(100, 300, 116, 316),
+          }),
+        ],
         platform: 'web',
         unit: 'px',
         lang: 'en',
@@ -261,9 +277,34 @@ describe('v0.10.0 PR5 Generic Real-World Calibration Regressions (Node)', () => 
             rect: makeBoxRect(100, 300, 112, 312),
             visualRect: makeBoxRect(100, 300, 112, 312),
           }),
+          makeSample({
+            sampleId: 'ok-sq',
+            atomId: 'ok-sq',
+            role: 'button-solid',
+            hasDistinctSurface: true,
+            fontSize: 15,
+            lineCount: 1,
+            label: 'OK',
+            rect: makeBoxRect(100, 300, 116, 316),
+            visualRect: makeBoxRect(100, 300, 116, 316),
+          }),
+          makeSample({
+            sampleId: 'prose-24',
+            role: 'body-prose',
+            fontSize: 24,
+            lineCount: 3,
+            lineHeight: 22,
+            label: 'Large body prose paragraph with cramped 22px line height.',
+            rect: makeBoxRect(16, 400, 400, 466),
+          }),
         ],
       });
-      expect(res.findings.filter((f) => f.rule === 'text-line-box-cramped')).toHaveLength(0);
+      const crampedIds = res.findings
+        .filter((f) => f.rule === 'text-line-box-cramped')
+        .map((f) => f.subject.id);
+      expect(crampedIds).not.toContain('dot-1');
+      expect(crampedIds).toContain('ok-sq');
+      expect(crampedIds).toContain('prose-24');
     });
   });
 
@@ -361,6 +402,34 @@ describe('v0.10.0 PR5 Generic Real-World Calibration Regressions (Node)', () => 
         ],
       });
       expect(longHi.findings.filter((f) => f.rule === 'heading-size-inversion')).toHaveLength(1);
+
+      // Missing measured lineCount MUST NOT assume single-line for display eyebrow exemption (18 -> 48, gap 24)
+      const missingLineCount = analyzeTypographyRules({
+        retainedAtoms: [],
+        platform: 'web',
+        unit: 'px',
+        lang: 'en',
+        typographySamples: [
+          makeSample({
+            sampleId: 'hi-no-lc',
+            role: 'page-title',
+            headingLevel: 1,
+            fontSize: 18,
+            label: 'Pricing',
+            rect: makeBoxRect(16, 16, 200, 40),
+          }),
+          makeSample({
+            sampleId: 'lo-48',
+            role: 'section-heading',
+            headingLevel: 2,
+            fontSize: 48,
+            lineCount: 2,
+            label: 'Flexible pricing designed to scale',
+            rect: makeBoxRect(16, 64, 700, 160), // gap = 24
+          }),
+        ],
+      });
+      expect(missingLineCount.findings.filter((f) => f.rule === 'heading-size-inversion')).toHaveLength(1);
     });
   });
 
@@ -408,6 +477,230 @@ describe('v0.10.0 PR5 Generic Real-World Calibration Regressions (Node)', () => 
         lang: 'en',
       });
       expect(btnRes.findings.filter((f) => f.rule === 'column-control-height-inconsistent')).toHaveLength(1);
+
+      // Custom <div role="button"> and <a role="button"> controls in a column MUST still fire (+12)
+      for (const tag of ['div', 'a'] as const) {
+        const customBtns = [
+          makeAtom(`${tag}-1`, { tag, role: 'button', subKind: 'button', controlTag: 'button', rect: makeBoxRect(100, 100, 260, 136) }),
+          makeAtom(`${tag}-2`, { tag, role: 'button', subKind: 'button', controlTag: 'button', rect: makeBoxRect(100, 150, 260, 186) }),
+          makeAtom(`${tag}-3`, { tag, role: 'button', subKind: 'button', controlTag: 'button', rect: makeBoxRect(100, 200, 260, 236) }),
+          makeAtom(`${tag}-4`, { tag, role: 'button', subKind: 'button', controlTag: 'button', rect: makeBoxRect(100, 250, 260, 298) }),
+        ];
+        const customRes = analyzeTypographyRules({
+          retainedAtoms: customBtns,
+          viewportWidth: 1280,
+          platform: 'web',
+          unit: 'px',
+          lang: 'en',
+        });
+        const hits = customRes.findings.filter((f) => f.rule === 'column-control-height-inconsistent');
+        expect(hits).toHaveLength(1);
+        expect(hits[0].deltaPx).toBe(12);
+      }
+    });
+  });
+
+  describe('5. Native MCP tools support advisories: "craft" cleanly (0 -32602) and reject web-only "ai-slop"', () => {
+    it('accepts advisories: "craft" on layout_probe_mobile_scan & layout_probe_macos_scan and rejects "ai-slop"', async () => {
+      const tmp = mkdtempSync(join(tmpdir(), 'caliper-pr5-native-mcp-'));
+      try {
+        const xmlPath = join(tmp, 'android.xml');
+        const mobileOut = join(tmp, 'mobile-out');
+        writeFileSync(
+          xmlPath,
+          `<hierarchy rotation="0">
+            <node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]">
+              <node class="android.widget.Button" resource-id="pkg:id/ok" text="OK"
+                    bounds="[48,200][300,350]" font-size="14" font-weight="500" />
+            </node>
+          </hierarchy>`,
+        );
+        const mobRes = (await handleMcpJsonRpc({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: {
+            name: 'layout_probe_mobile_scan',
+            arguments: {
+              platform: 'android',
+              treePath: xmlPath,
+              density: 3,
+              advisories: 'craft',
+              outDir: mobileOut,
+            },
+          },
+        })) as { error?: { code: number }; result?: { isError?: boolean } };
+        expect(mobRes.error).toBeUndefined();
+        expect(mobRes.result?.isError).toBe(false);
+        const mobViews = JSON.parse(readFileSync(join(mobileOut, 'report.json'), 'utf8')) as Array<{
+          analysis?: { advisories?: { state?: string } };
+        }>;
+        expect(mobViews[0]?.analysis?.advisories?.state).toBe('measured');
+
+        const macPath = join(tmp, 'macos.json');
+        const macOut = join(tmp, 'macos-out');
+        const winRect = makeBoxRect(0, 0, 800, 600);
+        writeFileSync(
+          macPath,
+          JSON.stringify({
+            schemaVersion: MACOS_CAPTURE_SCHEMA_VERSION,
+            platform: 'macos',
+            unit: 'pt',
+            status: 'ok',
+            capturedAt: '2027-01-01T00:00:00Z',
+            permissions: { accessibility: true, screenRecording: false },
+            request: {
+              pid: 1,
+              bundleId: 'com.example.app',
+              windowId: 1,
+              windowTitle: 'Settings',
+              geometryOnly: true,
+              screenshotOutPath: null,
+              maxDepth: 16,
+              maxNodes: 1000,
+              timeoutMs: 5000,
+              redactInputValues: true,
+            },
+            display: null,
+            displays: [],
+            window: {
+              windowId: 1,
+              pid: 1,
+              bundleId: 'com.example.app',
+              appName: 'App',
+              title: 'Settings',
+              role: 'AXWindow',
+              subrole: null,
+              isMain: true,
+              isFocused: true,
+              frameGlobalPt: winRect,
+              frameLocalPt: winRect,
+              visibleFrameGlobalPt: winRect,
+              visibleFrameLocalPt: winRect,
+              isClippedByDisplay: false,
+              contentRectLocalPt: winRect,
+              titlebarHeightPt: 28,
+              toolbarHeightPt: 0,
+              coordinateSpace: {
+                globalOriginPt: { x: 0, y: 0 },
+                localOriginPt: { x: 0, y: 0 },
+                globalYAxis: 'down',
+                scaleFactor: 2,
+              },
+            },
+            screenshot: {
+              status: 'skipped_geometry_only',
+              format: null,
+              filePath: null,
+              scaleFactor: null,
+              logicalSizePt: null,
+              physicalSizePx: null,
+              contentRectLocalPt: null,
+              failureReason: null,
+            },
+            root: {
+              id: 'w1',
+              parentId: null,
+              depth: 0,
+              role: 'AXWindow',
+              subrole: null,
+              roleCategory: 'window',
+              title: 'Settings',
+              label: null,
+              identifier: null,
+              value: null,
+              valueRedacted: false,
+              enabled: true,
+              focused: false,
+              selected: null,
+              frameGlobalPt: winRect,
+              frameLocalPt: winRect,
+              clippedLocalPt: winRect,
+              isClippedByWindow: false,
+              inTitlebar: false,
+              inToolbar: false,
+              inNavigation: false,
+              children: [
+                {
+                  id: 'b1',
+                  parentId: 'w1',
+                  depth: 1,
+                  role: 'AXButton',
+                  subrole: null,
+                  roleCategory: 'button',
+                  title: 'Apply',
+                  label: null,
+                  identifier: 'applyBtn',
+                  value: null,
+                  valueRedacted: false,
+                  enabled: true,
+                  focused: false,
+                  selected: null,
+                  frameGlobalPt: makeBoxRect(40, 80, 160, 128),
+                  frameLocalPt: makeBoxRect(40, 80, 160, 128),
+                  clippedLocalPt: makeBoxRect(40, 80, 160, 128),
+                  typography: { fontSize: 12, fontWeight: 500 },
+                  isClippedByWindow: false,
+                  inTitlebar: false,
+                  inToolbar: false,
+                  inNavigation: false,
+                  children: [],
+                },
+              ],
+            },
+            stats: {
+              nodesVisited: 2,
+              nodesEmitted: 2,
+              prunedHiddenCount: 0,
+              prunedOffscreenCount: 0,
+              prunedDepthCount: 0,
+              prunedNodeCapCount: 0,
+              redactedValueCount: 0,
+              maxDepthReached: 1,
+              truncated: false,
+              truncationReason: null,
+              elapsedMs: 1,
+            },
+            warnings: [],
+            error: null,
+          }),
+        );
+        const macRes = (await handleMcpJsonRpc({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'layout_probe_macos_scan',
+            arguments: {
+              captureJsonPath: macPath,
+              advisories: 'craft',
+              outDir: macOut,
+            },
+          },
+        })) as { error?: { code: number }; result?: { isError?: boolean } };
+        expect(macRes.error).toBeUndefined();
+        expect(macRes.result?.isError).toBe(false);
+        const macViews = JSON.parse(readFileSync(join(macOut, 'report.json'), 'utf8')) as Array<{
+          analysis?: { advisories?: { state?: string } };
+        }>;
+        expect(macViews[0]?.analysis?.advisories?.state).toBe('measured');
+
+        // Web-only "ai-slop" MUST still be rejected with -32602 on native MCP tools
+        for (const [name, baseArgs] of [
+          ['layout_probe_mobile_scan', { platform: 'android', treePath: xmlPath }],
+          ['layout_probe_macos_scan', { captureJsonPath: macPath }],
+        ] as const) {
+          const bad = (await handleMcpJsonRpc({
+            jsonrpc: '2.0',
+            id: 3,
+            method: 'tools/call',
+            params: { name, arguments: { ...baseArgs, advisories: 'ai-slop' } },
+          })) as { error?: { code: number } };
+          expect(bad.error?.code).toBe(-32602);
+        }
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
     });
   });
 });

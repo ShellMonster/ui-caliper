@@ -7,6 +7,7 @@ import type {
 import { getComposedClosest } from '../../../page-shared/composed.js';
 import { parseCssRgba } from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
+import { isClipPathCollapsed } from '../../../page-shared/state.js';
 import {
   MAX_TYPOGRAPHY_LABEL_LEN,
   MAX_TYPOGRAPHY_LINE_HEIGHT,
@@ -152,36 +153,20 @@ export function isTextFullyTransparent(st: CSSStyleDeclaration): boolean {
   return Boolean(rgba && rgba[3] <= 0.01);
 }
 
-const ZERO_CLIP_RECT_RE =
-  /^rect\(\s*([+-]?\d+(?:\.\d+)?)(?:px)?[\s,]+([+-]?\d+(?:\.\d+)?)(?:px)?[\s,]+([+-]?\d+(?:\.\d+)?)(?:px)?[\s,]+([+-]?\d+(?:\.\d+)?)(?:px)?\s*\)$/i;
-const HIDDEN_CLIP_PATH_RE = /^inset\(\s*(?:50|100)%/i;
-
 /**
- * Detects standard CSS visually-hidden (`sr-only`) patterns so screen-reader-only text
- * (e.g. carousel pagination dot labels or off-screen text-indent replacements) is never
- * sampled as visible typography.
+ * Detects irrecoverable box-level visual hiding (`display: none`, near-zero `opacity`,
+ * CSS-spec zero-area `clip`/`clip-path` via `isClipPathCollapsed` SSOT, or `<= 1.5px`
+ * clipped `sr-only` boxes). Does NOT include `visibility: hidden` (recoverable by a
+ * `visibility: visible` descendant) or `text-indent` (recoverable by a child reset to `0`).
  */
-export function isVisuallyHiddenStyle(
+export function isIrrecoverablyHiddenBox(
   st: CSSStyleDeclaration,
   rect: { readonly width: number; readonly height: number },
 ): boolean {
-  const indent = Number.parseFloat(st.textIndent);
-  if (Number.isFinite(indent) && indent <= -999) return true;
-  const clip = (st.clip ?? '').trim();
-  if (clip && clip !== 'auto') {
-    const m = ZERO_CLIP_RECT_RE.exec(clip);
-    if (m) {
-      const top = Number.parseFloat(m[1]);
-      const right = Number.parseFloat(m[2]);
-      const bottom = Number.parseFloat(m[3]);
-      const left = Number.parseFloat(m[4]);
-      if (right <= left || bottom <= top) return true;
-    }
-  }
-  const clipPath = (st.clipPath ?? '').trim();
-  if (clipPath && clipPath !== 'none' && HIDDEN_CLIP_PATH_RE.test(clipPath)) {
-    return true;
-  }
+  if (st.display === 'none') return true;
+  const opacity = Number.parseFloat(st.opacity);
+  if (Number.isFinite(opacity) && opacity < 0.05) return true;
+  if (isClipPathCollapsed(st)) return true;
   const overflowHidden =
     st.overflow === 'hidden' ||
     st.overflow === 'clip' ||
@@ -195,46 +180,97 @@ export function isVisuallyHiddenStyle(
   return false;
 }
 
-const MAX_SR_ONLY_DESCENDANT_STEPS = 24;
+/**
+ * Detects whether direct text owned by `el` itself is visually hidden according to CSS
+ * inheritance rules (`visibility: hidden|collapse`, transparent fill, computed
+ * `text-indent <= -999px` on the text-hosting element itself, or irrecoverable box collapse).
+ */
+export function isVisuallyHiddenStyle(
+  st: CSSStyleDeclaration,
+  rect: { readonly width: number; readonly height: number },
+): boolean {
+  if (isIrrecoverablyHiddenBox(st, rect)) return true;
+  if (st.visibility === 'hidden' || st.visibility === 'collapse') return true;
+  if (isTextFullyTransparent(st)) return true;
+  const indent = Number.parseFloat(st.textIndent);
+  if (Number.isFinite(indent) && indent <= -999) return true;
+  return false;
+}
+
+const MAX_SR_ONLY_DESCENDANT_STEPS = 128;
+const MAX_SR_ONLY_TOTAL_CURSOR_STEPS = 512;
 
 export function hasOnlyVisuallyHiddenText(
   el: Element,
   getStyle: (e: Element) => CSSStyleDeclaration,
   getRect: (e: Element) => DOMRect,
 ): boolean {
-  if (isVisuallyHiddenStyle(getStyle(el), getRect(el))) return true;
+  // 1. Check irrecoverable ancestor collapse (never blocks visibility:hidden or text-indent resets).
   let anc: Element | null = el.parentElement;
   for (let hops = 0; anc && hops < 4; hops++) {
     const tag = anc.tagName;
     if (tag === 'BODY' || tag === 'HTML') break;
-    if (isVisuallyHiddenStyle(getStyle(anc), getRect(anc))) return true;
+    if (isIrrecoverablyHiddenBox(getStyle(anc), getRect(anc))) return true;
     anc = anc.parentElement;
   }
-  if (hasNonWhitespaceDirectText(el)) return false;
+
+  const selfStyle = getStyle(el);
+  const selfRect = getRect(el);
+  if (isIrrecoverablyHiddenBox(selfStyle, selfRect)) return true;
+
+  let sawHiddenText = false;
+  if (hasNonWhitespaceDirectText(el)) {
+    if (!isVisuallyHiddenStyle(selfStyle, selfRect)) return false;
+    sawHiddenText = true;
+  }
 
   let cur: Element | null = el.firstElementChild;
-  if (!cur) return false;
-  let sawHiddenText = false;
+  if (!cur) return sawHiddenText;
+
+  // Bounded lazy pre-order walk:
+  // - Irrecoverably hidden subtrees are skipped in O(1) without descending or reading `.textContent`.
+  // - `visibility: hidden` subtrees ARE descended so `visibility: visible` descendants are found.
+  // - Empty placeholder elements (`<i></i>`) do not starve budget; if the cap is reached before
+  //   exhausting the subtree, conservatively return `false` so unvisited visible text is never suppressed.
   let visited = 0;
-  while (cur && visited < MAX_SR_ONLY_DESCENDANT_STEPS) {
-    visited++;
-    const cs = getStyle(cur);
-    const cr = getRect(cur);
-    const isHiddenNode =
-      cs.display === 'none' ||
-      cs.visibility === 'hidden' ||
-      Number.parseFloat(cs.opacity) < 0.05 ||
-      isTextFullyTransparent(cs) ||
-      isVisuallyHiddenStyle(cs, cr);
-    if (isHiddenNode) {
-      if ((cur.textContent ?? '').trim().length > 0) sawHiddenText = true;
-    } else if (hasNonWhitespaceDirectText(cur)) {
-      return false;
+  let totalSteps = 0;
+  let truncated = false;
+  while (cur) {
+    if (totalSteps >= MAX_SR_ONLY_TOTAL_CURSOR_STEPS) {
+      truncated = true;
+      break;
     }
-    if (!isHiddenNode && cur.firstElementChild) {
-      cur = cur.firstElementChild;
-      continue;
+    totalSteps++;
+    const hasChildren = cur.firstElementChild !== null;
+    const hasDirectText = hasNonWhitespaceDirectText(cur);
+    if (!hasChildren && !hasDirectText) {
+      // Skip empty placeholder leaf nodes without charging the hidden-subtree budget.
+    } else {
+      if (visited >= MAX_SR_ONLY_DESCENDANT_STEPS) {
+        truncated = true;
+        break;
+      }
+      visited++;
+      const cs = getStyle(cur);
+      const cr = getRect(cur);
+      if (isIrrecoverablyHiddenBox(cs, cr)) {
+        if (hasDirectText || cur.firstChild !== null) {
+          sawHiddenText = true;
+        }
+        // Skip the entire irrecoverable subtree in O(1) (never descend into 32k hidden descendants).
+      } else {
+        const selfHidden = isVisuallyHiddenStyle(cs, cr);
+        if (hasDirectText) {
+          if (!selfHidden) return false;
+          sawHiddenText = true;
+        }
+        if (hasChildren) {
+          cur = cur.firstElementChild;
+          continue;
+        }
+      }
     }
+
     while (cur && cur !== el) {
       const sib: Element | null = cur.nextElementSibling;
       if (sib) {
@@ -245,6 +281,8 @@ export function hasOnlyVisuallyHiddenText(
     }
     if (!cur || cur === el) break;
   }
+
+  if (truncated) return false;
   return sawHiddenText;
 }
 

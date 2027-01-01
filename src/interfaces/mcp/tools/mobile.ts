@@ -28,6 +28,13 @@ export async function executeMcpMobileScanTool(
     }
     return args.platform;
   });
+  const advisories = withInvalidParams(() => {
+    if (args.advisories === undefined) return undefined;
+    if (args.advisories !== 'off' && args.advisories !== 'craft') {
+      throw new McpInvalidParamsError('advisories for mobile scans must be "off" or "craft"');
+    }
+    return args.advisories;
+  });
   const common = withInvalidParams(() =>
     parseScanRequest(
       {
@@ -39,6 +46,7 @@ export async function executeMcpMobileScanTool(
         minTouchTargetPx: args.minTouchTarget,
         safeAreaTop: args.safeAreaTop,
         safeAreaBottom: args.safeAreaBottom,
+        advisories,
         lang: args.lang,
       },
       { timeoutMs: 15_000 },

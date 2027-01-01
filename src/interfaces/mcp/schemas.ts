@@ -319,6 +319,12 @@ export const MCP_TOOLS = [
           type: 'number',
           description: 'Optional bottom safe-area inset override in pt/dp (0..200).',
         },
+        advisories: {
+          type: 'string',
+          enum: ['off', 'craft'],
+          description:
+            'Optional L3 craft design advisories ("off" default or "craft"). Written to full reports when outDir is set; never enters legacy T0 findings, gridScore, or exit gates.',
+        },
         lang: {
           type: 'string',
           enum: ['zh', 'en'],
@@ -406,6 +412,12 @@ export const MCP_TOOLS = [
         gridStep: {
           type: 'number',
           description: 'Optional strict spacing grid step in pt (2..32, e.g. 4 or 8). Disabled when omitted.',
+        },
+        advisories: {
+          type: 'string',
+          enum: ['off', 'craft'],
+          description:
+            'Optional L3 craft design advisories ("off" default or "craft"). Written to full reports when outDir is set; never enters legacy T0 findings, gridScore, or exit gates.',
         },
         lang: {
           type: 'string',

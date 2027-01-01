@@ -4,7 +4,7 @@ import type { VisualAtom } from '../../types/atom.js';
 import type { ReportLang } from '../../types/base.js';
 import type { ProbeVerdict } from '../../types/l0/extensions.js';
 import type { LayoutFinding } from '../../types/l0/finding.js';
-import type { TypographySample, TypographyUnit } from '../../types/typography.js';
+import type { TypographySample, TypographySemanticRole, TypographyUnit } from '../../types/typography.js';
 import {
   pushVerdict,
   sampleToVisualAtom,
@@ -19,6 +19,14 @@ const MIN_DISPLAY_MULTI_LINE_HEIGHT_RATIO = 0.90;
 const MIN_DISPLAY_MULTI_LINE_NET_GAP = 1.0;
 const TINY_INDICATOR_MAX_SIZE = 16;
 const TINY_INDICATOR_MAX_ASPECT = 1.5;
+const TINY_INDICATOR_DOT_TEXT_RE = /^[0-9•·○●]$/;
+
+const DISPLAY_HEADING_ROLES: ReadonlySet<TypographySemanticRole> = new Set([
+  'page-title',
+  'dialog-title',
+  'section-heading',
+  'card-title',
+]);
 
 function isBoxedSingleLineControl(s: TypographySample): boolean {
   if (s.role === 'button-solid' || s.role === 'segmented-tab') return true;
@@ -40,17 +48,26 @@ function isTinyIndicatorControl(s: TypographySample, atom: VisualAtom | undefine
     return false;
   }
   if (
-    r.width <= TINY_INDICATOR_MAX_SIZE + TYPOGRAPHY_FLOAT_EPS &&
-    r.height <= TINY_INDICATOR_MAX_SIZE + TYPOGRAPHY_FLOAT_EPS
+    r.width > TINY_INDICATOR_MAX_SIZE + TYPOGRAPHY_FLOAT_EPS ||
+    r.height > TINY_INDICATOR_MAX_SIZE + TYPOGRAPHY_FLOAT_EPS
   ) {
-    if (atom?.isCircularControl === true) return true;
-    const minDim = Math.min(r.width, r.height);
-    const maxDim = Math.max(r.width, r.height);
-    if (maxDim / minDim <= TINY_INDICATOR_MAX_ASPECT + TYPOGRAPHY_FLOAT_EPS) {
-      return true;
-    }
+    return false;
   }
-  return false;
+  const trimmed = s.label.trim();
+  if (trimmed.length > 1) return false;
+  const minDim = Math.min(r.width, r.height);
+  const maxDim = Math.max(r.width, r.height);
+  if (maxDim / minDim > TINY_INDICATOR_MAX_ASPECT + TYPOGRAPHY_FLOAT_EPS) {
+    return false;
+  }
+  if (atom) {
+    return (
+      atom.isCircularControl === true ||
+      (atom.borderRadiusPx !== undefined &&
+        atom.borderRadiusPx >= minDim * 0.45 - TYPOGRAPHY_FLOAT_EPS)
+    );
+  }
+  return trimmed.length === 0 || TINY_INDICATOR_DOT_TEXT_RE.test(trimmed);
 }
 
 /**
@@ -92,11 +109,15 @@ export function evaluateTextLineBoxCramped(params: {
     const lineCount = s.lineCount ?? 1;
     // Multi-line leading squeeze is always checked when lineHeight is measured, even if self-clipped.
     if (lineCount >= 2 && s.lineHeight !== undefined && Number.isFinite(s.lineHeight) && s.lineHeight > 0) {
-      const isDisplaySize = s.fontSize >= DISPLAY_FONT_SIZE_THRESHOLD - TYPOGRAPHY_FLOAT_EPS;
-      const requiredRatio = isDisplaySize
+      const isDisplayHeading =
+        DISPLAY_HEADING_ROLES.has(s.role) &&
+        s.fontSize >= DISPLAY_FONT_SIZE_THRESHOLD - TYPOGRAPHY_FLOAT_EPS;
+      const requiredRatio = isDisplayHeading
         ? MIN_DISPLAY_MULTI_LINE_HEIGHT_RATIO
         : MIN_MULTI_LINE_HEIGHT_RATIO;
-      const minNetGap = isDisplaySize ? MIN_DISPLAY_MULTI_LINE_NET_GAP : MIN_MULTI_LINE_NET_GAP;
+      const minNetGap = isDisplayHeading
+        ? MIN_DISPLAY_MULTI_LINE_NET_GAP
+        : MIN_MULTI_LINE_NET_GAP;
       const rawRequired = s.fontSize * requiredRatio;
       const minRequired = round2(rawRequired);
       const netDeficit = rawRequired - s.lineHeight;

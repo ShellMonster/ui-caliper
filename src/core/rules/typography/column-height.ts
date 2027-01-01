@@ -36,7 +36,8 @@ const GENERIC_NON_CONTROL_HTML_TAGS = new Set([
   'aside',
 ]);
 
-const STRUCTURED_FORM_ARIA_ROLES = new Set([
+const STRUCTURED_CONTROL_ARIA_ROLES = new Set([
+  'button',
   'combobox',
   'listbox',
   'textbox',
@@ -51,24 +52,26 @@ function controlRoleBucket(atom: VisualAtom): string | null {
   const ariaRole = (atom.role ?? '').toLowerCase();
   const ctrlTag = (atom.controlTag ?? '').toLowerCase();
 
-  // Exclude plain/logo anchor links (`<a>`) unless explicitly styled as structured select/tab controls with text.
+  // Exclude plain/logo anchor links (`<a>`) that lack an explicit interactive control ARIA role.
   if (tag === 'a') {
-    const hasVisibleText = (atom.text ?? '').trim().length > 0;
-    if (!hasVisibleText || !STRUCTURED_FORM_ARIA_ROLES.has(ariaRole)) return null;
+    if (!STRUCTURED_CONTROL_ARIA_ROLES.has(ariaRole)) return null;
+    if (ariaRole !== 'button' && (atom.text ?? '').trim().length === 0) return null;
   }
 
   // Exclude generic non-semantic HTML containers (e.g. calendar event `div` blocks) unless they
-  // carry explicit structured form/select/segmented semantics.
+  // carry explicit button/form/select/tab/segmented control semantics.
   if (GENERIC_NON_CONTROL_HTML_TAGS.has(tag)) {
-    const isStructuredFieldOrSelect =
-      STRUCTURED_FORM_ARIA_ROLES.has(ariaRole) ||
+    const hasExplicitControlSemantics =
+      STRUCTURED_CONTROL_ARIA_ROLES.has(ariaRole) ||
+      atom.subKind === 'button' ||
       atom.subKind === 'field' ||
       atom.subKind === 'segmented' ||
+      ctrlTag === 'button' ||
       ctrlTag === 'select' ||
       ctrlTag === 'combobox' ||
       ctrlTag === 'input' ||
       ctrlTag === 'field';
-    if (!isStructuredFieldOrSelect) return null;
+    if (!hasExplicitControlSemantics) return null;
   }
 
   if (ariaRole === 'combobox' || ctrlTag === 'select' || ctrlTag === 'combobox') return 'select';
