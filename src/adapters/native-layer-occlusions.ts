@@ -139,13 +139,13 @@ function coversFullViewport(
 
 function mergeAxisAlignedBands(
   rects: readonly BoxRect[],
-  axis: 'vertical' | 'horizontal',
+  vertical: boolean,
 ): readonly BoxRect[] {
   if (rects.length <= 1) return rects;
   const groups = new Map<string, BoxRect[]>();
   for (let i = 0; i < rects.length; i++) {
     const r = rects[i];
-    const key = axis === 'vertical' ? `${r.left},${r.right}` : `${r.top},${r.bottom}`;
+    const key = vertical ? `${r.left},${r.right}` : `${r.top},${r.bottom}`;
     const list = groups.get(key);
     if (list) list.push(r);
     else groups.set(key, [r]);
@@ -156,53 +156,34 @@ function mergeAxisAlignedBands(
       out.push(group[0]);
       continue;
     }
-    if (axis === 'vertical') {
-      group.sort((a, b) => a.top - b.top || a.bottom - b.bottom);
-      const l = group[0].left;
-      const r = group[0].right;
-      let t = group[0].top;
-      let b = group[0].bottom;
-      for (let i = 1; i < group.length; i++) {
-        const next = group[i];
-        if (next.top <= b) {
-          if (next.bottom > b) b = next.bottom;
-        } else {
-          out.push(boxFromEdges(l, t, r, b));
-          t = next.top;
-          b = next.bottom;
-        }
+    group.sort((a, b) =>
+      vertical ? a.top - b.top || a.bottom - b.bottom : a.left - b.left || a.right - b.right,
+    );
+    const fixedA = vertical ? group[0].left : group[0].top;
+    const fixedB = vertical ? group[0].right : group[0].bottom;
+    let lo = vertical ? group[0].top : group[0].left;
+    let hi = vertical ? group[0].bottom : group[0].right;
+    for (let i = 1; i < group.length; i++) {
+      const next = group[i];
+      const nextLo = vertical ? next.top : next.left;
+      const nextHi = vertical ? next.bottom : next.right;
+      if (nextLo <= hi) {
+        if (nextHi > hi) hi = nextHi;
+      } else {
+        out.push(vertical ? boxFromEdges(fixedA, lo, fixedB, hi) : boxFromEdges(lo, fixedA, hi, fixedB));
+        lo = nextLo;
+        hi = nextHi;
       }
-      out.push(boxFromEdges(l, t, r, b));
-    } else {
-      group.sort((a, b) => a.left - b.left || a.right - b.right);
-      let l = group[0].left;
-      let r = group[0].right;
-      const t = group[0].top;
-      const b = group[0].bottom;
-      for (let i = 1; i < group.length; i++) {
-        const next = group[i];
-        if (next.left <= r) {
-          if (next.right > r) r = next.right;
-        } else {
-          out.push(boxFromEdges(l, t, r, b));
-          l = next.left;
-          r = next.right;
-        }
-      }
-      out.push(boxFromEdges(l, t, r, b));
     }
+    out.push(vertical ? boxFromEdges(fixedA, lo, fixedB, hi) : boxFromEdges(lo, fixedA, hi, fixedB));
   }
   return out;
 }
 
-/**
- * Exact, zero-expansion O(K log K) interval merge for overlapping or touching rects that share
- * the exact same horizontal span (`left === left && right === right`) or exact same vertical span
- * (`top === top && bottom === bottom`). Never expands edges, never bridges gaps, never drops area.
- */
+/** Exact, zero-expansion O(K log K) interval merge for identical-span touching/overlapping bands. */
 function mergeAlignedBandRects(rects: readonly BoxRect[]): readonly BoxRect[] {
   if (rects.length <= 1) return rects;
-  return mergeAxisAlignedBands(mergeAxisAlignedBands(rects, 'vertical'), 'horizontal');
+  return mergeAxisAlignedBands(mergeAxisAlignedBands(rects, true), false);
 }
 
 function containsRect(outer: BoxRect, inner: BoxRect): boolean {
@@ -580,29 +561,37 @@ export function computeSharedFrameOpticalOcclusionPlan(
     let suffixFull = false;
     let propagatedRefTotal = 0;
     let budgetExceeded = false;
-    let overflowRectCount = 0;
+    let attemptedPropagationRefs = 0;
     for (let gi = group.length - 1; gi >= 0; gi--) {
       const idx = group[gi];
       if (budgetExceeded) {
         directSiblingBackdropOverflow[idx] = {
-          count: Math.max(MAX_OPTICAL_OCCLUSIONS + 1, overflowRectCount),
-          limit: MAX_OPTICAL_OCCLUSIONS,
+          count: attemptedPropagationRefs,
+          limit: MAX_SIBLING_BACKDROP_PROPAGATION_BUDGET,
+          scope: 'sibling-propagation',
         };
       } else if (suffixRects && suffixRects.length > 0) {
         if (suffixRects.length === 1) {
           directSiblingBackdropOccluders[idx] = suffixRects;
+        } else if (suffixRects.length > MAX_OPTICAL_OCCLUSIONS) {
+          budgetExceeded = true;
+          siblingBackdropPropagationTruncated = true;
+          attemptedPropagationRefs = propagatedRefTotal + suffixRects.length;
+          directSiblingBackdropOverflow[idx] = {
+            count: suffixRects.length,
+            limit: MAX_OPTICAL_OCCLUSIONS,
+            scope: 'layer',
+          };
         } else if (
           propagatedRefTotal + suffixRects.length > MAX_SIBLING_BACKDROP_PROPAGATION_BUDGET
         ) {
           budgetExceeded = true;
           siblingBackdropPropagationTruncated = true;
-          overflowRectCount = Math.max(
-            MAX_OPTICAL_OCCLUSIONS + 1,
-            propagatedRefTotal + suffixRects.length,
-          );
+          attemptedPropagationRefs = propagatedRefTotal + suffixRects.length;
           directSiblingBackdropOverflow[idx] = {
-            count: overflowRectCount,
-            limit: MAX_OPTICAL_OCCLUSIONS,
+            count: attemptedPropagationRefs,
+            limit: MAX_SIBLING_BACKDROP_PROPAGATION_BUDGET,
+            scope: 'sibling-propagation',
           };
         } else {
           directSiblingBackdropOccluders[idx] = suffixRects;
@@ -620,10 +609,7 @@ export function computeSharedFrameOpticalOcclusionPlan(
         budgetExceeded = false;
         continue;
       }
-      if (budgetExceeded) {
-        overflowRectCount += eff.length;
-        continue;
-      }
+      if (budgetExceeded) continue;
       if (
         suffixRects &&
         suffixRects.length === 1 &&
@@ -682,8 +668,18 @@ export function computeSharedFrameOpticalOcclusionPlan(
         inherited = [fullViewportRect];
         inheritedOverflow = undefined;
       } else if (inheritedOverflow || ownOverflow) {
-        const count = Math.max(inheritedOverflow?.count ?? 0, ownOverflow?.count ?? 0);
-        inheritedOverflow = { count, limit: MAX_OPTICAL_OCCLUSIONS };
+        if (ownOverflow && ownOverflow.scope !== 'sibling-propagation') {
+          inheritedOverflow = ownOverflow;
+        } else if (inheritedOverflow && inheritedOverflow.scope !== 'sibling-propagation') {
+          // Keep stricter single-layer mask overflow when present
+        } else {
+          const count = Math.max(inheritedOverflow?.count ?? 0, ownOverflow?.count ?? 0);
+          inheritedOverflow = {
+            count,
+            limit: MAX_SIBLING_BACKDROP_PROPAGATION_BUDGET,
+            scope: 'sibling-propagation',
+          };
+        }
         inherited = undefined;
       } else if (!inherited || inherited.length === 0) {
         inherited = own;
@@ -692,7 +688,11 @@ export function computeSharedFrameOpticalOcclusionPlan(
         const compacted = compactBackdropRects(combined);
         if (compacted.length > MAX_OPTICAL_OCCLUSIONS) {
           siblingBackdropPropagationTruncated = true;
-          inheritedOverflow = { count: compacted.length, limit: MAX_OPTICAL_OCCLUSIONS };
+          inheritedOverflow = {
+            count: compacted.length,
+            limit: MAX_OPTICAL_OCCLUSIONS,
+            scope: 'layer',
+          };
           inherited = undefined;
         } else {
           inherited = compacted;

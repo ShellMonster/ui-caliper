@@ -3,13 +3,21 @@ import type { BoxRect } from './bounds.js';
 export type OpticalDisabledReason =
   | 'no-screenshot'
   | 'optical-disabled'
-  | 'occlusion-limit-exceeded';
+  | 'occlusion-limit-exceeded'
+  | 'occlusion-propagation-budget-exceeded';
 
 export interface OpticalOcclusionOverflow {
-  /** Actual number of occlusion masks generated for this layer (`> limit`). */
+  /**
+   * Actual count exceeding `limit`:
+   * - when `scope` is `'layer'` (default): actual occlusion masks generated for this layer (`> limit`).
+   * - when `scope` is `'sibling-propagation'`: cumulative propagated sibling backdrop rect references
+   *   for the enclosing parent container when the per-parent propagation budget was exceeded (`> limit`).
+   */
   readonly count: number;
-  /** Enforced occlusion mask cap (`MAX_OPTICAL_OCCLUSIONS`). */
+  /** Enforced cap (`MAX_OPTICAL_OCCLUSIONS`). */
   readonly limit: number;
+  /** Distinguishes single-layer mask overflow from cross-layer sibling propagation budget overflow. */
+  readonly scope?: 'layer' | 'sibling-propagation';
 }
 
 export interface OpticalOcclusionSkip {

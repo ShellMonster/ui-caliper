@@ -52,6 +52,10 @@ export interface AnalysisCoverage {
     readonly occlusionCount?: number;
     /** Enforced occlusion mask cap when `disabledReason === 'occlusion-limit-exceeded'`. */
     readonly occlusionLimit?: number;
+    /** Cumulative propagated sibling backdrop rect references when `disabledReason === 'occlusion-propagation-budget-exceeded'`. */
+    readonly occlusionPropagationRefs?: number;
+    /** Enforced per-parent sibling backdrop propagation budget when `disabledReason === 'occlusion-propagation-budget-exceeded'`. */
+    readonly occlusionPropagationBudget?: number;
     readonly eligible: number;
     readonly skippedOccluded: number;
     readonly skippedTruncated: number;

@@ -80,6 +80,8 @@ export interface ViewCoverageSummary {
     readonly disabledReason?: OpticalDisabledReason;
     readonly occlusionCount?: number;
     readonly occlusionLimit?: number;
+    readonly occlusionPropagationRefs?: number;
+    readonly occlusionPropagationBudget?: number;
     readonly eligible: number | null;
     readonly evaluable: number | null;
     readonly evaluated: number | null;

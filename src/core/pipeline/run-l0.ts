@@ -42,6 +42,8 @@ export interface L0StageResult {
     readonly disabledReason?: OpticalDisabledReason;
     readonly occlusionCount?: number;
     readonly occlusionLimit?: number;
+    readonly occlusionPropagationRefs?: number;
+    readonly occlusionPropagationBudget?: number;
     readonly eligible: number;
     readonly evaluable: number;
     readonly evaluated: number;
@@ -275,6 +277,8 @@ export function runL0Stages(ctx: PreparedPipelineContext): L0StageResult {
   let opticalDisabledReason: OpticalDisabledReason | undefined;
   let opticalOcclusionCount: number | undefined;
   let opticalOcclusionLimit: number | undefined;
+  let opticalPropagationRefs: number | undefined;
+  let opticalPropagationBudget: number | undefined;
   let opticalEvaluable = 0;
   let opticalEvaluated = 0;
   let opticalInsufficientEvidence = 0;
@@ -347,6 +351,10 @@ export function runL0Stages(ctx: PreparedPipelineContext): L0StageResult {
       opticalDisabledReason = 'optical-disabled';
     } else if (!input.decodedScreenshot) {
       opticalDisabledReason = 'no-screenshot';
+    } else if (opticalOcclusionOverflow?.scope === 'sibling-propagation') {
+      opticalDisabledReason = 'occlusion-propagation-budget-exceeded';
+      opticalPropagationRefs = opticalOcclusionOverflow.count;
+      opticalPropagationBudget = opticalOcclusionOverflow.limit;
     } else {
       opticalDisabledReason = 'occlusion-limit-exceeded';
       opticalOcclusionCount = opticalOcclusionOverflow?.count;
@@ -409,6 +417,8 @@ export function runL0Stages(ctx: PreparedPipelineContext): L0StageResult {
       disabledReason: opticalDisabledReason,
       occlusionCount: opticalOcclusionCount,
       occlusionLimit: opticalOcclusionLimit,
+      occlusionPropagationRefs: opticalPropagationRefs,
+      occlusionPropagationBudget: opticalPropagationBudget,
       eligible: eligibleOpticalCount,
       evaluable: opticalEvaluable,
       evaluated: opticalEvaluated,

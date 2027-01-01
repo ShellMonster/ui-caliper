@@ -99,6 +99,12 @@ export function buildAnalysisCoverage(
       ...(optical.disabledReason ? { disabledReason: optical.disabledReason } : {}),
       ...(optical.occlusionCount !== undefined ? { occlusionCount: optical.occlusionCount } : {}),
       ...(optical.occlusionLimit !== undefined ? { occlusionLimit: optical.occlusionLimit } : {}),
+      ...(optical.occlusionPropagationRefs !== undefined
+        ? { occlusionPropagationRefs: optical.occlusionPropagationRefs }
+        : {}),
+      ...(optical.occlusionPropagationBudget !== undefined
+        ? { occlusionPropagationBudget: optical.occlusionPropagationBudget }
+        : {}),
       eligible: optical.eligible,
       skippedOccluded: optical.occludedAtoms.length,
       skippedTruncated: optical.skippedTruncated,

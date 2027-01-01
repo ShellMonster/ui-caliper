@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parseAndroidLayersWithRelations } from '../src/adapters/android/layers.js';
+import { parseIosAccessibilityTree } from '../src/adapters/ios/extract.js';
 import { normalizeIosInput } from '../src/adapters/ios/json.js';
-import { parseIosLayersWithRelations } from '../src/adapters/ios/layers.js';
+import { parseIosLayersFromTree, parseIosLayersWithRelations } from '../src/adapters/ios/layers.js';
 import {
   computeSharedFrameOpticalOcclusionPlan,
   MAX_SIBLING_BACKDROP_PROPAGATION_BUDGET,
@@ -13,7 +14,8 @@ import { analyzeRailGrid } from '../src/core/rails/analyze.js';
 import { detectRegularGrids } from '../src/core/regular-grid.js';
 import { analyzeSpacingAndGeometry } from '../src/core/rules/spacing/analyze.js';
 import type { VisualAtom } from '../src/core/types/atom.js';
-import type { BoxRect } from '../src/core/types/bounds.js';
+import type { BoxRect, LayoutMargins } from '../src/core/types/bounds.js';
+import { summarizeViewCoverage } from '../src/report/coverage/view.js';
 
 function box(left: number, top: number, width: number, height: number): BoxRect {
   return makeBoxRect(left, top, left + width, top + height);
@@ -412,5 +414,158 @@ describe('v0.10.1 R3 blind-review regressions', () => {
         children: [],
       }),
     ).toThrow(/layoutMargins must be an object/);
+  });
+
+  it('R4-1: 24 staggered pairs report honest occlusion-propagation-budget-exceeded without fabricating single-layer occlusionCount', () => {
+    const vp = { width: 3000, height: 3000 };
+    const iosChildren: unknown[] = [];
+    for (let i = 0; i < 24; i++) {
+      iosChildren.push(
+        {
+          type: 'XCUIElementTypeOther',
+          frame: { x: i, y: i, width: 2300, height: 2300 },
+          backgroundColor: '#00000066',
+          visible: true,
+          enabled: true,
+          children: [],
+        },
+        {
+          type: 'XCUIElementTypeSheet',
+          label: `Sheet${i}`,
+          frame: { x: 900, y: 1400, width: 500, height: 500 },
+          visible: true,
+          enabled: true,
+          children: [],
+        },
+      );
+    }
+    const bundle = parseIosLayersWithRelations({
+      type: 'XCUIElementTypeApplication',
+      frame: { x: 0, y: 0, width: 3000, height: 3000 },
+      visible: true,
+      enabled: true,
+      children: [
+        {
+          type: 'XCUIElementTypeWindow',
+          frame: { x: 0, y: 0, width: 3000, height: 3000 },
+          visible: true,
+          enabled: true,
+          children: iosChildren,
+        },
+      ],
+    });
+    const plan = computeSharedFrameOpticalOcclusionPlan(bundle.occlusionNodes, vp, true);
+    expect(plan.siblingBackdropPropagationTruncated).toBe(true);
+    expect(plan.occlusionsByLayer[1]).toBeUndefined();
+    expect(plan.overflowByLayer[1]).toEqual({
+      count: 275,
+      limit: MAX_SIBLING_BACKDROP_PROPAGATION_BUDGET,
+      scope: 'sibling-propagation',
+    });
+
+    const img = createSolidImage(400, 400, [255, 255, 255]);
+    const propAnalysis = analyzeAtomsAndOptical({
+      atoms: [makeControlAtom('btn', box(20, 40, 120, 36))],
+      viewport: { width: 400, height: 400 },
+      platform: 'ios',
+      unit: 'pt',
+      scaleFactor: 1,
+      decodedScreenshot: img,
+      opticalOcclusionOverflow: plan.overflowByLayer[1],
+      checkPillOptical: true,
+    });
+    expect(propAnalysis.coverage?.optical.executed).toBe(false);
+    expect(propAnalysis.coverage?.optical.disabledReason).toBe('occlusion-propagation-budget-exceeded');
+    expect(propAnalysis.coverage?.optical.occlusionPropagationRefs).toBe(275);
+    expect(propAnalysis.coverage?.optical.occlusionPropagationBudget).toBe(256);
+    expect(propAnalysis.coverage?.optical.occlusionCount).toBeUndefined();
+    expect(propAnalysis.coverage?.optical.occlusionLimit).toBeUndefined();
+
+    const summary = summarizeViewCoverage(
+      { platform: 'ios', unit: 'pt', analysis: propAnalysis },
+      'en',
+    );
+    const summaryZh = summarizeViewCoverage(
+      { platform: 'ios', unit: 'pt', analysis: propAnalysis },
+      'zh',
+    );
+    expect(summary.optical.state).toBe('not-run');
+    expect(summary.optical.disabledReason).toBe('occlusion-propagation-budget-exceeded');
+    expect(summary.optical.occlusionPropagationRefs).toBe(275);
+    expect(summary.optical.occlusionPropagationBudget).toBe(256);
+    expect(summary.optical.occlusionCount).toBeUndefined();
+    expect(summary.optical.occlusionLimit).toBeUndefined();
+    expect(summary.optical.label).toContain('275/256');
+    expect(summary.notes.some((n) => n.text.includes('occlusion-propagation-budget-exceeded: 275/256'))).toBe(true);
+    expect(summaryZh.optical.label).toContain('275/256');
+    expect(summaryZh.optical.occlusionCount).toBeUndefined();
+
+    // True single-layer overflow keeps occlusion-limit-exceeded with occlusionCount/occlusionLimit
+    const layerAnalysis = analyzeAtomsAndOptical({
+      atoms: [makeControlAtom('btn', box(20, 40, 120, 36))],
+      viewport: { width: 400, height: 400 },
+      platform: 'ios',
+      unit: 'pt',
+      scaleFactor: 1,
+      decodedScreenshot: img,
+      opticalOcclusionOverflow: { count: 300, limit: 256, scope: 'layer' },
+      checkPillOptical: true,
+    });
+    expect(layerAnalysis.coverage?.optical.disabledReason).toBe('occlusion-limit-exceeded');
+    expect(layerAnalysis.coverage?.optical.occlusionCount).toBe(300);
+    expect(layerAnalysis.coverage?.optical.occlusionLimit).toBe(256);
+    expect(layerAnalysis.coverage?.optical.occlusionPropagationRefs).toBeUndefined();
+  });
+
+  it('R4-2: SDK options.layoutMargins uses own-data extraction on object and string paths (0 getter hits)', () => {
+    let getterHits = 0;
+    const optMargins: Record<string, unknown> = { right: 16 };
+    Object.defineProperty(optMargins, 'left', {
+      enumerable: true,
+      get() {
+        getterHits++;
+        return 16;
+      },
+    });
+    const treeObj = {
+      type: 'XCUIElementTypeApplication',
+      frame: { x: 0, y: 0, width: 390, height: 844 },
+      visible: true,
+      enabled: true,
+      children: [],
+    };
+    const treeJson = JSON.stringify(treeObj);
+
+    const parsedObj = parseIosAccessibilityTree(treeObj, {
+      layoutMargins: optMargins as LayoutMargins,
+    });
+    const parsedStr = parseIosAccessibilityTree(treeJson, {
+      layoutMargins: optMargins as LayoutMargins,
+    });
+    const layersObj = parseIosLayersFromTree(treeObj, {
+      layoutMargins: optMargins as LayoutMargins,
+    });
+    const layersStr = parseIosLayersFromTree(treeJson, {
+      layoutMargins: optMargins as LayoutMargins,
+    });
+
+    expect(getterHits).toBe(0);
+    for (const m of [
+      parsedObj.layoutMargins,
+      parsedStr.layoutMargins,
+      layersObj[0].layoutMargins,
+      layersStr[0].layoutMargins,
+    ]) {
+      expect(m).toEqual({ right: 16 });
+      expect(Object.getOwnPropertyDescriptor(m, 'left')).toBeUndefined();
+    }
+
+    const protoMargins = Object.create({ left: 16 }) as LayoutMargins;
+    expect(() => parseIosAccessibilityTree(treeObj, { layoutMargins: protoMargins })).toThrow(
+      /layoutMargins must be an object/,
+    );
+    expect(() => parseIosAccessibilityTree(treeJson, { layoutMargins: protoMargins })).toThrow(
+      /layoutMargins must be an object/,
+    );
   });
 });

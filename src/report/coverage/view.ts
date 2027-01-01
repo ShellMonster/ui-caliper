@@ -34,7 +34,8 @@ function summarizeOptical(
     const disabledReason: OpticalDisabledReason | undefined =
       optical.disabledReason === 'no-screenshot' ||
       optical.disabledReason === 'optical-disabled' ||
-      optical.disabledReason === 'occlusion-limit-exceeded'
+      optical.disabledReason === 'occlusion-limit-exceeded' ||
+      optical.disabledReason === 'occlusion-propagation-budget-exceeded'
         ? optical.disabledReason
         : undefined;
     const occlusionCount =
@@ -51,9 +52,27 @@ function summarizeOptical(
       optical.occlusionLimit > 0
         ? optical.occlusionLimit
         : undefined;
+    const occlusionPropagationRefs =
+      disabledReason === 'occlusion-propagation-budget-exceeded' &&
+      typeof optical.occlusionPropagationRefs === 'number' &&
+      Number.isInteger(optical.occlusionPropagationRefs) &&
+      optical.occlusionPropagationRefs > 0
+        ? optical.occlusionPropagationRefs
+        : undefined;
+    const occlusionPropagationBudget =
+      disabledReason === 'occlusion-propagation-budget-exceeded' &&
+      typeof optical.occlusionPropagationBudget === 'number' &&
+      Number.isInteger(optical.occlusionPropagationBudget) &&
+      optical.occlusionPropagationBudget > 0
+        ? optical.occlusionPropagationBudget
+        : undefined;
     const occlusionRatio =
       occlusionCount !== undefined && occlusionLimit !== undefined
         ? `${occlusionCount}/${occlusionLimit}`
+        : undefined;
+    const propagationRatio =
+      occlusionPropagationRefs !== undefined && occlusionPropagationBudget !== undefined
+        ? `${occlusionPropagationRefs}/${occlusionPropagationBudget}`
         : undefined;
     const reasonText =
       disabledReason === 'no-screenshot'
@@ -72,9 +91,17 @@ function summarizeOptical(
               : en
                 ? 'occlusion mask limit exceeded'
                 : '遮挡掩码超上限'
-            : en
-              ? 'reason unspecified'
-              : '原因未知';
+            : disabledReason === 'occlusion-propagation-budget-exceeded'
+              ? propagationRatio
+                ? en
+                  ? `sibling backdrop propagation budget exceeded (${propagationRatio})`
+                  : `跨层遮罩传播预算超上限（${propagationRatio}）`
+                : en
+                  ? 'sibling backdrop propagation budget exceeded'
+                  : '跨层遮罩传播预算超上限'
+              : en
+                ? 'reason unspecified'
+                : '原因未知';
     const eligibleSuffix =
       eligible > 0 ? (en ? ` · ${eligible} eligible` : ` · 候选 ${eligible}`) : '';
     const label = en
@@ -86,6 +113,8 @@ function summarizeOptical(
       ...(disabledReason ? { disabledReason } : {}),
       ...(occlusionCount !== undefined ? { occlusionCount } : {}),
       ...(occlusionLimit !== undefined ? { occlusionLimit } : {}),
+      ...(occlusionPropagationRefs !== undefined ? { occlusionPropagationRefs } : {}),
+      ...(occlusionPropagationBudget !== undefined ? { occlusionPropagationBudget } : {}),
       eligible,
       evaluable: null,
       evaluated: null,
@@ -415,6 +444,12 @@ export function summarizeViewCoverage(
       optical.occlusionLimit !== undefined
         ? `${optical.occlusionCount}/${optical.occlusionLimit}`
         : undefined;
+    const propagationRatio =
+      optical.disabledReason === 'occlusion-propagation-budget-exceeded' &&
+      optical.occlusionPropagationRefs !== undefined &&
+      optical.occlusionPropagationBudget !== undefined
+        ? `${optical.occlusionPropagationRefs}/${optical.occlusionPropagationBudget}`
+        : undefined;
     notes.push({
       kind: 'warn',
       text:
@@ -422,9 +457,13 @@ export function summarizeViewCoverage(
           ? en
             ? `Pixel optical measurement did not run (occlusion-limit-exceeded${occlusionRatio ? `: ${occlusionRatio}` : ''}); geometry checks were preserved while optical defects remain unverified.`
             : `像素光学检测未执行（遮挡掩码超上限${occlusionRatio ? `：${occlusionRatio}` : ''}）；几何检测已保留，光学缺陷未验证。`
-          : en
-            ? `Pixel optical measurement did not run (${optical.disabledReason ?? 'unspecified'}); optical defects remain unverified.`
-            : `像素光学检测未执行（${optical.disabledReason === 'no-screenshot' ? '无截图' : optical.disabledReason === 'optical-disabled' ? '已关闭' : '原因未知'}）；光学缺陷未验证。`,
+          : optical.disabledReason === 'occlusion-propagation-budget-exceeded'
+            ? en
+              ? `Pixel optical measurement did not run (occlusion-propagation-budget-exceeded${propagationRatio ? `: ${propagationRatio}` : ''}); geometry checks were preserved while optical defects remain unverified.`
+              : `像素光学检测未执行（跨层遮罩传播预算超上限${propagationRatio ? `：${propagationRatio}` : ''}）；几何检测已保留，光学缺陷未验证。`
+            : en
+              ? `Pixel optical measurement did not run (${optical.disabledReason ?? 'unspecified'}); optical defects remain unverified.`
+              : `像素光学检测未执行（${optical.disabledReason === 'no-screenshot' ? '无截图' : optical.disabledReason === 'optical-disabled' ? '已关闭' : '原因未知'}）；光学缺陷未验证。`,
     });
   } else {
     if ((optical.skippedOccluded ?? 0) > 0) {

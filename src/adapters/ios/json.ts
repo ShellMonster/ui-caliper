@@ -221,10 +221,10 @@ export function normalizeIosInput(
   prunedSubtrees: number;
   truncated: boolean;
 } {
-  if (margins !== undefined) validateLayoutMargins(margins);
+  let cleanMargins = margins !== undefined ? extractOwnLayoutMargins(margins) : undefined;
   const result = (roots: NormalizedIosNode[], prunedSubtrees = 0, truncated = false) => ({
     roots,
-    layoutMargins: margins,
+    layoutMargins: cleanMargins,
     prunedSubtrees,
     truncated,
   });
@@ -237,7 +237,7 @@ export function normalizeIosInput(
     if (trimmed.startsWith('<')) {
       return result(parseWdaXml(trimmed));
     }
-    return normalizeIosInput(JSON.parse(trimmed), margins);
+    return normalizeIosInput(JSON.parse(trimmed), cleanMargins);
   }
   const state = { count: 0, prunedSubtrees: 0, truncated: false };
   if (Array.isArray(raw)) {
@@ -259,11 +259,11 @@ export function normalizeIosInput(
     const rawMargins = readOwnDataProp(obj, 'layoutMargins');
     if (rawMargins !== undefined) {
       const sanitizedMargins = extractOwnLayoutMargins(rawMargins);
-      margins ??= sanitizedMargins;
+      cleanMargins ??= sanitizedMargins;
     }
     const rawValue = readOwnDataProp(obj, 'value');
     if (rawValue && typeof rawValue === 'object') {
-      return normalizeIosInput(rawValue, margins);
+      return normalizeIosInput(rawValue, cleanMargins);
     }
     const single = normalizeJsonNode(obj, state, 0);
     return result(single ? [single] : [], state.prunedSubtrees, state.truncated);

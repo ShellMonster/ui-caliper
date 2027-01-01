@@ -57,12 +57,25 @@ export function validateOpticalOcclusionOverflow(
       `opticalOcclusionOverflow.count must be a safe integer > limit (${overflow.limit}), got ${String(overflow.count)}`,
     );
   }
+  if (
+    overflow.scope !== undefined &&
+    overflow.scope !== 'layer' &&
+    overflow.scope !== 'sibling-propagation'
+  ) {
+    throw new TypeError(
+      `opticalOcclusionOverflow.scope must be 'layer' or 'sibling-propagation', got ${String(overflow.scope)}`,
+    );
+  }
   if (occlusions !== undefined && occlusions.length > 0) {
     throw new RangeError(
       'opticalOcclusionOverflow cannot be combined with non-empty opticalOcclusions',
     );
   }
-  return { count: overflow.count, limit: overflow.limit };
+  return {
+    count: overflow.count,
+    limit: overflow.limit,
+    ...(overflow.scope !== undefined ? { scope: overflow.scope } : {}),
+  };
 }
 
 export interface OpticalOcclusionCheck {
