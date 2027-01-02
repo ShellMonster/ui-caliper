@@ -253,12 +253,22 @@ describe('L0 Spacing Matrix — grid-column-width-drift, form-label-control-misa
 
   describe('Q3 Hard-Negative Lookalikes + Adjacent TP Counterexamples', () => {
     it('exempts Bento / unequal CSS Grid columns (ratio > 1.25), wide-gap separated cards (> 120px), and different depths', () => {
-      // 1. Bento 1:2 split (240px + 480px, ratio=2.0 > 1.25) -> 0 FP
+      // 1. Bento 3-column unequal split [120, 136, 152]: per-card delta=±16 <= 24, blocked ONLY by maxW/minW=1.267 > 1.25
       expect(
-        analyzeSpacingAndGeometry(makeCardRow([240, 480]), DESKTOP_VP).findings.filter(
+        analyzeSpacingAndGeometry(makeCardRow([120, 136, 152]), DESKTOP_VP).findings.filter(
           (f) => f.rule === 'grid-column-width-drift',
         ),
       ).toHaveLength(0);
+      // Adjacent TP counterexample: [120, 135, 150] has maxW/minW=1.25 <= 1.25 -> fires ±15 errors
+      const ratioBoundary = analyzeSpacingAndGeometry(makeCardRow([120, 135, 150]), DESKTOP_VP);
+      expectExactFinding(ratioBoundary.findings, {
+        rule: 'grid-column-width-drift',
+        subjectId: 'col-2',
+        anchorId: 'col-1',
+        axis: 'size',
+        severity: 'error',
+        deltaPx: 15,
+      });
 
       // 2. Cards separated by gapX=140 (> 120) -> 0 FP
       expect(

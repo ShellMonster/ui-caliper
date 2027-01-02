@@ -215,20 +215,30 @@ describe('L0 Rails Matrix — y-rail-row-misalign & row-height-inconsistent', ()
 
   describe('Q3 Hard-Negative Lookalikes + Adjacent TP Counterexamples', () => {
     it('exempts centered circular button & embedded compact stepper vs wide button, while catching real peer icon-button height drift', () => {
-      // 1. Centered circular icon button (32x32) beside rectangular 38px button -> 0 FP
-      const circVsRect = analyzeRailGrid(
-        [
-          makeAtom('circ', box(40, 103, 32, 32), {
-            subKind: 'button',
-            controlTag: 'icon-button',
-            isCircularControl: true,
-          }),
-          makeAtom('rect', box(88, 100, 110, 38), { subKind: 'button' }),
-        ],
-        DESKTOP_VP,
-      );
+      // 1. Centered circular button (32x32) beside narrow 56x38 rectangular button (widthRatio=1.75 < 2.0,
+      // same directParentId, no icon-button tag -> isolated strictly to isCircularVsNonCircularCentered)
+      const circAtom = makeAtom('circ', box(40, 103, 32, 32), {
+        subKind: 'button',
+        isCircularControl: true,
+        directParentId: 'row-1',
+      });
+      const rectAtom = makeAtom('rect', box(88, 100, 56, 38), {
+        subKind: 'button',
+        directParentId: 'row-1',
+      });
+      const circVsRect = analyzeRailGrid([circAtom, rectAtom], DESKTOP_VP);
       expect(circVsRect.metrics.totalAtoms).toBe(2);
       expect(circVsRect.findings.filter((f) => f.rule === 'row-height-inconsistent')).toHaveLength(0);
+      // Adjacent TP counterexample: identical geometry with isCircularControl=false -> fires +6px warn
+      const nonCircVsRect = analyzeRailGrid([{ ...circAtom, isCircularControl: false }, rectAtom], DESKTOP_VP);
+      expectExactFinding(nonCircVsRect.findings, {
+        rule: 'row-height-inconsistent',
+        subjectId: 'rect',
+        anchorId: 'circ',
+        axis: 'size',
+        severity: 'warn',
+        deltaPx: 6,
+      });
 
       // 2. Embedded compact stepper icon (32x32, different directParentId, widthRatio >= 1.5) beside 38px action button -> 0 FP
       const embeddedStepper = analyzeRailGrid(

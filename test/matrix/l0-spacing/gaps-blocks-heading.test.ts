@@ -350,15 +350,15 @@ describe('L0 Spacing Matrix — sibling-gap-inconsistent, block-gap-collapsed & 
         deltaPx: 0,
       });
 
-      // Top app header flush to main workspace shell -> 0 FP
-      const chromeToMain = analyzeSpacingAndGeometry(
-        [
-          makeAtom('hdr', box(0, 0, 1280, 56), { kind: 'card', tag: 'header', regionId: 'hdr', inPageHeader: true }),
-          makeAtom('ws', box(0, 56, 1280, 700), { kind: 'card', tag: 'main', regionId: 'main', isMainWorkspaceCanvas: true }),
-        ],
-        DESKTOP_VP,
-      );
-      expect(chromeToMain.findings.filter((f) => f.rule === 'block-gap-collapsed')).toHaveLength(0);
+      // Top app header flush to main workspace shell (width=1180 < 0.95*1280 & borderRadiusPx=4 so isFullBleedSquaredBar is false)
+      const hdr = makeAtom('hdr', box(40, 0, 1180, 56), { kind: 'card', tag: 'header', regionId: 'hdr', inPageHeader: true, borderRadiusPx: 4 });
+      const ws = makeAtom('ws', box(40, 56, 1180, 700), { kind: 'card', tag: 'main', regionId: 'main', isMainWorkspaceCanvas: true, borderRadiusPx: 4 });
+      expect(analyzeSpacingAndGeometry([hdr, ws], DESKTOP_VP).findings.filter((f) => f.rule === 'block-gap-collapsed')).toHaveLength(0);
+      // Adjacent TP counterexample: non-workspace card below header -> fires block-gap-collapsed error
+      const nonWs = makeAtom('ws', box(40, 56, 1180, 700), { kind: 'card', tag: 'div', regionId: 'main', borderRadiusPx: 4 });
+      expectExactFinding(analyzeSpacingAndGeometry([hdr, nonWs], DESKTOP_VP).findings, {
+        rule: 'block-gap-collapsed', subjectId: 'ws', anchorId: 'hdr', axis: 'spacing', severity: 'error', deltaPx: 0,
+      });
     });
 
     it('exempts h1 topmost heading, tight h2+h3 subtitle pair, and visualBelowGapPx override', () => {
@@ -468,77 +468,46 @@ describe('L0 Spacing Matrix — sibling-gap-inconsistent, block-gap-collapsed & 
       });
 
       // Adding a 1pt vertical separator between b2 and b3 splits the gap run -> 0 sibling-gap-inconsistent
-      const split = parseIosAccessibilityTree(
-        wrapIosApp([
-          ...baseNodes.slice(0, 3),
-          { type: 'XCUIElementTypeOther', frame: { x: 172, y: 102, width: 1, height: 40 } },
-        ]),
-      );
+      const split = parseIosAccessibilityTree(wrapIosApp([
+        ...baseNodes.slice(0, 3),
+        { type: 'XCUIElementTypeOther', frame: { x: 172, y: 102, width: 1, height: 40 } },
+      ]));
+      expect(split.atoms.filter((a) => a.kind === 'control')).toHaveLength(3);
       expect(split.pageMeta?.separatorRects?.length).toBe(1);
       const splitRes = analyzeSpacingAndGeometry(split.atoms, split.viewport, {
-        platform: 'ios',
-        unit: 'pt',
-        separators: split.pageMeta?.separatorRects,
+        platform: 'ios', unit: 'pt', separators: split.pageMeta?.separatorRects,
       });
       expect(splitRes.findings.filter((f) => f.rule === 'sibling-gap-inconsistent')).toHaveLength(0);
     });
 
     it('detects sibling-gap, block-gap & heading-proximity via macOS extractMacOSAtoms and splits sibling run on AXSplitter', () => {
-      const macBad = extractMacOSAtoms(
-        buildMacCaptureResponse([
-          { id: 'b1', role: 'AXButton', roleCategory: 'button', title: 'New', frame: box(40, 60, 80, 30) },
-          { id: 'b2', role: 'AXButton', roleCategory: 'button', title: 'Open', frame: box(128, 60, 80, 30) },
-          { id: 'b3', role: 'AXButton', roleCategory: 'button', title: 'Save', frame: box(228, 60, 80, 30) },
-          { id: 'c1', role: 'AXGroup', roleCategory: 'card', identifier: 'top-panel', frame: box(40, 120, 400, 100) },
-          { id: 'h2', role: 'AXHeading', roleCategory: 'heading', title: 'Details', frame: box(40, 228, 220, 24) },
-          { id: 'c2', role: 'AXGroup', roleCategory: 'card', identifier: 'bot-panel', frame: box(40, 272, 400, 100) },
-          { id: 'c3', role: 'AXGroup', roleCategory: 'card', identifier: 'stuck-panel', frame: box(40, 372, 400, 100) },
-        ]),
-      );
+      const macBad = extractMacOSAtoms(buildMacCaptureResponse([
+        { id: 'b1', role: 'AXButton', roleCategory: 'button', title: 'New', frame: box(40, 60, 80, 30) },
+        { id: 'b2', role: 'AXButton', roleCategory: 'button', title: 'Open', frame: box(128, 60, 80, 30) },
+        { id: 'b3', role: 'AXButton', roleCategory: 'button', title: 'Save', frame: box(228, 60, 80, 30) },
+        { id: 'c1', role: 'AXGroup', roleCategory: 'card', identifier: 'top-panel', frame: box(40, 120, 400, 100) },
+        { id: 'h2', role: 'AXHeading', roleCategory: 'heading', title: 'Details', frame: box(40, 228, 220, 24) },
+        { id: 'c2', role: 'AXGroup', roleCategory: 'card', identifier: 'bot-panel', frame: box(40, 272, 400, 100) },
+        { id: 'c3', role: 'AXGroup', roleCategory: 'card', identifier: 'stuck-panel', frame: box(40, 372, 400, 100) },
+      ]));
       const resBad = analyzeSpacingAndGeometry(macBad.atoms, { width: 1000, height: 700 }, {
-        platform: 'macos',
-        unit: 'pt',
-        separators: macBad.pageMeta.separatorRects,
+        platform: 'macos', unit: 'pt', separators: macBad.pageMeta.separatorRects,
       });
-      expectExactFinding(resBad.findings, {
-        rule: 'sibling-gap-inconsistent',
-        subjectId: 'macos-b3',
-        anchorId: 'macos-b2',
-        axis: 'spacing',
-        severity: 'error',
-        deltaPx: 6,
-      });
-      expectExactFinding(resBad.findings, {
-        rule: 'heading-proximity-violation',
-        subjectId: 'macos-h2',
-        anchorId: 'macos-c2',
-        axis: 'spacing',
-        severity: 'error',
-        deltaPx: 12,
-      });
-      expectExactFinding(resBad.findings, {
-        rule: 'block-gap-collapsed',
-        subjectId: 'macos-c3',
-        anchorId: 'macos-c2',
-        axis: 'spacing',
-        severity: 'error',
-        deltaPx: 0,
-      });
+      expectExactFinding(resBad.findings, { rule: 'sibling-gap-inconsistent', subjectId: 'macos-b3', anchorId: 'macos-b2', axis: 'spacing', severity: 'error', deltaPx: 6 });
+      expectExactFinding(resBad.findings, { rule: 'heading-proximity-violation', subjectId: 'macos-h2', anchorId: 'macos-c2', axis: 'spacing', severity: 'error', deltaPx: 12 });
+      expectExactFinding(resBad.findings, { rule: 'block-gap-collapsed', subjectId: 'macos-c3', anchorId: 'macos-c2', axis: 'spacing', severity: 'error', deltaPx: 0 });
 
       // Inserting an AXSplitter between b2 and b3 splits the horizontal run -> 0 sibling-gap-inconsistent
-      const macSplit = extractMacOSAtoms(
-        buildMacCaptureResponse([
-          { id: 'b1', role: 'AXButton', roleCategory: 'button', title: 'New', frame: box(40, 60, 80, 30) },
-          { id: 'b2', role: 'AXButton', roleCategory: 'button', title: 'Open', frame: box(128, 60, 80, 30) },
-          { id: 'sp', role: 'AXSplitter', roleCategory: 'other', frame: box(217, 60, 2, 30) },
-          { id: 'b3', role: 'AXButton', roleCategory: 'button', title: 'Save', frame: box(228, 60, 80, 30) },
-        ]),
-      );
+      const macSplit = extractMacOSAtoms(buildMacCaptureResponse([
+        { id: 'b1', role: 'AXButton', roleCategory: 'button', title: 'New', frame: box(40, 60, 80, 30) },
+        { id: 'b2', role: 'AXButton', roleCategory: 'button', title: 'Open', frame: box(128, 60, 80, 30) },
+        { id: 'sp', role: 'AXSplitter', roleCategory: 'other', frame: box(217, 60, 2, 30) },
+        { id: 'b3', role: 'AXButton', roleCategory: 'button', title: 'Save', frame: box(228, 60, 80, 30) },
+      ]));
+      expect(macSplit.atoms.filter((a) => a.subKind === 'button' && !a.isEdgeHandle)).toHaveLength(3);
       expect(macSplit.pageMeta.separatorRects?.length).toBe(1);
       const resSplit = analyzeSpacingAndGeometry(macSplit.atoms, { width: 1000, height: 700 }, {
-        platform: 'macos',
-        unit: 'pt',
-        separators: macSplit.pageMeta.separatorRects,
+        platform: 'macos', unit: 'pt', separators: macSplit.pageMeta.separatorRects,
       });
       expect(resSplit.findings.filter((f) => f.rule === 'sibling-gap-inconsistent')).toHaveLength(0);
     });

@@ -205,12 +205,24 @@ describe('L0 Spacing Matrix — viewport-margin-asymmetry, viewport-edge-flush &
 
   describe('Q3 Hard-Negative Lookalikes + Adjacent TP Counterexamples', () => {
     it('exempts docked sidebar & surfaceless icon visualRect symmetry from viewport-margin-asymmetry', () => {
-      const withSidebar = analyzeSpacingAndGeometry(
-        [makeAtom('main-c', box(260, 100, 900, 300), { kind: 'card' })],
-        DESKTOP_VP,
-        { hasDockedSidebar: true },
-      );
+      // leftMargin=72 <= 80, rightMargin=56 <= 80, absDiff=16 <= 20 -> inside active margin window
+      const sidebarAtom = makeAtom('main-c', box(72, 100, 1152, 300), { kind: 'card' });
+      const withSidebar = analyzeSpacingAndGeometry([sidebarAtom], DESKTOP_VP, {
+        hasDockedSidebar: true,
+      });
       expect(withSidebar.findings.filter((f) => f.rule === 'viewport-margin-asymmetry')).toHaveLength(0);
+      // Adjacent TP counterexample: identical card without docked sidebar -> fires +16 error
+      const withoutSidebar = analyzeSpacingAndGeometry([sidebarAtom], DESKTOP_VP, {
+        hasDockedSidebar: false,
+      });
+      expectExactFinding(withoutSidebar.findings, {
+        rule: 'viewport-margin-asymmetry',
+        subjectId: 'main-c',
+        anchorId: 'main-c',
+        axis: 'spacing',
+        severity: 'error',
+        deltaPx: 16,
+      });
 
       // Surfaceless 48x48 icon hit boxes whose painted visualRect sits symmetrically at 16px from both edges
       const symIcons = analyzeSpacingAndGeometry(
@@ -280,16 +292,22 @@ describe('L0 Spacing Matrix — viewport-margin-asymmetry, viewport-edge-flush &
     });
 
     it('exempts multi-item rows, 3-item left-aligned columns, and form-aligned columns from container-center-drift', () => {
-      // 1. Child sharing visual row with sibling -> 0 FP
-      const sharedRow = analyzeSpacingAndGeometry(
-        [
-          makeAtom('card', box(40, 80, 400, 180), { kind: 'card' }),
-          makeAtom('b1', box(100, 140, 120, 36), { ancestorAtomIds: ['card'] }),
-          makeAtom('b2', box(240, 140, 120, 36), { ancestorAtomIds: ['card'] }),
-        ],
-        DESKTOP_VP,
-      );
+      // 1. Child inside center-drift candidate window (midX=246 vs parent 240 -> drift=+6) sharing row with sibling -> 0 FP
+      const card = makeAtom('card', box(40, 80, 400, 180), { kind: 'card' });
+      const centeredDrifted = makeAtom('b1', box(166, 140, 160, 36), { ancestorAtomIds: ['card'] });
+      const rowPeer = makeAtom('b2', box(340, 140, 40, 36), { ancestorAtomIds: ['card'] });
+      const sharedRow = analyzeSpacingAndGeometry([card, centeredDrifted, rowPeer], DESKTOP_VP);
       expect(sharedRow.findings.filter((f) => f.rule === 'container-center-drift')).toHaveLength(0);
+      // Adjacent TP counterexample: removing the same-row peer exposes b1's +6px center drift
+      const soleRow = analyzeSpacingAndGeometry([card, centeredDrifted], DESKTOP_VP);
+      expectExactFinding(soleRow.findings, {
+        rule: 'container-center-drift',
+        subjectId: 'b1',
+        anchorId: 'card',
+        axis: 'x',
+        severity: 'error',
+        deltaPx: 6,
+      });
 
       // 2. Left-aligned column of 3 stacked controls -> 0 FP
       const leftCol = analyzeSpacingAndGeometry(
@@ -437,19 +455,35 @@ describe('L0 Spacing Matrix — viewport-margin-asymmetry, viewport-edge-flush &
       });
 
       // With docked AXOutline sidebar -> pageMeta.hasDockedSidebar === true -> suppresses viewport-margin-asymmetry
+      // content-panel sits at leftMargin=72, rightMargin=56 (absDiff=16 <= 20, inside active rule window)
       const macSidebar = extractMacOSAtoms(
         buildMacCaptureResponse([
-          { id: 'sb', role: 'AXOutline', roleCategory: 'list', frame: box(0, 28, 220, 672) },
-          { id: 'content-panel', role: 'AXGroup', roleCategory: 'card', frame: box(240, 80, 720, 240) },
+          { id: 'sb', role: 'AXOutline', roleCategory: 'list', frame: box(0, 28, 100, 672) },
+          { id: 'content-panel', role: 'AXGroup', roleCategory: 'card', frame: box(72, 80, 872, 240) },
         ]),
       );
       expect(macSidebar.pageMeta.hasDockedSidebar).toBe(true);
+      expect(macSidebar.atoms.filter((a) => a.id === 'macos-content-panel' && a.kind === 'card')).toHaveLength(1);
       const resSb = analyzeSpacingAndGeometry(macSidebar.atoms, { width: 1000, height: 700 }, {
         platform: 'macos',
         unit: 'pt',
         hasDockedSidebar: macSidebar.pageMeta.hasDockedSidebar,
       });
       expect(resSb.findings.filter((f) => f.rule === 'viewport-margin-asymmetry')).toHaveLength(0);
+      // Adjacent TP counterexample: same macOS atoms with hasDockedSidebar=false -> fires +16 error
+      const resNoSb = analyzeSpacingAndGeometry(macSidebar.atoms, { width: 1000, height: 700 }, {
+        platform: 'macos',
+        unit: 'pt',
+        hasDockedSidebar: false,
+      });
+      expectExactFinding(resNoSb.findings, {
+        rule: 'viewport-margin-asymmetry',
+        subjectId: 'macos-content-panel',
+        anchorId: 'macos-content-panel',
+        axis: 'spacing',
+        severity: 'error',
+        deltaPx: 16,
+      });
     });
   });
 });

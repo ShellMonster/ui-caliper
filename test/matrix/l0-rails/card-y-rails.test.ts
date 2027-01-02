@@ -174,15 +174,33 @@ describe('L0 Rails Matrix — y-rail-card-top-drift & y-rail-card-bottom-drift',
       });
     });
 
-    it('exempts staggered stepped cards with < 45% vertical overlap, parent-child nested cards, separate regions, and vertically stacked cards', () => {
-      // 1. Staggered cards: left height 100 [100..200], right [160..260] -> overlap=40 < 45
-      const staggered = analyzeRailGrid(makeCardPair(100, 100, 160, 100), DESKTOP_VP);
+    it('exempts staggered stepped cards with < 45% vertical overlap (vs >= 45% TP), parent-child nested cards, separate regions, and vertically stacked cards', () => {
+      // 1. Staggered compact cards: topDiff=15 <= 16 & vOverlap=11 < 0.45*26=11.7 -> blocked ONLY by <45% overlap guard
+      const staggered = analyzeRailGrid(makeCardPair(100, 26, 115, 26), DESKTOP_VP);
       expect(staggered.metrics.totalAtoms).toBe(2);
       expect(
         staggered.findings.filter(
           (f) => f.rule === 'y-rail-card-top-drift' || f.rule === 'y-rail-card-bottom-drift',
         ),
       ).toHaveLength(0);
+      // Adjacent TP counterexample: 1px more overlap (vOverlap=12 >= 11.7) -> fires BOTH top & bottom drift
+      const overlapped = analyzeRailGrid(makeCardPair(100, 26, 114, 26), DESKTOP_VP);
+      expectExactFinding(overlapped.findings, {
+        rule: 'y-rail-card-top-drift',
+        subjectId: 'card-R',
+        anchorId: 'card-L',
+        axis: 'y',
+        severity: 'error',
+        deltaPx: 14,
+      });
+      expectExactFinding(overlapped.findings, {
+        rule: 'y-rail-card-bottom-drift',
+        subjectId: 'card-R',
+        anchorId: 'card-L',
+        axis: 'y',
+        severity: 'warn',
+        deltaPx: 14,
+      });
 
       // 2. Parent-child nested card (ancestor-related)
       const nested = analyzeRailGrid(
@@ -269,6 +287,7 @@ describe('L0 Rails Matrix — y-rail-card-top-drift & y-rail-card-bottom-drift',
       });
 
       const clean = parseAndroidUiAutomatorXml(makeXml(120, 160), { density: 3 });
+      expect(clean.atoms.filter((a) => a.kind === 'card')).toHaveLength(2);
       const sharedRegionClean = clean.atoms.map((a) =>
         a.kind === 'card' ? { ...a, regionId: 'android-grid' } : a,
       );
