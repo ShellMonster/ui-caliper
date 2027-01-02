@@ -38,6 +38,8 @@ jobs:
           chromium: 'true'
       - name: Enforce architecture and core boundaries
         run: pnpm test test/architecture-ssot.test.ts
+      - name: Enforce anti-slop test AST quality guard
+        run: node scripts/check-test-quality.mjs
       - run: pnpm typecheck
       - run: rm -rf dist && pnpm build
       - run: node scripts/sdk-surface.mjs
@@ -85,6 +87,25 @@ jobs:
       - name: Smoke check uploaded CLI and doctor with Chromium installed
         if: matrix.shard == 'interfaces'
         run: node dist/interfaces/cli.js --help && node dist/interfaces/cli.js --version && node dist/interfaces/cli.js doctor --json
+
+  macos-native:
+    needs: checks
+    runs-on: macos-14
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Run macOS 14+ native Swift capture tests
+        run: swift test --package-path tools/macos-capture
+      - uses: ./.github/actions/setup
+        with:
+          chromium: 'false'
+      - name: Verify TS-Swift protocol 1.0.0 contract on macOS
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: /nonexistent
+        run: pnpm test test/macos-adapter.test.ts
 
   performance:
     runs-on: ubuntu-latest
