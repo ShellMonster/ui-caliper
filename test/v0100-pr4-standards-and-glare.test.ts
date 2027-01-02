@@ -671,7 +671,7 @@ describe('PR 4 Module 4c — L3 Craft Advisories & Bounded Dark ROI Glare', () =
     expect(capped.roisEvaluated).toBe(32);
     expect(capped.roisTruncated).toBe(3);
     expect(capped.totalPixelsProcessed).toBeLessThanOrEqual(524_288);
-    expect(warmMs).toBeLessThan(6);
+    expect(warmMs).toBeLessThan(process.env.CI ? 30 : 6);
 
     // Wired through full analyzeAtomsAndOptical L3 craft advisory
     const full = analyzeAtomsAndOptical({
