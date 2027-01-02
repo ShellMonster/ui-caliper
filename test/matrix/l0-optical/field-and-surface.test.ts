@@ -27,12 +27,23 @@ function drawInputField(
   rect: ReturnType<typeof box>,
   insetLeft: number,
   topOffset: number,
-  options: { readonly leadingIcon?: boolean; readonly textW?: number; readonly textH?: number } = {},
+  options: {
+    readonly leadingIcon?: boolean;
+    readonly textW?: number;
+    readonly textH?: number;
+    readonly bordered?: boolean;
+    readonly fill?: RgbTuple;
+  } = {},
 ): void {
-  canvas.fillRoundedRect(rect.left, rect.top, rect.width, rect.height, 6, WHITE, {
-    color: FIELD_BORDER,
-    width: 1,
-  });
+  const fill = options.fill ?? WHITE;
+  if (options.bordered === false) {
+    canvas.fillRoundedRect(rect.left, rect.top, rect.width, rect.height, 4, fill);
+  } else {
+    canvas.fillRoundedRect(rect.left, rect.top, rect.width, rect.height, 6, fill, {
+      color: FIELD_BORDER,
+      width: 1,
+    });
+  }
   if (options.leadingIcon) {
     canvas.fillRect(rect.left + 12, rect.top + Math.round((rect.height - 14) / 2), 14, 14, ICON_INK);
   }
@@ -50,24 +61,30 @@ describe('L0 Optical Matrix — field optical drift/inset & surface-boundary-inv
     const scale = 2;
     const vw = 440;
     const vh = 220;
-    const canvas = new PixelCanvas(vw, vh, scale, PAGE_BG);
+    const canvas = new PixelCanvas(vw, vh, scale, [224, 230, 238]);
 
-    // Height 36, text height 12 -> centered topOffset = 12.
-    // 1. θ - ε: topGap=12.5, bottomGap=11.5 -> asym = +1.0 < 2.0 -> PASS
-    const fPass = box(24, 24, 180, 36);
-    drawInputField(canvas, fPass, 14, 12.5);
+    // Compact unbordered solid fields so vRatio >= 0.35 holds on BOTH θ - ε and θ + ε, isolating minFieldAsymmetry=2.0 & descender=2.8!
+    // 1. θ - ε: height=18, textH=13.5, topGap=3.0, bottomGap=1.5 -> asym=+1.5 (< 2.0), vRatio=1.5/3.0=0.50 (>= 0.35) -> PASS
+    const fPass = box(24, 24, 180, 18);
+    drawInputField(canvas, fPass, 14, 3.0, { bordered: false, textH: 13.5 });
 
-    // 2. θ + ε: topGap=15, bottomGap=9 -> asym = +6.0 >= 2.0, vRatio = 6/15 = 0.40 >= 0.35 -> FAIL (error)
-    const fFail = box(228, 24, 180, 36);
-    drawInputField(canvas, fFail, 14, 15);
+    // 2. θ + ε: height=20, textH=12.5, topGap=5.0, bottomGap=2.5 -> asym=+2.5 (>= 2.0), vRatio=2.5/5.0=0.50 (>= 0.35) -> FAIL (warn)
+    const fFail = box(228, 24, 180, 20);
+    drawInputField(canvas, fFail, 14, 5.0, { bordered: false, textH: 12.5 });
 
-    // 3. Descender field ("query"): topGap=13, bottomGap=11 -> asym = +2.0 < 2.8 -> PASS
-    const fDescPass = box(24, 84, 180, 36);
-    drawInputField(canvas, fDescPass, 14, 13);
+    // 3. Descender field ("query") θ - ε: height=20, textH=12.5, topGap=5.0, bottomGap=2.5 -> asym=+2.5 (< 2.8), vRatio=0.50 (>= 0.35) -> PASS
+    const fDescPass = box(24, 72, 180, 20);
+    drawInputField(canvas, fDescPass, 14, 5.0, { bordered: false, textH: 12.5 });
 
-    // 4. Descender field ("query"): topGap=15.5, bottomGap=8.5 -> asym = +7.0 >= 2.8 -> FAIL
-    const fDescFail = box(228, 84, 180, 36);
-    drawInputField(canvas, fDescFail, 14, 15.5);
+    // 4. Descender field ("query") θ + ε: height=20, textH=12.5, topGap=5.5, bottomGap=2.0 -> asym=+3.5 (>= 2.8), vRatio=0.636 (>= 0.35) -> FAIL
+    const fDescFail = box(228, 72, 180, 20);
+    drawInputField(canvas, fDescFail, 14, 5.5, { bordered: false, textH: 12.5 });
+
+    // 5. Native 3-platform fields (height=36 >= 24 Android/iOS EditText/TextField minimum)
+    const fNativeOk = box(24, 130, 180, 36);
+    const fNativeBad = box(228, 130, 180, 36);
+    drawInputField(canvas, fNativeOk, 14, 12.5);
+    drawInputField(canvas, fNativeBad, 14, 15);
 
     const webRes = analyzeAtomsAndOptical({
       atoms: [
@@ -86,16 +103,17 @@ describe('L0 Optical Matrix — field optical drift/inset & surface-boundary-inv
     expectOpticalEvaluated(webRes, 4);
     const fFindings = webRes.findings.filter((f) => f.rule === 'field-text-optical-drift');
     expect(fFindings.map((f) => f.subject.id).sort()).toEqual(['field-desc-fail', 'field-fail']);
-    expect(fFindings.find((f) => f.subject.id === 'field-fail')?.deltaPx).toBe(6);
-    expect(fFindings.find((f) => f.subject.id === 'field-fail')?.severity).toBe('error');
+    expect(fFindings.find((f) => f.subject.id === 'field-fail')?.deltaPx).toBe(2.5);
+    expect(fFindings.find((f) => f.subject.id === 'field-fail')?.severity).toBe('warn');
+    expect(fFindings.find((f) => f.subject.id === 'field-desc-fail')?.deltaPx).toBe(3.5);
 
     // Native Android, iOS, macOS field-text-optical-drift via capture snapshot
     const png = canvas.toPng();
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <hierarchy rotation="0">
   <node index="0" class="android.widget.FrameLayout" package="com.matrix.demo" bounds="[0,0][${vw * scale},${vh * scale}]">
-    <node index="0" class="android.widget.EditText" resource-id="com.matrix.demo:id/et_ok" text="Name" enabled="true" bounds="[${fPass.left * scale},${fPass.top * scale}][${fPass.right * scale},${fPass.bottom * scale}]"/>
-    <node index="1" class="android.widget.EditText" resource-id="com.matrix.demo:id/et_drift" text="Email" enabled="true" bounds="[${fFail.left * scale},${fFail.top * scale}][${fFail.right * scale},${fFail.bottom * scale}]"/>
+    <node index="0" class="android.widget.EditText" resource-id="com.matrix.demo:id/et_ok" text="Name" enabled="true" bounds="[${fNativeOk.left * scale},${fNativeOk.top * scale}][${fNativeOk.right * scale},${fNativeOk.bottom * scale}]"/>
+    <node index="1" class="android.widget.EditText" resource-id="com.matrix.demo:id/et_drift" text="Email" enabled="true" bounds="[${fNativeBad.left * scale},${fNativeBad.top * scale}][${fNativeBad.right * scale},${fNativeBad.bottom * scale}]"/>
   </node>
 </hierarchy>`;
     const andRes = await analyzeCaptureSnapshot({
@@ -121,8 +139,8 @@ describe('L0 Optical Matrix — field optical drift/inset & surface-boundary-inv
         enabled: true,
         frame: { x: 0, y: 0, width: vw, height: vh },
         children: [
-          { type: 'XCUIElementTypeTextField', name: 'tf_ok', value: 'Name', visible: true, enabled: true, frame: { x: fPass.left, y: fPass.top, width: fPass.width, height: fPass.height } },
-          { type: 'XCUIElementTypeTextField', name: 'tf_drift', value: 'Email', visible: true, enabled: true, frame: { x: fFail.left, y: fFail.top, width: fFail.width, height: fFail.height } },
+          { type: 'XCUIElementTypeTextField', name: 'tf_ok', value: 'Name', visible: true, enabled: true, frame: { x: fNativeOk.left, y: fNativeOk.top, width: fNativeOk.width, height: fNativeOk.height } },
+          { type: 'XCUIElementTypeTextField', name: 'tf_drift', value: 'Email', visible: true, enabled: true, frame: { x: fNativeBad.left, y: fNativeBad.top, width: fNativeBad.width, height: fNativeBad.height } },
         ],
       },
       { screenWidthPt: vw, screenHeightPt: vh, scaleFactor: scale },
@@ -144,8 +162,8 @@ describe('L0 Optical Matrix — field optical drift/inset & surface-boundary-inv
 
     const macAdapted = adaptMacOSCaptureResponse(
       wrapMacCapture(vw, vh, scale, [
-        makeMacNode('mac-tf-ok', 'AXTextField', 'field', fPass, { label: 'Name' }),
-        makeMacNode('mac-tf-drift', 'AXTextField', 'field', fFail, { label: 'Email' }),
+        makeMacNode('mac-tf-ok', 'AXTextField', 'field', fNativeOk, { label: 'Name' }),
+        makeMacNode('mac-tf-drift', 'AXTextField', 'field', fNativeBad, { label: 'Email' }),
       ]),
       { screenshotPng: png },
     );
@@ -162,14 +180,15 @@ describe('L0 Optical Matrix — field optical drift/inset & surface-boundary-inv
     const vh = 280;
     const canvas = new PixelCanvas(vw, vh, scale, PAGE_BG);
 
-    // Column 1 (left=24): 3 plain inputs with insets 12, 12, 17 (+5 drift -> error) + 1 search field with leading icon (inset 34, isolated by controlTag='search' -> 0 FP!)
+    // Column 1 (left=24): 3 plain inputs with insets 12, 12, 14.5 (+2.5 knife-edge drift >= 2.0 -> warn)
+    // + 1 search field with leading icon (inset 34, isolated by controlTag='search' -> 0 FP!)
     const c1a = box(24, 20, 180, 36);
     const c1b = box(24, 68, 180, 36);
     const c1c = box(24, 116, 180, 36);
     const c1Search = box(24, 164, 180, 36);
     drawInputField(canvas, c1a, 12, 12);
     drawInputField(canvas, c1b, 12, 12);
-    drawInputField(canvas, c1c, 17, 12);
+    drawInputField(canvas, c1c, 14.5, 12);
     drawInputField(canvas, c1Search, 34, 12, { leadingIcon: true });
 
     // Column 2 (left=240): θ - ε with insets 12, 12, 13.5 (+1.5 < 2.0 -> PASS)
@@ -201,8 +220,8 @@ describe('L0 Optical Matrix — field optical drift/inset & surface-boundary-inv
     const insetFindings = webRes.findings.filter((f) => f.rule === 'field-group-text-inset-drift');
     expect(insetFindings).toHaveLength(1);
     expect(insetFindings[0].subject.id).toBe('col1-c');
-    expect(insetFindings[0].deltaPx).toBe(5);
-    expect(insetFindings[0].severity).toBe('error');
+    expect(insetFindings[0].deltaPx).toBe(2.5);
+    expect(insetFindings[0].severity).toBe('warn');
 
     // macOS native isolation: AXTextField (controlTag='input') vs AXSearchField (controlTag='search')
     const png = canvas.toPng();

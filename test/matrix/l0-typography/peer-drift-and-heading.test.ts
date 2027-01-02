@@ -265,11 +265,15 @@ describe('L0 Typography Matrix — peer-font-size-drift & heading-size-inversion
         lineCount: 1,
       }),
 
-      // 5. Normal descending hierarchy + θ - ε (h2 18px above h3 19.5px, diff 1.5 < 2.0) -> 0 FP
+      // 5. Normal descending hierarchy + θ - ε / θ + ε isolating MIN_INVERSION_DELTA=2.0 (both satisfy ratio >= 1.12!):
+      //    - edge: h2 12px above h3 13.6px (diff=1.6 < 2.0, ratio=1.133 >= 1.12) -> PASS
+      //    - knife: h2 16px above h3 18.2px (diff=2.2 >= 2.0, ratio=1.1375 >= 1.12) -> FAIL (warn)
       makeTypographySample('norm-h1', 'page-title', 28, box(24, 240, 220, 34), { groupContainerId: 'card-norm', headingLevel: 1, label: 'Main Heading', lineCount: 1 }),
       makeTypographySample('norm-h2', 'section-heading', 20, box(24, 284, 220, 26), { groupContainerId: 'card-norm', headingLevel: 2, label: 'Sub Heading', lineCount: 1 }),
-      makeTypographySample('edge-h2', 'section-heading', 18, box(300, 240, 220, 24), { groupContainerId: 'card-edge', headingLevel: 2, label: 'Edge Parent', lineCount: 1 }),
-      makeTypographySample('edge-h3', 'card-title', 19.5, box(300, 272, 220, 26), { groupContainerId: 'card-edge', headingLevel: 3, label: 'Edge Child', lineCount: 1 }),
+      makeTypographySample('edge-h2', 'section-heading', 12, box(300, 210, 220, 18), { groupContainerId: 'card-edge', headingLevel: 2, label: 'Edge Parent', lineCount: 1 }),
+      makeTypographySample('edge-h3', 'card-title', 13.6, box(300, 236, 220, 20), { groupContainerId: 'card-edge', headingLevel: 3, label: 'Edge Child', lineCount: 1 }),
+      makeTypographySample('knife-h2', 'section-heading', 16, box(300, 274, 220, 22), { groupContainerId: 'card-knife', headingLevel: 2, label: 'Knife Parent', lineCount: 1 }),
+      makeTypographySample('knife-h3', 'card-title', 18.2, box(300, 304, 220, 24), { groupContainerId: 'card-knife', headingLevel: 3, label: 'Knife Child', lineCount: 1 }),
     ];
 
     const verdicts: ProbeVerdict[] = [];
@@ -287,7 +291,9 @@ describe('L0 Typography Matrix — peer-font-size-drift & heading-size-inversion
     expect(inv.map((f) => [f.subject.id, f.anchor.id, f.deltaPx]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))).toEqual([
       ['bad-h2', 'bad-h3', -6],
       ['kicker-unmeasured-h1', 'kicker-unmeasured-h2', -16],
+      ['knife-h2', 'knife-h3', -2.2],
     ]);
+    expect(inv.find((f) => f.subject.id === 'knife-h2')?.severity).toBe('warn');
     expect(verdicts.some((v) => v.rule === 'heading-size-inversion' && v.state === 'passed' && v.subject.id === 'kicker-ok-h1')).toBe(true);
     expect(verdicts.some((v) => v.rule === 'heading-size-inversion' && v.state === 'passed' && v.subject.id === 'norm-h1')).toBe(true);
   });

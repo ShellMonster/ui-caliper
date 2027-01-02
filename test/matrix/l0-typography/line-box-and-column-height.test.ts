@@ -19,15 +19,16 @@ import {
 describe('L0 Typography Matrix — text-line-box-cramped & column-control-height-inconsistent', () => {
   it('checks text-line-box-cramped: display >=24u (<0.90F vs >=0.90F), body-prose 24/22 TP, and circular dot vs square 16x16 "OK"', () => {
     const samples = [
-      // 1. Display heading >= 24u (32px) with leading 30px (0.9375x >= 0.90x) -> Hard-Negative PASS
-      makeTypographySample('disp-ok', 'page-title', 32, box(24, 20, 360, 62), {
-        lineHeight: 30,
+      // 1. Display heading >= 24u (32px) θ - ε: leading 28.9px (0.903x >= 0.90x) -> Hard-Negative PASS
+      //    (tight enough that mutating 0.90 -> 0.94 yields deficit 30.08 - 28.9 = 1.18 >= 1.0 and fails immediately!)
+      makeTypographySample('disp-ok', 'page-title', 32, box(24, 20, 360, 60), {
+        lineHeight: 28.9,
         lineCount: 2,
         label: 'Modern Display Heading Title',
       }),
-      // 2. Display heading >= 24u (32px) with leading 27px (0.84375x < 0.90x, deficit 1.8 >= 1.0) -> TP (error)
+      // 2. Display heading >= 24u (32px) θ + ε: leading 27.5px (0.859x < 0.90x, deficit 1.3 >= 1.0) -> TP (error)
       makeTypographySample('disp-cramped', 'page-title', 32, box(24, 96, 360, 56), {
-        lineHeight: 27,
+        lineHeight: 27.5,
         lineCount: 2,
         label: 'Overlapping Display Heading Title',
       }),
@@ -227,11 +228,17 @@ describe('L0 Typography Matrix — text-line-box-cramped & column-control-height
       mkColAtom('logo-2', 64, 32, { tag: 'a', role: undefined, directParentId: 'col-link', rect: box(340, 64, 140, 32) }),
       mkColAtom('logo-3', 108, 48, { tag: 'a', role: undefined, directParentId: 'col-link', rect: box(340, 108, 140, 48) }),
 
-      // 3. θ - ε (36, 36, 36, 39 -> delta 3 < 4) -> PASS
-      mkColAtom('tol-1', 240, 36, { directParentId: 'col-tol', rect: box(20, 240, 140, 36) }),
-      mkColAtom('tol-2', 288, 36, { directParentId: 'col-tol', rect: box(20, 288, 140, 36) }),
-      mkColAtom('tol-3', 336, 36, { directParentId: 'col-tol', rect: box(20, 336, 140, 36) }),
-      mkColAtom('tol-4', 384, 39, { directParentId: 'col-tol', rect: box(20, 384, 140, 39) }),
+      // 3a. θ - ε isolating MIN_HEIGHT_DRIFT=4 (24, 24, 24, 27.5 -> delta=+3.5 < 4, ratio=1.146 >= 1.12) -> PASS
+      mkColAtom('tol-1', 240, 24, { directParentId: 'col-tol', rect: box(20, 240, 140, 24) }),
+      mkColAtom('tol-2', 276, 24, { directParentId: 'col-tol', rect: box(20, 276, 140, 24) }),
+      mkColAtom('tol-3', 312, 24, { directParentId: 'col-tol', rect: box(20, 312, 140, 24) }),
+      mkColAtom('tol-4', 348, 27.5, { directParentId: 'col-tol', rect: box(20, 348, 140, 27.5) }),
+
+      // 3b. θ + ε isolating MIN_HEIGHT_DRIFT=4 (32, 32, 32, 36.5 -> delta=+4.5 >= 4, ratio=1.141 >= 1.12) -> FAIL (warn)
+      mkColAtom('knife-1', 20, 32, { directParentId: 'col-knife', rect: box(500, 20, 120, 32) }),
+      mkColAtom('knife-2', 64, 32, { directParentId: 'col-knife', rect: box(500, 64, 120, 32) }),
+      mkColAtom('knife-3', 108, 32, { directParentId: 'col-knife', rect: box(500, 108, 120, 32) }),
+      mkColAtom('knife-4', 152, 36.5, { directParentId: 'col-knife', rect: box(500, 152, 120, 36.5) }),
 
       // 4. visualHeight vs hitHeight separation:
       // 4a. Same visualHeight (36) despite expanded hitRect (48) -> 0 FP!
@@ -257,6 +264,7 @@ describe('L0 Typography Matrix — text-line-box-cramped & column-control-height
     const colFindings = res.findings.filter((f) => f.rule === 'column-control-height-inconsistent');
     expect(colFindings.map((f) => [f.subject.id, f.deltaPx, f.severity]).sort((a, b) => String(a[0]).localeCompare(String(b[0])))).toEqual([
       ['aria-4', 8, 'error'],
+      ['knife-4', 4.5, 'warn'],
       ['vis-bad-3', -8, 'error'],
     ]);
     expect(verdicts.some((v) => v.rule === 'column-control-height-inconsistent' && v.state === 'passed' && v.subject.id === 'tol-4')).toBe(true);

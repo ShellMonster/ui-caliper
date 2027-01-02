@@ -57,22 +57,27 @@ function drawPillWithText(
 describe('L0 Optical Matrix — pill vertical/horizontal asymmetry & group padding drift', () => {
   it('checks pill-text-vertical-asymmetry knife-edge (θ ± ε), Latin descenders (gjpqy), and short numeric badges (12 / v2.4)', () => {
     const canvas = new PixelCanvas(640, 220, 2, PAGE_BG);
-    // Pill height 32, text height 12 -> centered topGap=10, bottomGap=10.
-    // 1. Normal text θ - ε: topGap=10.5, bottomGap=9.5 -> |asym| = 1.0 < 1.5 -> PASS
-    const rPass = box(20, 20, 110, 32);
-    drawPillWithText(canvas, rPass, 22, 10.5, 66, 12);
+    // Compact unbordered solid pills so vRatio >= 0.32 holds on BOTH θ - ε and θ + ε, isolating minAsymmetry=1.5!
+    const solidFill: RgbTuple = [214, 224, 236];
 
-    // 2. Normal text θ + ε: topGap=12, bottomGap=8 -> asym = +4.0 >= 1.5, vRatio = 0.333 >= 0.32 -> FAIL
-    const rFail = box(150, 20, 110, 32);
-    drawPillWithText(canvas, rFail, 22, 12, 66, 12);
+    // 1. Normal text θ - ε: height=17, inkTop=3.0, inkBot=15.0 -> topGap=3.0, bottomGap=2.0, asym=+1.0 (< 1.5),
+    //    vRatio=1.0/3.0=0.333 (>= 0.32), ascender+x-height body puts inkCentroidOffsetY >= 1.2 (>= 0.75) -> ONLY minAsymmetry=1.5 blocks it!
+    const rPass = box(20, 24, 110, 17);
+    canvas.fillRoundedRect(rPass.left, rPass.top, rPass.width, rPass.height, 4, solidFill);
+    canvas.fillRect(rPass.left + 22, rPass.top + 3, 10, 2, INK);
+    canvas.fillRect(rPass.left + 22, rPass.top + 5, 66, 10, INK);
 
-    // 3. Latin descenders ("gjpqy"): topGap=11, bottomGap=9 -> asym=+2.0 (< 2.5 descender threshold) -> PASS
-    const rDescPass = box(280, 20, 110, 32);
-    drawPillWithText(canvas, rDescPass, 22, 11, 66, 12);
+    // 2. Normal text θ + ε: height=18, topGap=4.0, bottomGap=2.0 -> asym=+2.0 (>= 1.5), vRatio=0.50 (>= 0.32), centroid=+1.0 (>= 0.75) -> FAIL (warn)
+    const rFail = box(150, 24, 110, 18);
+    drawPillWithText(canvas, rFail, 22, 4, 66, 12, { bordered: false, fill: solidFill, radius: 4 });
 
-    // 4. Latin descenders ("gjpqy"): topGap=13, bottomGap=7 -> asym=+6.0 (>= 2.5) -> FAIL
-    const rDescFail = box(410, 20, 110, 32);
-    drawPillWithText(canvas, rDescFail, 22, 13, 66, 12);
+    // 3. Latin descenders ("gjpqy"): height=20, topGap=5.0, bottomGap=3.0 -> asym=+2.0 (< 2.5 descender threshold), vRatio=0.40 (>= 0.32) -> PASS
+    const rDescPass = box(280, 24, 110, 20);
+    drawPillWithText(canvas, rDescPass, 22, 5, 66, 12, { bordered: false, fill: solidFill, radius: 4 });
+
+    // 4. Latin descenders ("gjpqy"): height=20, topGap=5.5, bottomGap=2.5 -> asym=+3.0 (>= 2.5), vRatio=0.545 (>= 0.32) -> FAIL
+    const rDescFail = box(410, 24, 110, 20);
+    drawPillWithText(canvas, rDescFail, 22, 5.5, 66, 12, { bordered: false, fill: solidFill, radius: 4 });
 
     // 5. Short numeric pill "v2.4": topGap=8, bottomGap=10 (|asym|=2, centroid offset -1.0 < 1.5) -> PASS
     const rNumPass = box(20, 90, 72, 32);
@@ -104,10 +109,11 @@ describe('L0 Optical Matrix — pill vertical/horizontal asymmetry & group paddi
     const vFindings = res.findings.filter((f) => f.rule === 'pill-text-vertical-asymmetry');
     expect(vFindings.map((f) => f.subject.id).sort()).toEqual(['desc-fail', 'num-fail', 'v-fail']);
     const vf = vFindings.find((f) => f.subject.id === 'v-fail')!;
-    expect(vf.deltaPx).toBe(4);
-    expect(vf.severity).toBe('error');
+    expect(vf.deltaPx).toBe(2);
+    expect(vf.severity).toBe('warn');
     const nf = vFindings.find((f) => f.subject.id === 'num-fail')!;
     expect(nf.deltaPx).toBe(6);
+    expect(nf.severity).toBe('error');
   });
 
   it('skips wall-centering rules for surfaceless ghost buttons while still checking pixel contrast', () => {
@@ -141,16 +147,19 @@ describe('L0 Optical Matrix — pill vertical/horizontal asymmetry & group paddi
   it('checks pill-text-horizontal-asymmetry knife-edge and enforces mutual exclusion with pixel content-clipped-or-overflow', () => {
     const canvas = new PixelCanvas(560, 220, 2, PAGE_BG);
 
-    // 1. Horizontal θ - ε: leftGap=18, rightGap=20 -> |hAsym| = 2.0 < 2.5 -> PASS
-    const rPass = box(20, 32, 120, 34);
-    drawPillWithText(canvas, rPass, 18, 11, 82, 12);
+    // Compact horizontal gaps so hRatio >= 0.22 holds on BOTH θ - ε and θ + ε, isolating minHorizAsymmetry=2.5!
+    const solidFill: RgbTuple = [214, 224, 236];
 
-    // 2. Horizontal θ + ε: leftGap=26, rightGap=12 -> hAsym = +14 >= 2.5, ratio = 14/26 = 0.54 >= 0.22 -> FAIL
-    const rFail = box(164, 32, 120, 34);
-    drawPillWithText(canvas, rFail, 26, 11, 82, 12);
+    // 1. Horizontal θ - ε: width=100, textW=86, leftGap=8, rightGap=6 -> hAsym=+2.0 (< 2.5), hRatio=2/8=0.25 (>= 0.22) -> PASS
+    const rPass = box(20, 32, 100, 34);
+    drawPillWithText(canvas, rPass, 8, 11, 86, 12, { bordered: false, fill: solidFill, radius: 6 });
+
+    // 2. Horizontal θ + ε: width=100, textW=86, leftGap=8.5, rightGap=5.5 -> hAsym=+3.0 (>= 2.5), hRatio=3/8.5=0.353 (>= 0.22) -> FAIL (warn)
+    const rFail = box(150, 32, 100, 34);
+    drawPillWithText(canvas, rFail, 8.5, 11, 86, 12, { bordered: false, fill: solidFill, radius: 6 });
 
     // 3. Pixel-clipped right edge: leftGap=16, rightGap=0.5 <= 1.2 -> ONLY content-clipped-or-overflow, NOT horizontal asymmetry!
-    const rClipped = box(308, 32, 120, 34);
+    const rClipped = box(280, 32, 120, 34);
     drawPillWithText(canvas, rClipped, 16, 11, 103.5, 12, { bordered: false });
 
     const atoms = [
@@ -172,8 +181,8 @@ describe('L0 Optical Matrix — pill vertical/horizontal asymmetry & group paddi
     const hFindings = res.findings.filter((f) => f.rule === 'pill-text-horizontal-asymmetry');
     expect(hFindings).toHaveLength(1);
     expect(hFindings[0].subject.id).toBe('h-fail');
-    expect(hFindings[0].deltaPx).toBe(14);
-    expect(hFindings[0].severity).toBe('error');
+    expect(hFindings[0].deltaPx).toBe(3);
+    expect(hFindings[0].severity).toBe('warn');
 
     const clipFindings = res.findings.filter((f) => f.rule === 'content-clipped-or-overflow');
     expect(clipFindings).toHaveLength(1);
@@ -214,72 +223,72 @@ describe('L0 Optical Matrix — pill vertical/horizontal asymmetry & group paddi
     expect(hFindings[0].subject.id).toBe('macos-btn-shifted');
   });
 
-  it('detects pill-group-text-padding-drift, deduplicates against single-pill vertical asymmetry, and runs on Android/iOS', async () => {
+  it('detects pill-group-text-padding-drift using default groupDriftMin=1.5 with θ ± ε knife-edge, deduplicates single-pill, and runs on Android/iOS', async () => {
     const scale = 2;
-    const vw = 460;
+    const vw = 560;
     const vh = 220;
     const canvas = new PixelCanvas(vw, vh, scale, PAGE_BG);
 
-    // Row of 3 sibling pills (height 36, text height 12):
-    // - pill-anchor: topGap=12, bottomGap=12 (asym=0) -> anchor
-    // - pill-subtle: topGap=14, bottomGap=10 (asym=+4, topDelta=+2) -> use minAsymmetry=6 so single-pill does NOT fire,
-    //   proving pill-group-text-padding-drift catches subtle group drift!
-    // - pill-severe: topGap=16, bottomGap=8 (asym=+8 >= 6) -> single-pill fires, group drift MUST deduplicate and skip it!
-    const r1 = box(20, 40, 120, 36);
-    const r2 = box(160, 40, 120, 36);
-    const r3 = box(300, 40, 120, 36);
-    drawPillWithText(canvas, r1, 24, 12, 72, 12);
-    drawPillWithText(canvas, r2, 24, 14, 72, 12);
-    drawPillWithText(canvas, r3, 24, 16, 72, 12);
+    // Tall sibling pills (height 48, text height 12 -> centered topGap=18, bottomGap=18) under 100% DEFAULT options:
+    // - pill-anchor: topGap=18, bottomGap=18 (asym=0) -> anchor
+    // - pill-pass-drift (θ - ε): topGap=19, bottomGap=17 (vRatio=2/19=0.105 < 0.32; topDelta=+1.0 < 1.5 default) -> PASS
+    // - pill-fail-drift (θ + ε): topGap=20, bottomGap=16 (vRatio=4/20=0.20 < 0.32; topDelta=+2.0 >= 1.5 default) -> group drift FAIL!
+    // - pill-severe: topGap=22, bottomGap=14 (vRatio=8/22=0.364 >= 0.32) -> single-pill FAIL; group drift MUST deduplicate!
+    const r1 = box(16, 40, 120, 48);
+    const r2 = box(150, 40, 120, 48);
+    const r3 = box(284, 40, 120, 48);
+    const r4 = box(418, 40, 120, 48);
+    drawPillWithText(canvas, r1, 24, 18, 72, 12);
+    drawPillWithText(canvas, r2, 24, 19, 72, 12);
+    drawPillWithText(canvas, r3, 24, 20, 72, 12);
+    drawPillWithText(canvas, r4, 24, 22, 72, 12);
 
     const webRes = analyzeAtomsAndOptical({
       atoms: [
         makeControlAtom('pill-anchor', r1, { text: 'Overview', subKind: 'pill', controlTag: 'pill', controlGroupId: 'tabs' }),
-        makeControlAtom('pill-subtle', r2, { text: 'Metrics', subKind: 'pill', controlTag: 'pill', controlGroupId: 'tabs' }),
-        makeControlAtom('pill-severe', r3, { text: 'Settings', subKind: 'pill', controlTag: 'pill', controlGroupId: 'tabs' }),
+        makeControlAtom('pill-pass-drift', r2, { text: 'Reports', subKind: 'pill', controlTag: 'pill', controlGroupId: 'tabs' }),
+        makeControlAtom('pill-fail-drift', r3, { text: 'Metrics', subKind: 'pill', controlTag: 'pill', controlGroupId: 'tabs' }),
+        makeControlAtom('pill-severe', r4, { text: 'Settings', subKind: 'pill', controlTag: 'pill', controlGroupId: 'tabs' }),
       ],
       viewport: { width: vw, height: vh },
       platform: 'web',
       unit: 'px',
       scaleFactor: scale,
       decodedScreenshot: canvas.image,
-      pillOpticalOptions: { minAsymmetry: 6, groupDriftMin: 1.5 },
       lang: 'en',
     });
-    expectOpticalEvaluated(webRes, 3);
+    expectOpticalEvaluated(webRes, 4);
     expect(webRes.findings.filter((f) => f.rule === 'pill-text-vertical-asymmetry').map((f) => f.subject.id)).toEqual([
       'pill-severe',
     ]);
     const groupFindings = webRes.findings.filter((f) => f.rule === 'pill-group-text-padding-drift');
     expect(groupFindings).toHaveLength(1);
-    expect(groupFindings[0].subject.id).toBe('pill-subtle');
+    expect(groupFindings[0].subject.id).toBe('pill-fail-drift');
     expect(groupFindings[0].anchor.id).toBe('pill-anchor');
     expect(groupFindings[0].deltaPx).toBe(4);
 
-    // Native Android & iOS verification for pill-group-text-padding-drift
+    // Native Android & iOS verification under default options (no custom pillOpticalOptions)
     const png = canvas.toPng();
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <hierarchy rotation="0">
   <node index="0" class="android.widget.FrameLayout" package="com.matrix.demo" bounds="[0,0][${vw * scale},${vh * scale}]">
     <node index="0" class="com.google.android.material.chip.Chip" resource-id="com.matrix.demo:id/chip_a" text="Overview" clickable="true" enabled="true" bounds="[${r1.left * scale},${r1.top * scale}][${r1.right * scale},${r1.bottom * scale}]"/>
-    <node index="1" class="com.google.android.material.chip.Chip" resource-id="com.matrix.demo:id/chip_b" text="Metrics" clickable="true" enabled="true" bounds="[${r2.left * scale},${r2.top * scale}][${r2.right * scale},${r2.bottom * scale}]"/>
+    <node index="1" class="com.google.android.material.chip.Chip" resource-id="com.matrix.demo:id/chip_ok" text="Reports" clickable="true" enabled="true" bounds="[${r2.left * scale},${r2.top * scale}][${r2.right * scale},${r2.bottom * scale}]"/>
+    <node index="2" class="com.google.android.material.chip.Chip" resource-id="com.matrix.demo:id/chip_b" text="Metrics" clickable="true" enabled="true" bounds="[${r3.left * scale},${r3.top * scale}][${r3.right * scale},${r3.bottom * scale}]"/>
   </node>
 </hierarchy>`;
     const andParsed = parseAndroidUiAutomatorXml(xml, { density: scale, screenWidthPx: vw * scale, screenHeightPx: vh * scale });
-    const andRes = await analyzeCaptureSnapshot(
-      {
-        platform: 'android',
-        unit: 'dp',
-        scaleFactor: scale,
-        target: 'android://matrix/pills',
-        title: 'Android Pills',
-        viewport: { id: 'and', label: 'Android', width: vw, height: vh },
-        atoms: andParsed.atoms,
-        rawScreenshotPng: png,
-      },
-      { pillOpticalOptions: { minAsymmetry: 6, groupDriftMin: 1.5 } },
-    );
-    expectOpticalEvaluated(andRes.analysis, 2);
+    const andRes = await analyzeCaptureSnapshot({
+      platform: 'android',
+      unit: 'dp',
+      scaleFactor: scale,
+      target: 'android://matrix/pills',
+      title: 'Android Pills',
+      viewport: { id: 'and', label: 'Android', width: vw, height: vh },
+      atoms: andParsed.atoms,
+      rawScreenshotPng: png,
+    });
+    expectOpticalEvaluated(andRes.analysis, 3);
     const andGroup = andRes.analysis.findings.filter((f) => f.rule === 'pill-group-text-padding-drift');
     expect(andGroup).toHaveLength(1);
     expect(andGroup[0].subject.selector).toContain('chip_b');
@@ -293,25 +302,23 @@ describe('L0 Optical Matrix — pill vertical/horizontal asymmetry & group paddi
         frame: { x: 0, y: 0, width: vw, height: vh },
         children: [
           { type: 'XCUIElementTypeButton', name: 'ios_chip_a', label: 'Overview', visible: true, enabled: true, frame: { x: r1.left, y: r1.top, width: r1.width, height: r1.height } },
-          { type: 'XCUIElementTypeButton', name: 'ios_chip_b', label: 'Metrics', visible: true, enabled: true, frame: { x: r2.left, y: r2.top, width: r2.width, height: r2.height } },
+          { type: 'XCUIElementTypeButton', name: 'ios_chip_ok', label: 'Reports', visible: true, enabled: true, frame: { x: r2.left, y: r2.top, width: r2.width, height: r2.height } },
+          { type: 'XCUIElementTypeButton', name: 'ios_chip_b', label: 'Metrics', visible: true, enabled: true, frame: { x: r3.left, y: r3.top, width: r3.width, height: r3.height } },
         ],
       },
       { screenWidthPt: vw, screenHeightPt: vh, scaleFactor: scale },
     );
-    const iosRes = await analyzeCaptureSnapshot(
-      {
-        platform: 'ios',
-        unit: 'pt',
-        scaleFactor: scale,
-        target: 'ios://matrix/pills',
-        title: 'iOS Pills',
-        viewport: { id: 'ios', label: 'iOS', width: vw, height: vh },
-        atoms: iosParsed.atoms,
-        rawScreenshotPng: png,
-      },
-      { pillOpticalOptions: { minAsymmetry: 6, groupDriftMin: 1.5 } },
-    );
-    expectOpticalEvaluated(iosRes.analysis, 2);
+    const iosRes = await analyzeCaptureSnapshot({
+      platform: 'ios',
+      unit: 'pt',
+      scaleFactor: scale,
+      target: 'ios://matrix/pills',
+      title: 'iOS Pills',
+      viewport: { id: 'ios', label: 'iOS', width: vw, height: vh },
+      atoms: iosParsed.atoms,
+      rawScreenshotPng: png,
+    });
+    expectOpticalEvaluated(iosRes.analysis, 3);
     const iosGroup = iosRes.analysis.findings.filter((f) => f.rule === 'pill-group-text-padding-drift');
     expect(iosGroup).toHaveLength(1);
     expect(iosGroup[0].subject.selector).toContain('ios_chip_b');

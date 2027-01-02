@@ -56,25 +56,25 @@ describe('L0 Optical Matrix — icon-text-misalign, icon-text-gap-drift & icon-t
   it('checks icon-text-misalign knife-edge (θ ± ε), descender tolerance, and eccentric icon centroid (Optical v2)', () => {
     const canvas = new PixelCanvas(600, 220, 2, PAGE_BG);
 
-    // 1. θ - ε: icon midY=18, text midY=19 -> |delta| = 1.0 < 1.8 -> PASS
+    // 1. Non-descender ("Save") θ - ε: icon midY=18.0, text midY=19.5 -> |delta| = 1.5 < 1.8 -> PASS
     const rPass = box(20, 24, 126, 36);
-    drawIconButton(canvas, rPass, { iconLeft: 14, iconTop: 11, iconW: 14, iconH: 14, textLeft: 36, textTop: 13, textW: 72, textH: 12 });
+    drawIconButton(canvas, rPass, { iconLeft: 14, iconTop: 11, iconW: 14, iconH: 14, textLeft: 36, textTop: 13.5, textW: 72, textH: 12 });
 
-    // 2. θ + ε: icon midY=18, text midY=21 -> delta = +3.0 >= 1.8 -> FAIL
+    // 2. Non-descender ("Send") θ + ε: icon midY=18.0, text midY=20.0 -> delta = +2.0 >= 1.8 -> FAIL
     const rFail = box(166, 24, 126, 36);
-    drawIconButton(canvas, rFail, { iconLeft: 14, iconTop: 11, iconW: 14, iconH: 14, textLeft: 36, textTop: 15, textW: 72, textH: 12 });
+    drawIconButton(canvas, rFail, { iconLeft: 14, iconTop: 11, iconW: 14, iconH: 14, textLeft: 36, textTop: 14, textW: 72, textH: 12 });
 
-    // 3. Descender text ("Apply"): |delta| = 2.0 < 2.6 descender threshold -> PASS
+    // 3. Descender text ("Apply"): |delta| = 2.5 < 2.6 descender threshold -> PASS (proves 2.0+ passes w/ descender)
     const rDescPass = box(312, 24, 126, 36);
-    drawIconButton(canvas, rDescPass, { iconLeft: 14, iconTop: 11, iconW: 14, iconH: 14, textLeft: 36, textTop: 14, textW: 72, textH: 12 });
+    drawIconButton(canvas, rDescPass, { iconLeft: 14, iconTop: 11, iconW: 14, iconH: 14, textLeft: 36, textTop: 14.5, textW: 72, textH: 12 });
 
-    // 4. Descender text ("Apply"): |delta| = 3.5 >= 2.6 -> FAIL (error)
+    // 4. Descender text ("Apply"): |delta| = 3.0 >= 2.6 -> FAIL
     const rDescFail = box(458, 24, 126, 36);
-    drawIconButton(canvas, rDescFail, { iconLeft: 14, iconTop: 11, iconW: 14, iconH: 14, textLeft: 36, textTop: 15.5, textW: 72, textH: 12 });
+    drawIconButton(canvas, rDescFail, { iconLeft: 14, iconTop: 11, iconW: 14, iconH: 14, textLeft: 36, textTop: 15, textW: 72, textH: 12 });
 
     const atoms = [
-      makeControlAtom('mis-pass', rPass, { text: 'Export', hasLeadingIcon: true, controlGroupId: 'm1' }),
-      makeControlAtom('mis-fail', rFail, { text: 'Export', hasLeadingIcon: true, controlGroupId: 'm2' }),
+      makeControlAtom('mis-pass', rPass, { text: 'Save', hasLeadingIcon: true, controlGroupId: 'm1' }),
+      makeControlAtom('mis-fail', rFail, { text: 'Send', hasLeadingIcon: true, controlGroupId: 'm2' }),
       makeControlAtom('mis-desc-pass', rDescPass, { text: 'Apply', hasLeadingIcon: true, controlGroupId: 'm3' }),
       makeControlAtom('mis-desc-fail', rDescFail, { text: 'Apply', hasLeadingIcon: true, controlGroupId: 'm4' }),
     ];
@@ -91,8 +91,8 @@ describe('L0 Optical Matrix — icon-text-misalign, icon-text-gap-drift & icon-t
     expectOpticalEvaluated(res, 4);
     const misFindings = res.findings.filter((f) => f.rule === 'icon-text-misalign');
     expect(misFindings.map((f) => f.subject.id).sort()).toEqual(['mis-desc-fail', 'mis-fail']);
-    expect(misFindings.find((f) => f.subject.id === 'mis-fail')?.deltaPx).toBe(3);
-    expect(misFindings.find((f) => f.subject.id === 'mis-desc-fail')?.severity).toBe('error');
+    expect(misFindings.find((f) => f.subject.id === 'mis-fail')?.deltaPx).toBe(2);
+    expect(misFindings.find((f) => f.subject.id === 'mis-desc-fail')?.deltaPx).toBe(3);
 
     // Optical v2 eccentric icon visual centroid: optically centered right-pointing play triangle `▶`
     // (geometric bbox shifted right so visual center of mass sits at container midX -> misaligned=false)
@@ -139,28 +139,29 @@ describe('L0 Optical Matrix — icon-text-misalign, icon-text-gap-drift & icon-t
   });
 
   it('checks icon-text-gap-drift knife-edge (θ ± ε), shared icon slot Hard-Negative, and group isolation', () => {
-    const canvas = new PixelCanvas(640, 200, 2, PAGE_BG);
+    const canvas = new PixelCanvas(640, 220, 2, PAGE_BG);
 
-    // Group A (same controlGroupId='grp-a'): gaps 6, 6, 10 -> outlier +4 >= 2.0 (error)
+    // Group A (θ + ε, same controlGroupId='grp-a'): gaps 6, 6, 8.5 -> outlier +2.5 >= 2.0 (warn)
     const a1 = box(20, 20, 128, 34);
     const a2 = box(164, 20, 128, 34);
     const a3 = box(308, 20, 128, 34);
     drawIconButton(canvas, a1, { iconLeft: 14, iconTop: 10, iconW: 14, iconH: 14, textLeft: 34, textTop: 11, textW: 68, textH: 12 });
     drawIconButton(canvas, a2, { iconLeft: 14, iconTop: 10, iconW: 14, iconH: 14, textLeft: 34, textTop: 11, textW: 68, textH: 12 });
-    drawIconButton(canvas, a3, { iconLeft: 14, iconTop: 10, iconW: 14, iconH: 14, textLeft: 38, textTop: 11, textW: 68, textH: 12 });
+    drawIconButton(canvas, a3, { iconLeft: 14, iconTop: 10, iconW: 14, iconH: 14, textLeft: 36.5, textTop: 11, textW: 68, textH: 12 });
 
-    // Group B (θ - ε): gaps 6, 6, 7 -> delta = +1.0 < 2.0 -> PASS
+    // Group B (θ - ε): gaps 6, 6, 7.5 -> delta = +1.5 < 2.0 -> PASS
     const b1 = box(20, 76, 128, 34);
     const b2 = box(164, 76, 128, 34);
     const b3 = box(308, 76, 128, 34);
     drawIconButton(canvas, b1, { iconLeft: 14, iconTop: 10, iconW: 14, iconH: 14, textLeft: 34, textTop: 11, textW: 68, textH: 12 });
     drawIconButton(canvas, b2, { iconLeft: 14, iconTop: 10, iconW: 14, iconH: 14, textLeft: 34, textTop: 11, textW: 68, textH: 12 });
-    drawIconButton(canvas, b3, { iconLeft: 14, iconTop: 10, iconW: 14, iconH: 14, textLeft: 35, textTop: 11, textW: 68, textH: 12 });
+    drawIconButton(canvas, b3, { iconLeft: 14, iconTop: 10, iconW: 14, iconH: 14, textLeft: 35.5, textTop: 11, textW: 68, textH: 12 });
 
-    // Group C (Hard-Negative shared icon slot): icon centered at x=21 (width 16 vs 10), textLeft fixed at 34 -> 0 FP!
+    // Group C (Hard-Negative shared icon slot): icon centered at x=21 (width 18 vs 10 -> gaps 4 vs 8, med=6, diffFromMed=2.0 >= 2.0),
+    // textLeft fixed at 34 -> genuinely executes sharesIconSlot(a, b) exemption -> 0 FP!
     const c1 = box(20, 132, 128, 34);
     const c2 = box(164, 132, 128, 34);
-    drawIconButton(canvas, c1, { iconLeft: 13, iconTop: 9, iconW: 16, iconH: 16, textLeft: 34, textTop: 11, textW: 68, textH: 12 });
+    drawIconButton(canvas, c1, { iconLeft: 12, iconTop: 8, iconW: 18, iconH: 18, textLeft: 34, textTop: 11, textW: 68, textH: 12 });
     drawIconButton(canvas, c2, { iconLeft: 16, iconTop: 12, iconW: 10, iconH: 10, textLeft: 34, textTop: 11, textW: 68, textH: 12 });
 
     const atoms = [
@@ -176,7 +177,7 @@ describe('L0 Optical Matrix — icon-text-misalign, icon-text-gap-drift & icon-t
 
     const res = analyzeAtomsAndOptical({
       atoms,
-      viewport: { width: 640, height: 200 },
+      viewport: { width: 640, height: 220 },
       platform: 'web',
       unit: 'px',
       scaleFactor: 2,
@@ -187,8 +188,8 @@ describe('L0 Optical Matrix — icon-text-misalign, icon-text-gap-drift & icon-t
     const gapFindings = res.findings.filter((f) => f.rule === 'icon-text-gap-drift');
     expect(gapFindings).toHaveLength(1);
     expect(gapFindings[0].subject.id).toBe('ga-3');
-    expect(gapFindings[0].deltaPx).toBe(4);
-    expect(gapFindings[0].severity).toBe('error');
+    expect(gapFindings[0].deltaPx).toBe(2.5);
+    expect(gapFindings[0].severity).toBe('warn');
   });
 
   it('distinguishes anti-aliased closely adjacent ink (Hard-Negative) vs true touching (0) and overlapping (<0) icon-text-contact', () => {
@@ -304,7 +305,7 @@ describe('L0 Optical Matrix — icon-text-misalign, icon-text-gap-drift & icon-t
   <node index="0" class="android.widget.LinearLayout" package="com.matrix.demo" bounds="[0,0][${vw * scale},${vh * scale}]">
     <node index="0" class="android.widget.Button" resource-id="com.matrix.demo:id/ic_1" text="Share" clickable="true" enabled="true" bounds="[${r1.left * scale},${r1.top * scale}][${r1.right * scale},${r1.bottom * scale}]"/>
     <node index="1" class="android.widget.Button" resource-id="com.matrix.demo:id/ic_2" text="Print" clickable="true" enabled="true" bounds="[${r2.left * scale},${r2.top * scale}][${r2.right * scale},${r2.bottom * scale}]"/>
-    <node index="2" class="android.widget.Button" resource-id="com.matrix.demo:id/ic_3" text="Export" clickable="true" enabled="true" bounds="[${r3.left * scale},${r3.top * scale}][${r3.right * scale},${r3.bottom * scale}]"/>
+    <node index="2" class="android.widget.Button" resource-id="com.matrix.demo:id/ic_3" text="Edit" clickable="true" enabled="true" bounds="[${r3.left * scale},${r3.top * scale}][${r3.right * scale},${r3.bottom * scale}]"/>
     <node index="3" class="android.widget.Button" resource-id="com.matrix.demo:id/ic_touch" text="Save" clickable="true" enabled="true" bounds="[${r4.left * scale},${r4.top * scale}][${r4.right * scale},${r4.bottom * scale}]"/>
   </node>
 </hierarchy>`;
@@ -341,7 +342,7 @@ describe('L0 Optical Matrix — icon-text-misalign, icon-text-gap-drift & icon-t
         children: [
           { type: 'XCUIElementTypeButton', name: 'ios_ic_1', label: 'Share', visible: true, enabled: true, frame: { x: r1.left, y: r1.top, width: r1.width, height: r1.height } },
           { type: 'XCUIElementTypeButton', name: 'ios_ic_2', label: 'Print', visible: true, enabled: true, frame: { x: r2.left, y: r2.top, width: r2.width, height: r2.height } },
-          { type: 'XCUIElementTypeButton', name: 'ios_ic_3', label: 'Export', visible: true, enabled: true, frame: { x: r3.left, y: r3.top, width: r3.width, height: r3.height } },
+          { type: 'XCUIElementTypeButton', name: 'ios_ic_3', label: 'Edit', visible: true, enabled: true, frame: { x: r3.left, y: r3.top, width: r3.width, height: r3.height } },
           { type: 'XCUIElementTypeButton', name: 'ios_ic_touch', label: 'Save', visible: true, enabled: true, frame: { x: r4.left, y: r4.top, width: r4.width, height: r4.height } },
         ],
       },
@@ -373,7 +374,7 @@ describe('L0 Optical Matrix — icon-text-misalign, icon-text-gap-drift & icon-t
       wrapMacCapture(vw, vh, scale, [
         makeMacNode('mac-ic-1', 'AXButton', 'button', r1, { title: 'Share' }),
         makeMacNode('mac-ic-2', 'AXButton', 'button', r2, { title: 'Print' }),
-        makeMacNode('mac-ic-3', 'AXButton', 'button', r3, { title: 'Export' }),
+        makeMacNode('mac-ic-3', 'AXButton', 'button', r3, { title: 'Edit' }),
         makeMacNode('mac-ic-touch', 'AXButton', 'button', r4, { title: 'Save' }),
       ]),
       { screenshotPng: png },
