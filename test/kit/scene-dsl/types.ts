@@ -105,7 +105,10 @@ export interface SceneTableCell {
   readonly text: string;
   readonly pill?: boolean;
   readonly pillWidth?: number;
+  readonly pillHeight?: number;
+  readonly pillCenterOffsetX?: number;
   readonly align?: 'left' | 'center' | 'right';
+  readonly expectAtom?: boolean;
 }
 
 export interface SceneTableSpec {
@@ -251,6 +254,14 @@ export function collectExpectedAtomIds(scene: SceneSpec): string[] {
   const visit = (nodes: readonly SceneElement[]) => {
     for (const node of nodes) {
       if (node.expectAtom) ids.push(node.id);
+      if (node.shadow?.innerElements) visit(node.shadow.innerElements);
+      if (node.table?.rows) {
+        for (const row of node.table.rows) {
+          for (const cell of row) {
+            if (cell.expectAtom) ids.push(cell.id);
+          }
+        }
+      }
       if (node.children) visit(node.children);
     }
   };

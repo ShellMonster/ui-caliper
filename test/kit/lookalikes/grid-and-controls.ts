@@ -6,26 +6,28 @@ import { resolveBaseOpts, type LookalikeOptions, type LookalikePair } from './ty
  * weekday headers, and centered month navigation bar.
  */
 export function buildHN01CalendarGrid(options: LookalikeOptions = {}): LookalikePair {
-  const { ox, oy, faultDelta, scaleFactor, vw, vh, dir } = resolveBaseOpts(options);
-  const startX = 40 + ox;
-  const startY = 40 + oy;
-  const cellW = 36;
-  const cellH = 32;
+  const { isMobile, btnH, safeTop, safeArea, ox, oy, faultDelta, scaleFactor, vw, vh, dir } =
+    resolveBaseOpts(options);
+  const cellW = isMobile ? btnH : 36;
+  const cellH = isMobile ? btnH : 32;
   const gap = 4;
   const gridW = 7 * cellW + 6 * gap;
+  const startX = (isMobile ? Math.floor((vw - gridW) / 2) : 40) + ox;
+  const startY = Math.max(40, safeTop + 8) + oy;
 
   const makeScene = (fault: boolean): SceneSpec => {
+    const navH = Math.max(36, btnH);
     const elements: SceneElement[] = [
       {
         id: 'cal-header-bar',
         kind: 'toolbar',
-        rect: { x: startX, y: startY, width: gridW, height: 36 },
+        rect: { x: startX, y: startY, width: gridW, height: navH },
         children: [
           {
             id: 'cal-prev',
             kind: 'button',
             text: '<',
-            rect: { x: startX, y: startY + 2, width: 32, height: 32 },
+            rect: { x: startX, y: startY, width: navH, height: navH },
             surface: { backgroundColor: '#f1f5f9', borderRadius: 6, opaque: true },
             expectAtom: true,
           },
@@ -34,7 +36,7 @@ export function buildHN01CalendarGrid(options: LookalikeOptions = {}): Lookalike
             kind: 'heading',
             text: 'January 2027',
             aria: { level: 2 },
-            rect: { x: startX + 76, y: startY + 6, width: 124, height: 24 },
+            rect: { x: startX + Math.floor((gridW - 136) / 2), y: startY + Math.floor((navH - 24) / 2), width: 136, height: 24 },
             typography: { fontSize: 15, fontWeight: 600, lineHeight: 24 },
             expectAtom: true,
           },
@@ -42,7 +44,7 @@ export function buildHN01CalendarGrid(options: LookalikeOptions = {}): Lookalike
             id: 'cal-next',
             kind: 'button',
             text: '>',
-            rect: { x: startX + gridW - 32, y: startY + 2, width: 32, height: 32 },
+            rect: { x: startX + gridW - navH, y: startY, width: navH, height: navH },
             surface: { backgroundColor: '#f1f5f9', borderRadius: 6, opaque: true },
             expectAtom: true,
           },
@@ -51,7 +53,7 @@ export function buildHN01CalendarGrid(options: LookalikeOptions = {}): Lookalike
     ];
 
     const weekdays = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
-    const headerY = startY + 44;
+    const headerY = startY + navH + 8;
     weekdays.forEach((wd, ci) => {
       elements.push({
         id: `cal-wd-${ci}`,
@@ -62,7 +64,6 @@ export function buildHN01CalendarGrid(options: LookalikeOptions = {}): Lookalike
       });
     });
 
-    // Sparse first row (starts Friday index 5) and sparse last row (ends day 31)
     let day = 1;
     const bodyY = headerY + 24;
     for (let row = 0; row < 6 && day <= 31; row++) {
@@ -82,13 +83,18 @@ export function buildHN01CalendarGrid(options: LookalikeOptions = {}): Lookalike
             height: cellH,
           },
           surface: {
-            backgroundColor: d === 15 ? '#2563eb' : '#ffffff',
+            backgroundColor: d === 15 ? '#1d4ed8' : '#ffffff',
             borderColor: '#e2e8f0',
             borderRadius: 6,
             opaque: true,
           },
           state: { selected: d === 15 },
-          typography: { fontSize: 13, fontWeight: d === 15 ? 600 : 400, lineHeight: 20 },
+          typography: {
+            fontSize: 13,
+            fontWeight: d === 15 ? 600 : 400,
+            lineHeight: 20,
+            color: d === 15 ? '#ffffff' : '#0f172a',
+          },
           expectAtom: true,
         });
       }
@@ -100,6 +106,7 @@ export function buildHN01CalendarGrid(options: LookalikeOptions = {}): Lookalike
       viewport: { width: vw, height: vh },
       scaleFactor,
       dir,
+      ...(safeArea ? { safeArea } : {}),
       elements,
     };
   };
@@ -125,9 +132,11 @@ export function buildHN01CalendarGrid(options: LookalikeOptions = {}): Lookalike
  * HN-02: Compound wrapped input shell (borderless inner input + outer shell + leading icon + trailing badge).
  */
 export function buildHN02CompoundInputShell(options: LookalikeOptions = {}): LookalikePair {
-  const { ox, oy, faultDelta, scaleFactor, vw, vh, dir } = resolveBaseOpts(options);
+  const { btnH, safeTop, safeArea, ox, oy, faultDelta, scaleFactor, vw, vh, dir } =
+    resolveBaseOpts(options);
   const baseX = 32 + ox;
-  const baseY = 48 + oy;
+  const baseY = Math.max(48, safeTop + 12) + oy;
+  const fieldH = Math.max(40, btnH);
 
   const makeScene = (fault: boolean): SceneSpec => ({
     id: fault ? 'hn-02-compound-input-fault' : 'hn-02-compound-input-clean',
@@ -135,17 +144,18 @@ export function buildHN02CompoundInputShell(options: LookalikeOptions = {}): Loo
     viewport: { width: vw, height: vh },
     scaleFactor,
     dir,
+    ...(safeArea ? { safeArea } : {}),
     elements: [
       {
         id: 'search-form',
         kind: 'form',
-        rect: { x: baseX, y: baseY, width: 320, height: 140 },
+        rect: { x: baseX, y: baseY, width: 320, height: fieldH * 2 + 24 },
         children: [
           {
             id: 'compound-search',
             kind: 'compound-field',
             label: 'Search workspace',
-            rect: { x: baseX, y: baseY, width: 300, height: 40 },
+            rect: { x: baseX, y: baseY, width: 300, height: fieldH },
             surface: {
               backgroundColor: '#ffffff',
               borderColor: '#cbd5e1',
@@ -169,9 +179,9 @@ export function buildHN02CompoundInputShell(options: LookalikeOptions = {}): Loo
             text: 'production',
             rect: {
               x: baseX + (fault ? faultDelta : 0),
-              y: baseY + 56,
+              y: baseY + fieldH + 16,
               width: 300,
-              height: 40,
+              height: fieldH,
             },
             surface: {
               backgroundColor: '#ffffff',
@@ -208,9 +218,12 @@ export function buildHN02CompoundInputShell(options: LookalikeOptions = {}): Loo
  * HN-03: Segmented control (tablist/radiogroup) vs flush button group.
  */
 export function buildHN03SegmentedVsButtons(options: LookalikeOptions = {}): LookalikePair {
-  const { ox, oy, faultDelta, scaleFactor, vw, vh, dir } = resolveBaseOpts(options);
+  const { btnH, safeTop, safeArea, ox, oy, faultDelta, scaleFactor, vw, vh, dir } =
+    resolveBaseOpts(options);
   const baseX = 32 + ox;
-  const baseY = 48 + oy;
+  const baseY = Math.max(48, safeTop + 12) + oy;
+  const segH = Math.min(52, Math.max(36, btnH));
+  const rowY = baseY + segH + 24;
 
   const makeScene = (fault: boolean): SceneSpec => ({
     id: fault ? 'hn-03-segmented-fault' : 'hn-03-segmented-clean',
@@ -218,12 +231,13 @@ export function buildHN03SegmentedVsButtons(options: LookalikeOptions = {}): Loo
     viewport: { width: vw, height: vh },
     scaleFactor,
     dir,
+    ...(safeArea ? { safeArea } : {}),
     elements: [
       {
         id: 'view-segmented',
         kind: 'segmented',
         aria: { role: 'tablist', label: 'View Mode' },
-        rect: { x: baseX, y: baseY, width: 240, height: 36 },
+        rect: { x: baseX, y: baseY, width: 240, height: segH },
         surface: { backgroundColor: '#f1f5f9', borderColor: '#cbd5e1', borderRadius: 8, opaque: true },
         segmentedItems: [
           { id: 'seg-list', label: 'List', selected: true },
@@ -235,13 +249,13 @@ export function buildHN03SegmentedVsButtons(options: LookalikeOptions = {}): Loo
       {
         id: 'flush-btn-toolbar',
         kind: 'toolbar',
-        rect: { x: baseX, y: baseY + 60, width: 276, height: 40 },
+        rect: { x: baseX, y: rowY, width: 288, height: btnH + 8 },
         children: [
           {
             id: 'btn-group-1',
             kind: 'button',
             text: 'Undo',
-            rect: { x: baseX, y: baseY + 60, width: 88, height: 36 },
+            rect: { x: baseX, y: rowY, width: 88, height: btnH },
             surface: { backgroundColor: '#ffffff', borderColor: '#cbd5e1', borderRadius: 6, opaque: true },
             expectAtom: true,
           },
@@ -250,10 +264,10 @@ export function buildHN03SegmentedVsButtons(options: LookalikeOptions = {}): Loo
             kind: 'button',
             text: 'Redo',
             rect: {
-              x: baseX + 94,
-              y: baseY + 60 + (fault ? faultDelta : 0),
+              x: baseX + 100,
+              y: rowY + (fault ? faultDelta : 0),
               width: 88,
-              height: fault ? 36 + faultDelta : 36,
+              height: fault ? btnH + faultDelta : btnH,
             },
             surface: { backgroundColor: '#ffffff', borderColor: '#cbd5e1', borderRadius: 6, opaque: true },
             expectAtom: true,
@@ -262,7 +276,7 @@ export function buildHN03SegmentedVsButtons(options: LookalikeOptions = {}): Loo
             id: 'btn-group-3',
             kind: 'button',
             text: 'Share',
-            rect: { x: baseX + 188, y: baseY + 60, width: 88, height: 36 },
+            rect: { x: baseX + 200, y: rowY, width: 88, height: btnH },
             surface: { backgroundColor: '#ffffff', borderColor: '#cbd5e1', borderRadius: 6, opaque: true },
             expectAtom: true,
           },
@@ -292,11 +306,14 @@ export function buildHN03SegmentedVsButtons(options: LookalikeOptions = {}): Loo
  * HN-04: Card top-right corner interior-crossing dismiss button (×) and corner badge.
  */
 export function buildHN04CardCornerDismiss(options: LookalikeOptions = {}): LookalikePair {
-  const { ox, oy, faultDelta, scaleFactor, vw, vh, dir } = resolveBaseOpts(options);
-  const cardX = 32 + ox;
-  const cardY = 40 + oy;
-  const cardW = 320;
-  const cardH = 160;
+  const { platform, isMobile, btnH, safeTop, safeArea, ox, oy, faultDelta, scaleFactor, vw, vh, dir } =
+    resolveBaseOpts(options);
+  const cardW = 340;
+  const cardX = (isMobile ? Math.floor((vw - cardW) / 2) : 32) + ox;
+  const cardY = Math.max(40, safeTop + 12) + oy;
+  const cardH = Math.max(160, btnH + 120);
+  const dismissSize = isMobile ? btnH : 24;
+  const cleanDismissInset = platform === 'web' ? 6 : 20;
 
   const makeScene = (fault: boolean): SceneSpec => ({
     id: fault ? 'hn-04-corner-dismiss-fault' : 'hn-04-corner-dismiss-clean',
@@ -304,6 +321,7 @@ export function buildHN04CardCornerDismiss(options: LookalikeOptions = {}): Look
     viewport: { width: vw, height: vh },
     scaleFactor,
     dir,
+    ...(safeArea ? { safeArea } : {}),
     elements: [
       {
         id: 'notice-card',
@@ -329,22 +347,23 @@ export function buildHN04CardCornerDismiss(options: LookalikeOptions = {}): Look
           {
             id: 'corner-dismiss-btn',
             kind: 'icon-button',
-            aria: { label: 'Dismiss notice' },
+            aria: { label: 'Close notice' },
             cornerDismiss: true,
             rect: {
-              x: fault ? cardX + 188 - faultDelta : cardX + cardW - 36,
-              y: cardY + (fault ? 20 : 12),
-              width: 24,
-              height: 24,
+              // Clean: true top-right corner dismiss on Web (topInset=6, endInset=6), symmetric 20pt inset on native; Fault: directly collides with left text ink of card-title
+              x: fault ? cardX + 24 + Math.min(faultDelta, 12) : cardX + cardW - dismissSize - cleanDismissInset,
+              y: cardY + (fault ? 20 : cleanDismissInset),
+              width: dismissSize,
+              height: dismissSize,
             },
-            surface: { backgroundColor: '#f8fafc', borderRadius: 12, opaque: true },
+            surface: { backgroundColor: '#f8fafc', borderRadius: Math.floor(dismissSize / 2), opaque: true },
             expectAtom: true,
           },
           {
             id: 'card-action-btn',
             kind: 'button',
             text: 'Open Dashboard',
-            rect: { x: cardX + 20, y: cardY + 104, width: 140, height: 36 },
+            rect: { x: cardX + 20, y: cardY + cardH - btnH - 20, width: 148, height: btnH },
             surface: { backgroundColor: '#0f172a', borderRadius: 8, opaque: true },
             typography: { fontSize: 14, fontWeight: 500, color: '#ffffff' },
             expectAtom: true,
@@ -365,7 +384,7 @@ export function buildHN04CardCornerDismiss(options: LookalikeOptions = {}): Look
       targetId: 'corner-dismiss-btn',
       expectedRuleFamily: 'element-overlap',
       signedDeltaPx: -faultDelta,
-      description: 'Moves corner dismiss button into direct overlap with the card heading.',
+      description: 'Moves corner dismiss button directly over card heading text ink.',
     },
     expectedCleanAtomIds: collectExpectedAtomIds(clean),
   };

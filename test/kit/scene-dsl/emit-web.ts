@@ -32,9 +32,14 @@ function buildTypographyStyle(t: SceneTypography | undefined): string {
   return parts.join(';');
 }
 
+function borderOffset(s: SceneSurface | undefined): number {
+  return s?.borderColor ? (s.borderWidth ?? 1) : 0;
+}
+
 function buildSurfaceStyle(s: SceneSurface | undefined, kind: SceneElement['kind']): string {
   if (!s) {
     if (kind === 'ghost-button') return 'background:transparent;border:none';
+    if (kind === 'pill') return 'background:#e2e8f0;border-radius:12px';
     return '';
   }
   const parts: string[] = [];
@@ -51,6 +56,8 @@ function buildSurfaceStyle(s: SceneSurface | undefined, kind: SceneElement['kind
     parts.push(`border-radius:${tr}px ${tr}px ${br}px ${br}px`);
   } else if (s.borderRadius !== undefined) {
     parts.push(`border-radius:${s.borderRadius}px`);
+  } else if (kind === 'pill') {
+    parts.push('border-radius:12px');
   }
   if (s.boxShadow) parts.push(`box-shadow:${s.boxShadow}`);
   if (s.alpha !== undefined) parts.push(`opacity:${s.alpha}`);
@@ -117,8 +124,10 @@ function renderTable(el: SceneElement, style: string): string {
                 ? 'position:sticky;right:0;z-index:1;background:#ffffff;'
                 : '';
           const align = cell.align ?? col?.align ?? 'left';
+          const pillH = cell.pillHeight ?? 24;
+          const offsetCss = cell.pillCenterOffsetX ? `position:relative;left:${cell.pillCenterOffsetX}px;` : '';
           const content = cell.pill
-            ? `<span id="${escapeHtml(cell.id)}" role="status" style="display:inline-flex;align-items:center;justify-content:center;${cell.pillWidth ? `width:${cell.pillWidth}px;` : ''}height:24px;padding:0 10px;border-radius:999px;background:#e0f2fe;color:#0369a1;font-size:12px;">${escapeHtml(cell.text)}</span>`
+            ? `<span id="${escapeHtml(cell.id)}" data-testid="${escapeHtml(cell.id)}" role="status" style="display:inline-flex;align-items:center;justify-content:center;${cell.pillWidth ? `width:${cell.pillWidth}px;` : ''}height:${pillH}px;padding:0 10px;border-radius:999px;background:#e0f2fe;color:#0369a1;font-size:12px;${offsetCss}">${escapeHtml(cell.text)}</span>`
             : escapeHtml(cell.text);
           return `<td style="height:${rowH}px;text-align:${align};padding:0 12px;${stickyStyle}">${content}</td>`;
         })
@@ -171,6 +180,11 @@ function renderElement(
     .filter(Boolean)
     .join(';');
 
+  const childOrigin = {
+    x: el.rect.x + borderOffset(el.surface),
+    y: el.rect.y + borderOffset(el.surface),
+  };
+
   if (el.kind === 'table' && el.table) {
     return renderTable(el, baseStyle);
   }
@@ -179,14 +193,17 @@ function renderElement(
   }
   if (el.kind === 'shadow-host' && el.shadow) {
     const innerHtml = (el.shadow.innerElements ?? [])
-      .map((child) => renderElement(child, { x: el.rect.x, y: el.rect.y }, shadowScripts))
+      .map((child) => renderElement(child, childOrigin, shadowScripts))
       .join('');
-    const shadowMarkup = `<style>${el.shadow.innerCss ?? ''}</style>${innerHtml}<slot></slot>`;
+    const lightChildrenHtml = (el.children ?? [])
+      .map((child) => renderElement(child, childOrigin, shadowScripts))
+      .join('');
+    const shadowMarkup = `<style>*{box-sizing:border-box;margin:0;padding:0}${el.shadow.innerCss ?? ''}</style>${innerHtml}<slot></slot>`;
     shadowScripts.push(
       `(() => { const host = document.getElementById(${JSON.stringify(el.id)}); if (host && !host.shadowRoot) { const sr = host.attachShadow({ mode: 'open' }); sr.innerHTML = ${JSON.stringify(shadowMarkup)}; } })();`,
     );
     const slotText = el.shadow.slotContent ? escapeHtml(el.shadow.slotContent) : '';
-    return `<div ${renderAttrs(el)} style="${baseStyle}">${slotText}</div>`;
+    return `<div ${renderAttrs(el)} style="${baseStyle}">${slotText}${lightChildrenHtml}</div>`;
   }
   if (el.kind === 'segmented' && el.segmentedItems) {
     const role = el.aria?.role ?? 'tablist';
@@ -213,7 +230,7 @@ function renderElement(
   }
 
   const childrenHtml = (el.children ?? [])
-    .map((child) => renderElement(child, { x: el.rect.x, y: el.rect.y }, shadowScripts))
+    .map((child) => renderElement(child, childOrigin, shadowScripts))
     .join('');
 
   const tagMap: Record<SceneElement['kind'], string> = {
@@ -222,7 +239,7 @@ function renderElement(
     nav: 'nav',
     aside: 'aside',
     toolbar: 'div',
-    card: 'section',
+    card: 'article',
     heading: `h${Math.min(6, Math.max(1, el.aria?.level ?? 2))}`,
     text: 'p',
     button: 'button',
@@ -242,12 +259,13 @@ function renderElement(
   };
 
   const tag = tagMap[el.kind];
+  const pillRole = el.kind === 'pill' && !el.aria?.role ? ' role="status"' : '';
   const centerFlex =
     el.kind === 'button' || el.kind === 'icon-button' || el.kind === 'ghost-button' || el.kind === 'pill'
       ? ';display:inline-flex;align-items:center;justify-content:center'
       : '';
   const textHtml = el.text ? escapeHtml(el.text) : '';
-  return `<${tag} ${renderAttrs(el)} style="${baseStyle}${centerFlex}">${textHtml}${childrenHtml}</${tag}>`;
+  return `<${tag} ${renderAttrs(el)}${pillRole} style="${baseStyle}${centerFlex}">${textHtml}${childrenHtml}</${tag}>`;
 }
 
 function renderBackdrop(b: SceneBackdrop): string {
@@ -267,8 +285,11 @@ function renderLayer(layer: SceneLayer, shadowScripts: string[]): string {
   const backdropHtml = layer.backdropOpaque
     ? `<div data-layer-backdrop="${escapeHtml(layer.id)}" style="position:fixed;inset:0;background:${layer.backdropColor ?? 'rgba(15,23,42,0.5)'};z-index:99"></div>`
     : '';
+  const layerBorder = borderOffset(layer.surface);
   const childrenHtml = layer.children
-    .map((child) => renderElement(child, { x: layer.rect.x, y: layer.rect.y }, shadowScripts))
+    .map((child) =>
+      renderElement(child, { x: layer.rect.x + layerBorder, y: layer.rect.y + layerBorder }, shadowScripts),
+    )
     .join('');
   return `${backdropHtml}<div id="${escapeHtml(layer.id)}" role="${role}"${modalAttr} data-layer-kind="${layer.kind}"${layer.anchorId ? ` data-anchor-id="${escapeHtml(layer.anchorId)}"` : ''}${layer.flipDirection ? ` data-flip="${layer.flipDirection}"` : ''} style="position:fixed;left:${layer.rect.x}px;top:${layer.rect.y}px;width:${layer.rect.width}px;height:${layer.rect.height}px;background:${bg};${border}${radius}z-index:100;box-sizing:border-box">${childrenHtml}</div>`;
 }
@@ -295,7 +316,7 @@ export function emitWebHtml(scene: SceneSpec): string {
     '<head>',
     '<meta charset="utf-8" />',
     `<title>${escapeHtml(scene.title)}</title>`,
-    `<style>*{box-sizing:border-box;margin:0;padding:0}html,body{width:${scene.viewport.width}px;height:${scene.viewport.height}px;background:${bg};color:${fg};font-family:system-ui,-apple-system,sans-serif;overflow:hidden;position:relative}</style>`,
+    `<style>*{box-sizing:border-box;margin:0;padding:0}html,body{width:${scene.viewport.width}px;height:${scene.viewport.height}px;background:${bg};color:${fg};font-family:system-ui,-apple-system,sans-serif;overflow:visible;position:relative}</style>`,
     '</head>',
     '<body>',
     backdropsHtml,

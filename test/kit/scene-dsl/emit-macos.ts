@@ -84,8 +84,9 @@ function mapMacRole(el: SceneElement): {
       return { role: 'AXImage', subrole: null, roleCategory: 'image' };
     case 'separator':
       return { role: 'AXSplitter', subrole: null, roleCategory: 'other' };
-    case 'container':
     case 'aside':
+      return { role: 'AXOutline', subrole: null, roleCategory: 'list' };
+    case 'container':
     case 'form':
     case 'shadow-host':
       return { role: 'AXGroup', subrole: null, roleCategory: 'container' };
@@ -138,9 +139,51 @@ function emitMacNode(
   counter.maxDepthReached = Math.max(counter.maxDepthReached, depth);
 
   const children: MacOSAXNodeSnapshot[] = [];
+  for (const shadowChild of el.shadow?.innerElements ?? []) {
+    const built = emitMacNode(shadowChild, el.id, depth + 1, origin, winLocal, nextCtx, counter);
+    if (built) children.push(built);
+  }
   for (const child of el.children ?? []) {
     const built = emitMacNode(child, el.id, depth + 1, origin, winLocal, nextCtx, counter);
     if (built) children.push(built);
+  }
+  if (el.kind === 'table' && el.table) {
+    const headerH = el.table.headerHeight ?? 36;
+    const rowH = el.table.rowHeight ?? 40;
+    el.table.rows.forEach((row, ri) => {
+      const rowY = frameLocalPt.top + headerH + ri * rowH;
+      let curX = frameLocalPt.left;
+      row.forEach((cell, ci) => {
+        const col = el.table!.columns[ci];
+        const colW = col?.width ?? 100;
+        const align = cell.align ?? col?.align ?? 'left';
+        const pillW = Math.max(24, cell.pillWidth ?? colW - 16);
+        const pillH = Math.max(18, Math.min(cell.pillHeight ?? 24, rowH - 8));
+        const baseCellX =
+          align === 'center'
+            ? curX + (colW - pillW) / 2
+            : align === 'right'
+              ? curX + colW - pillW - 8
+              : curX + 8;
+        if (cell.pill || cell.expectAtom) {
+          const synthetic: SceneElement = {
+            id: cell.id,
+            kind: 'pill',
+            text: cell.text,
+            rect: {
+              x: baseCellX + (cell.pillCenterOffsetX ?? 0),
+              y: rowY + (rowH - pillH) / 2,
+              width: pillW,
+              height: pillH,
+            },
+            surface: { backgroundColor: '#e0f2fe', opaque: true },
+          };
+          const built = emitMacNode(synthetic, el.id, depth + 1, origin, winLocal, nextCtx, counter);
+          if (built) children.push(built);
+        }
+        curX += colW;
+      });
+    });
   }
 
   const isClippedByWindow =

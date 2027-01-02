@@ -51,8 +51,8 @@ export interface ControlPillSynthOptions {
  * parametric glyphs and returns both lossless PNG bytes and analytical Ground-Truth.
  */
 export function renderControlPillPng(options: ControlPillSynthOptions): SynthRenderOutput {
-  const canvasWidth = options.canvasWidth ?? 200;
-  const canvasHeight = options.canvasHeight ?? 80;
+  const canvasWidth = options.canvasWidth ?? 240;
+  const canvasHeight = options.canvasHeight ?? 200;
   const boxWidth = options.boxWidth ?? 120;
   const boxHeight = options.boxHeight ?? 36;
   const boxX = options.boxX ?? Math.floor((canvasWidth - boxWidth) / 2);

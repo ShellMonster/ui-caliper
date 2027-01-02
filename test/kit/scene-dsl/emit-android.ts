@@ -149,9 +149,13 @@ function emitElementXml(
   }
 
   const childLines: string[] = [];
-  (el.children ?? []).forEach((child, ci) => {
-    childLines.push(emitElementXml(child, density, pkg, ci, `${indent}  `));
-  });
+  let childOrder = 0;
+  for (const shadowChild of el.shadow?.innerElements ?? []) {
+    childLines.push(emitElementXml(shadowChild, density, pkg, childOrder++, `${indent}  `));
+  }
+  for (const child of el.children ?? []) {
+    childLines.push(emitElementXml(child, density, pkg, childOrder++, `${indent}  `));
+  }
 
   if (el.kind === 'table' && el.table) {
     const headerH = el.table.headerHeight ?? 36;
@@ -161,12 +165,24 @@ function emitElementXml(
       let curX = frameRect.x;
       const rowChildren: string[] = [];
       row.forEach((cell, ci) => {
-        const colW = el.table!.columns[ci]?.width ?? 100;
+        const col = el.table!.columns[ci];
+        const colW = col?.width ?? 100;
+        const align = cell.align ?? col?.align ?? 'left';
+        const pillW = Math.max(24, cell.pillWidth ?? colW - 16);
+        const pillH = cell.pill
+          ? Math.max(18, Math.min(cell.pillHeight ?? 28, rowH - 8))
+          : 15;
+        const baseCellX =
+          align === 'center'
+            ? curX + (colW - pillW) / 2
+            : align === 'right'
+              ? curX + colW - pillW - 8
+              : curX + 8;
         const cellRect: RectInput = {
-          x: curX + 8,
-          y: rowY + 8,
-          width: Math.max(24, cell.pillWidth ?? colW - 16),
-          height: Math.max(18, Math.min(28, rowH - 12)),
+          x: baseCellX + (cell.pillCenterOffsetX ?? 0),
+          y: rowY + (rowH - pillH) / 2,
+          width: pillW,
+          height: pillH,
         };
         const cellAttrs: Record<string, string> = {
           index: String(ci),

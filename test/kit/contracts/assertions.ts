@@ -20,24 +20,51 @@ interface MatchableEntity {
   readonly subKind?: VisualAtom['subKind'];
 }
 
+function escapeRegExp(literal: string): string {
+  return literal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function matchStringOrRegex(actual: string | undefined, expected: string | RegExp): boolean {
   if (actual === undefined) return false;
   if (typeof expected === 'string') {
-    return actual === expected || actual.includes(expected);
+    return actual === expected;
   }
   return expected.test(actual);
 }
 
+function matchesSelectorToken(selector: string, token: string): boolean {
+  if (selector === token) return true;
+  const escaped = escapeRegExp(token);
+  // Exact `#id` token boundary (blocks prefix collisions like `#cal-day-1` vs `#cal-day-10`)
+  const idBoundaryRe = new RegExp(`#${escaped}(?=$|[^a-zA-Z0-9_-])`);
+  if (idBoundaryRe.test(selector)) return true;
+  // Android normalized resource-id (`pkg:id/foo_bar`, `#title_foo_bar`, `#foo_bar`)
+  const normalized = token.replace(/[^a-zA-Z0-9_]/g, '_');
+  const normEscaped = escapeRegExp(normalized);
+  const androidBoundaryRe = new RegExp(`(?:#|/|#title_)${normEscaped}(?=$|[^a-zA-Z0-9_-])`);
+  if (androidBoundaryRe.test(selector)) return true;
+  // iOS pill name normalization (`pill-<id>`)
+  const iosPillBoundaryRe = new RegExp(`#pill-${escaped}(?=$|[^a-zA-Z0-9_-])`);
+  return iosPillBoundaryRe.test(selector);
+}
+
 function matchesAtom(entity: MatchableEntity, matcher: AtomMatcher): boolean {
   if (typeof matcher === 'string') {
-    return (
-      entity.id === matcher ||
-      entity.testId === matcher ||
-      entity.selector === matcher ||
-      entity.selector.endsWith(`#${matcher}`) ||
-      entity.selector.includes(`#${matcher}`) ||
-      entity.label.includes(matcher)
-    );
+    if (entity.id === matcher || entity.testId === matcher || entity.selector === matcher) {
+      return true;
+    }
+    if (entity.testId !== undefined) {
+      const norm = matcher.replace(/[^a-zA-Z0-9_]/g, '_');
+      if (
+        entity.testId === `pill-${matcher}` ||
+        entity.testId.endsWith(`:id/${norm}`) ||
+        entity.testId.endsWith(`:id/title_${norm}`)
+      ) {
+        return true;
+      }
+    }
+    if (matchesSelectorToken(entity.selector, matcher)) return true;
+    return entity.label === matcher;
   }
   if (matcher instanceof RegExp) {
     return (
@@ -85,7 +112,10 @@ function checkFindingMatch(finding: LayoutFinding, spec: FindingContractItem): s
     return `severity mismatch (got ${finding.severity}, expected ${spec.severity})`;
   }
   const tol = spec.tolerance ?? 0.5;
-  if (Math.abs(spec.signedDelta) > tol && Math.sign(finding.deltaPx) !== Math.sign(spec.signedDelta)) {
+  if (
+    spec.signedDelta !== 0 &&
+    (finding.deltaPx === 0 || Math.sign(finding.deltaPx) !== Math.sign(spec.signedDelta))
+  ) {
     return `signedDelta sign mismatch (got ${finding.deltaPx}, expected ${spec.signedDelta} ± ${tol})`;
   }
   if (Math.abs(finding.deltaPx - spec.signedDelta) > tol) {

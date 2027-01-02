@@ -109,9 +109,16 @@ function mapLayerType(kind: SceneLayer['kind']): string {
   }
 }
 
-function emitElementNode(el: SceneElement): IosEmittedNode {
+function emitElementNode(el: SceneElement, inHeader = false): IosEmittedNode {
   const frameRect = el.hitRect ?? el.rect;
-  const children: IosEmittedNode[] = (el.children ?? []).map(emitElementNode);
+  const nextInHeader = inHeader || el.kind === 'header' || el.kind === 'toolbar';
+  const children: IosEmittedNode[] = [];
+  for (const shadowChild of el.shadow?.innerElements ?? []) {
+    children.push(emitElementNode(shadowChild, nextInHeader));
+  }
+  for (const child of el.children ?? []) {
+    children.push(emitElementNode(child, nextInHeader));
+  }
 
   if (el.kind === 'card' && children.length < 2) {
     // iOS parser requires Cell/Group to have >= 2 children to classify as card
@@ -171,25 +178,36 @@ function emitElementNode(el: SceneElement): IosEmittedNode {
       const cellNodes: IosEmittedNode[] = [];
       let curX = frameRect.x;
       row.forEach((cell, ci) => {
-        const colW = el.table!.columns[ci]?.width ?? 100;
+        const col = el.table!.columns[ci];
+        const colW = col?.width ?? 100;
+        const align = cell.align ?? col?.align ?? 'left';
+        const pillW = Math.max(24, cell.pillWidth ?? colW - 16);
+        const pillH = Math.max(16, Math.min(cell.pillHeight ?? 24, rowH - 8));
+        const baseCellX =
+          align === 'center'
+            ? curX + (colW - pillW) / 2
+            : align === 'right'
+              ? curX + colW - pillW - 8
+              : curX + 8;
+        const cellX = baseCellX + (cell.pillCenterOffsetX ?? 0);
         cellNodes.push({
           type: 'XCUIElementTypeStaticText',
-          name: cell.pill ? `pill-${cell.id}` : cell.id,
+          name: cell.pill && !/(pill|chip|tag|badge)/i.test(cell.id) ? `pill-${cell.id}` : cell.id,
           label: cell.text,
           isVisible: true,
           isEnabled: true,
           frame: toIosFrame({
-            x: curX + 8,
-            y: rowY + 8,
-            width: Math.max(24, cell.pillWidth ?? colW - 16),
-            height: Math.max(16, Math.min(24, rowH - 16)),
+            x: cellX,
+            y: rowY + (rowH - pillH) / 2,
+            width: pillW,
+            height: pillH,
           }),
           children: [],
         });
         curX += colW;
       });
       children.push({
-        type: 'XCUIElementTypeCell',
+        type: 'XCUIElementTypeOther',
         name: `${el.id}-row-${ri}`,
         isVisible: true,
         isEnabled: true,
@@ -203,7 +221,7 @@ function emitElementNode(el: SceneElement): IosEmittedNode {
   const name = el.kind === 'pill' && !/(pill|chip|tag|badge)/i.test(el.id) ? `pill-${el.id}` : el.id;
   const typ = el.typography;
 
-  return {
+  const built: IosEmittedNode = {
     type: mapElementType(el),
     name,
     ...(label ? { label } : {}),
@@ -236,6 +254,19 @@ function emitElementNode(el: SceneElement): IosEmittedNode {
       : {}),
     children,
   };
+
+  // iOS parser requires StaticText headings to sit inside a NavigationBar/Toolbar header context.
+  if (el.kind === 'heading' && !inHeader) {
+    return {
+      type: 'XCUIElementTypeToolbar',
+      name: `${el.id}-hdr`,
+      isVisible: built.isVisible,
+      isEnabled: built.isEnabled,
+      frame: built.frame,
+      children: [built],
+    };
+  }
+  return built;
 }
 
 function emitLayerNode(layer: SceneLayer): IosEmittedNode {
@@ -248,7 +279,7 @@ function emitLayerNode(layer: SceneLayer): IosEmittedNode {
     isOpaque: true,
     ...(layer.surface?.backgroundColor ? { backgroundColor: layer.surface.backgroundColor } : {}),
     frame: toIosFrame(layer.rect),
-    children: layer.children.map(emitElementNode),
+    children: layer.children.map((child) => emitElementNode(child, false)),
   };
 }
 

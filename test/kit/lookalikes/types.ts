@@ -75,16 +75,25 @@ export type LookalikeFactory = (options?: LookalikeOptions) => LookalikePair;
 
 export function resolveBaseOpts(options: LookalikeOptions = {}) {
   const platform: ScenePlatform = options.platform ?? 'web';
+  const isMobile = platform === 'ios' || platform === 'android';
   const defaultScale =
     platform === 'android' ? 2.625 : platform === 'ios' ? 3 : platform === 'macos' ? 2 : 1;
+  const btnH = platform === 'android' ? 48 : platform === 'ios' ? 44 : 36;
+  const pillH = platform === 'android' ? 48 : platform === 'ios' ? 44 : 26;
+  const safeTop = isMobile ? 56 : 0;
   return {
     platform,
+    isMobile,
+    btnH,
+    pillH,
+    safeTop,
+    safeArea: isMobile ? ({ top: 44 } as const) : undefined,
     ox: options.offsetX ?? 0,
     oy: options.offsetY ?? 0,
     faultDelta: options.faultDeltaPx ?? 6,
     scaleFactor: options.scaleFactor ?? defaultScale,
-    vw: options.viewportWidth ?? (platform === 'ios' || platform === 'android' ? 390 : 1280),
-    vh: options.viewportHeight ?? (platform === 'ios' || platform === 'android' ? 844 : 800),
+    vw: options.viewportWidth ?? (isMobile ? 412 : 1280),
+    vh: options.viewportHeight ?? (isMobile ? 915 : 840),
     dir: options.dir ?? 'ltr',
   };
 }
