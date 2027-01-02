@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hierarchy rotation="0">
+  <node class="android.widget.FrameLayout" package="com.acme.commerce" bounds="[0,0][780,1688]">
+    <node class="androidx.appcompat.widget.Toolbar" resource-id="com.acme.commerce:id/top_bar" bounds="[0,48][780,160]">
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/nav_back" text="Back" clickable="true" bounds="[32,56][160,152]"/>
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/nav_more" text="More" clickable="true" bounds="[620,56][748,152]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.commerce:id/order_container_0" bounds="[32,200][748,296]">
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/order_row_0" text="Order #4100" clickable="true" bounds="[32,200][748,296]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.commerce:id/order_container_1" bounds="[32,324][748,420]">
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/order_row_1" text="Order #4101" clickable="true" bounds="[32,324][748,420]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.commerce:id/order_container_2" bounds="[32,448][748,544]">
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/order_row_2" text="Order #4102" clickable="true" bounds="[32,448][748,544]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.commerce:id/order_container_3" bounds="[32,572][748,668]">
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/order_row_3" text="Order #4103" clickable="true" bounds="[32,572][748,668]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.commerce:id/order_container_4" bounds="[32,696][748,792]">
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/order_row_4" text="Order #4104" clickable="true" bounds="[32,696][748,792]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.commerce:id/order_container_5" bounds="[32,820][748,916]">
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/order_row_5" text="Order #4105" clickable="true" bounds="[32,820][748,916]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.commerce:id/order_container_6" bounds="[32,944][748,1040]">
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/order_row_6" text="Order #4106" clickable="true" bounds="[32,944][748,1040]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.commerce:id/order_container_7" bounds="[32,1068][748,1164]">
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/order_row_7" text="Order #4107" clickable="true" bounds="[32,1068][748,1164]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.commerce:id/order_container_8" bounds="[32,1192][748,1288]">
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/order_row_8" text="Order #4108" clickable="true" bounds="[32,1192][748,1288]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.commerce:id/order_container_9" bounds="[32,1316][748,1412]">
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/order_row_9" text="Order #4109" clickable="true" bounds="[32,1316][748,1412]"/>
+    </node>
+    <node class="com.google.android.material.bottomnavigation.BottomNavigationView" resource-id="com.acme.commerce:id/bottom_nav" bounds="[0,1544][780,1656]">
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/tab_home" text="Home" clickable="true" bounds="[32,1552][192,1648]"/>
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/tab_orders" text="Orders" clickable="true" bounds="[310,1552][470,1648]"/>
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/tab_acct" text="Account" clickable="true" bounds="[588,1552][748,1648]"/>
+    </node>
+  </node>
+  <node class="android.widget.PopupWindow$PopupDecorView" resource-id="com.acme.commerce:id/overflow_popup" package="com.acme.commerce" bounds="[392,168][748,616]">
+    <node class="android.widget.DropDownListView" resource-id="com.acme.commerce:id/overflow_list" bounds="[392,168][748,616]">
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/menu_export" text="Export CSV" clickable="true" bounds="[408,184][732,280]"/>
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/menu_print" text="Print Label" clickable="true" bounds="[408,296][732,392]"/>
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/menu_filter" text="Filter Paid" clickable="true" bounds="[408,408][732,504]"/>
+      <node class="android.widget.Button" resource-id="com.acme.commerce:id/menu_archive" text="Archive" clickable="true" bounds="[408,520][732,616]"/>
+    </node>
+  </node>
+</hierarchy>
