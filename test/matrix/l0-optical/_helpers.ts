@@ -10,21 +10,12 @@ import type { RailGridAnalysis } from '../../../src/core/types/analysis.js';
 import type { VisualAtom } from '../../../src/core/types/atom.js';
 import type { BoxRect } from '../../../src/core/types/bounds.js';
 import type { ExtractedPageContext } from '../../../src/core/types/observation.js';
+import { buildMacOSCapturePayload, makeMacOSAXNode } from '../../kit/native-builders/index.js';
+import { makeAtom } from '../../kit/primitives/atom.js';
+import { box } from '../../kit/primitives/rect.js';
 
 export type RgbTuple = readonly [number, number, number];
-
-export function box(left: number, top: number, width: number, height: number): BoxRect {
-  return {
-    left,
-    top,
-    right: left + width,
-    bottom: top + height,
-    width,
-    height,
-    midX: left + width / 2,
-    midY: top + height / 2,
-  };
-}
+export { box };
 
 /**
  * Independent W3C WCAG 2.1 relative luminance & contrast ratio calculation
@@ -266,23 +257,17 @@ export function makeControlAtom(
   rect: BoxRect,
   overrides: Partial<VisualAtom> = {},
 ): VisualAtom {
-  return {
+  return makeAtom({
     id,
-    kind: 'control',
-    subKind: 'button',
-    tag: 'button',
+    rect,
     label: `button "${overrides.text ?? id}"`,
     text: overrides.text ?? id,
-    selector: `#${id}`,
-    regionId: 'main',
-    ancestorAtomIds: [],
     hasDistinctSurface: true,
     isPillCandidate: true,
     fontSizePx: 14,
     fontWeight: 500,
-    rect,
     ...overrides,
-  };
+  });
 }
 
 export function makeCardAtom(
@@ -290,19 +275,15 @@ export function makeCardAtom(
   rect: BoxRect,
   overrides: Partial<VisualAtom> = {},
 ): VisualAtom {
-  return {
+  return makeAtom({
     id,
+    rect,
     kind: 'card',
     subKind: 'card',
     tag: 'section',
-    label: `card "${id}"`,
-    selector: `#${id}`,
-    regionId: 'main',
-    ancestorAtomIds: [],
     hasDistinctSurface: true,
-    rect,
     ...overrides,
-  };
+  });
 }
 
 export function expectOpticalEvaluated(analysis: RailGridAnalysis, minEvaluated = 1): void {
@@ -358,41 +339,7 @@ export function unwrapMacSnapshot(result: MacOSAdaptResult): MacOSCaptureSnapsho
   return result.snapshot;
 }
 
-export function makeMacNode(
-  id: string,
-  role: string,
-  roleCategory: MacOSAXNodeSnapshot['roleCategory'],
-  frame: BoxRect,
-  overrides: Partial<MacOSAXNodeSnapshot> = {},
-): MacOSAXNodeSnapshot {
-  return {
-    id,
-    parentId: overrides.parentId ?? 'ax-win',
-    depth: overrides.depth ?? 1,
-    role,
-    subrole: overrides.subrole ?? null,
-    roleCategory,
-    title: overrides.title ?? null,
-    label: overrides.label ?? null,
-    value: overrides.value ?? null,
-    valueRedacted: overrides.valueRedacted ?? false,
-    identifier: overrides.identifier ?? id,
-    enabled: overrides.enabled ?? true,
-    focused: overrides.focused ?? false,
-    selected: overrides.selected ?? false,
-    inTitlebar: overrides.inTitlebar ?? false,
-    inToolbar: overrides.inToolbar ?? false,
-    inNavigation: overrides.inNavigation ?? false,
-    frameGlobalPt: frame,
-    frameLocalPt: frame,
-    clippedLocalPt: overrides.clippedLocalPt ?? frame,
-    isClippedByWindow: overrides.isClippedByWindow ?? false,
-    ...(overrides.isOpaque !== undefined ? { isOpaque: overrides.isOpaque } : {}),
-    ...(overrides.visualFrameLocalPt ? { visualFrameLocalPt: overrides.visualFrameLocalPt } : {}),
-    ...(overrides.typography ? { typography: overrides.typography } : {}),
-    children: overrides.children ?? [],
-  };
-}
+export const makeMacNode = makeMacOSAXNode;
 
 export function wrapMacCapture(
   width: number,
@@ -400,91 +347,17 @@ export function wrapMacCapture(
   scaleFactor: number,
   children: readonly MacOSAXNodeSnapshot[],
 ): MacOSCaptureResponse {
-  const winBox = box(0, 0, width, height);
-  const phys = { width: Math.round(width * scaleFactor), height: Math.round(height * scaleFactor) };
-  return {
-    schemaVersion: '1.0.0',
-    platform: 'macos',
-    unit: 'pt',
-    status: 'ok',
-    capturedAt: '2026-06-01T00:00:00.000Z',
-    request: {
-      pid: 4200,
-      bundleId: 'com.matrix.demo',
-      windowId: 101,
-      windowTitle: null,
-      geometryOnly: false,
-      screenshotOutPath: null,
-      maxDepth: 24,
-      maxNodes: 2000,
-      timeoutMs: 10_000,
-      redactInputValues: true,
-    },
-    permissions: { accessibility: true, screenRecording: true },
-    display: {
-      displayId: 1,
-      boundsGlobalPt: winBox,
-      visibleBoundsGlobalPt: winBox,
-      backingScaleFactor: scaleFactor,
-      isMain: true,
-      physicalSizePx: phys,
-    },
-    displays: [],
-    window: {
-      windowId: 101,
-      pid: 4200,
-      bundleId: 'com.matrix.demo',
-      appName: 'MatrixApp',
-      title: 'Matrix Window',
-      role: 'AXWindow',
-      subrole: 'AXStandardWindow',
-      isMain: true,
-      isFocused: true,
-      frameGlobalPt: winBox,
-      frameLocalPt: winBox,
-      visibleFrameGlobalPt: winBox,
-      visibleFrameLocalPt: winBox,
-      isClippedByDisplay: false,
-      contentRectLocalPt: winBox,
-      titlebarHeightPt: 0,
-      toolbarHeightPt: 0,
-      coordinateSpace: {
-        globalOriginPt: { x: 0, y: 0 },
-        localOriginPt: { x: 0, y: 0 },
-        globalYAxis: 'down',
-        scaleFactor,
-      },
-    },
-    screenshot: {
-      status: 'captured',
-      filePath: null,
-      format: 'png',
-      physicalSizePx: phys,
-      logicalSizePt: { width, height },
-      contentRectLocalPt: winBox,
-      scaleFactor,
-      failureReason: null,
-    },
-    root: makeMacNode('ax-win', 'AXWindow', 'window', winBox, {
-      parentId: null,
-      depth: 0,
-      title: 'Matrix Window',
-      children,
-    }),
-    stats: {
-      nodesVisited: 1 + children.length,
-      nodesEmitted: 1 + children.length,
-      prunedHiddenCount: 0,
-      prunedOffscreenCount: 0,
-      prunedDepthCount: 0,
-      prunedNodeCapCount: 0,
-      redactedValueCount: 0,
-      maxDepthReached: 4,
-      truncated: false,
-      truncationReason: null,
-      elapsedMs: 1,
-    },
-    warnings: [],
-    error: null,
-  };
+  return buildMacOSCapturePayload({
+    width,
+    height,
+    scaleFactor,
+    origin: { x: 0, y: 0 },
+    screenshotStatus: 'captured',
+    pid: 4200,
+    bundleId: 'com.matrix.demo',
+    windowId: 101,
+    appName: 'MatrixApp',
+    title: 'Matrix Window',
+    children,
+  });
 }

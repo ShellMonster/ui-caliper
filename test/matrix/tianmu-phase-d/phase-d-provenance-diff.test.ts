@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   analyzeAtomsAndOptical,
   diffScanFindings,
-  UI_CALIPER_VERSION,
 } from '../../../src/index.js';
 import type { VisualAtom } from '../../../src/core/types/atom.js';
 import type { ProbeVerdict } from '../../../src/core/types/l0/extensions.js';
@@ -12,10 +11,9 @@ import type { ExtractedPageContext } from '../../../src/core/types/observation.j
 import type { ScanView, ViewProvenance } from '../../../src/core/types/scan.js';
 import { finalizePlanProvenance } from '../../../src/adapters/web/scan/persist.js';
 import { evaluateV2PlanComparability } from '../../../src/report/diff-core.js';
-
-function makeBox(left: number, top: number, width: number, height: number) {
-  return { left, top, right: left + width, bottom: top + height, width, height, midX: left + width / 2, midY: top + height / 2 };
-}
+import { makeAtom as makePrimitiveAtom } from '../../kit/primitives/atom.js';
+import { makeProvenance as makePrimitiveProvenance } from '../../kit/primitives/provenance.js';
+import { box as makeBox } from '../../kit/primitives/rect.js';
 
 function makeAtom(
   id: string,
@@ -25,18 +23,7 @@ function makeAtom(
   top: number,
   overrides: Partial<VisualAtom> = {},
 ): VisualAtom {
-  return {
-    id,
-    kind: 'control',
-    subKind: 'button',
-    tag: 'button',
-    selector,
-    label,
-    rect: makeBox(left, top, 120, 32),
-    regionId: 'main',
-    ancestorAtomIds: [],
-    ...overrides,
-  };
+  return makePrimitiveAtom({ id, rect: makeBox(left, top, 120, 32), selector, label, ...overrides });
 }
 
 function makeDecision(atom: VisualAtom): AtomDecision {
@@ -67,33 +54,28 @@ function makeProvenance(params: {
 }): ViewProvenance {
   const scheme = params.scheme ?? 'light';
   const fold = params.fold ?? 0;
-  return {
-    reportSchemaVersion: 2,
-    detectorVersion: UI_CALIPER_VERSION,
-    configurationKey: 'cfg-phase-d',
-    urlFingerprint: `fp:${params.url}`,
-    sessionFingerprint: 'sess:phase-d',
-    planKey: `web:1440x900:1440x900:${scheme}:f1`,
-    planned: params.planned,
-    ordinal: params.ordinal,
-    complete: params.complete ?? true,
-    key: {
+  return makePrimitiveProvenance(
+    {
+      configurationKey: 'cfg-phase-d',
+      urlFingerprint: `fp:${params.url}`,
+      sessionFingerprint: 'sess:phase-d',
+      planKey: `web:1440x900:1440x900:${scheme}:f1`,
+      planned: params.planned,
+      ordinal: params.ordinal,
+      complete: params.complete ?? true,
+    },
+    {
       ordinal: params.ordinal,
       requested: params.url,
       effective: params.url,
-      platform: 'web',
       profile: '1440x900',
       width: 1440,
       height: 900,
       scheme,
-      motion: 'no-preference',
-      step: 0,
       fold,
-      scrollX: 0,
       scrollY: fold * 700,
-      layerPath: ['base'],
     },
-  };
+  );
 }
 
 function makeView(params: {

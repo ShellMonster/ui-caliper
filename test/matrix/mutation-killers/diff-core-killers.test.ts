@@ -18,33 +18,12 @@ import type { VisualAtom } from '../../../src/core/types/atom.js';
 import type { LayoutFinding } from '../../../src/core/types/l0/finding.js';
 import type { AtomDecision } from '../../../src/core/types/l0/rail.js';
 import type { ScanView, ViewProvenance } from '../../../src/core/types/scan.js';
-
-function makeRect(left: number, top: number, width: number, height: number) {
-  return {
-    left,
-    top,
-    right: left + width,
-    bottom: top + height,
-    width,
-    height,
-    midX: left + width / 2,
-    midY: top + height / 2,
-  };
-}
+import { makeAtom as makePrimitiveAtom } from '../../kit/primitives/atom.js';
+import { makeProvenance as makePrimitiveProvenance } from '../../kit/primitives/provenance.js';
+import { box as makeRect } from '../../kit/primitives/rect.js';
 
 function makeAtom(id: string, selector: string, label: string, overrides: Partial<VisualAtom> = {}): VisualAtom {
-  return {
-    id,
-    kind: 'control',
-    subKind: 'button',
-    tag: 'button',
-    selector,
-    label,
-    rect: makeRect(20, 20, 100, 36),
-    regionId: 'main',
-    ancestorAtomIds: [],
-    ...overrides,
-  };
+  return makePrimitiveAtom({ id, rect: makeRect(20, 20, 100, 36), selector, label, ...overrides });
 }
 
 function makeDecision(atom: VisualAtom): AtomDecision {
@@ -66,44 +45,25 @@ function makeDecision(atom: VisualAtom): AtomDecision {
 }
 
 function makeProvenance(overrides: Partial<ViewProvenance> = {}, keyOverrides: Partial<ViewProvenance['key']> = {}): ViewProvenance {
-  return {
-    reportSchemaVersion: 2,
-    complete: true,
-    ordinal: 0,
-    planned: 1,
-    configurationKey: 'cfg-1',
-    detectorVersion: '0.10.0',
-    planKey: 'plan-1',
-    urlFingerprint: 'fp-1',
-    sessionFingerprint: 'sess-1',
-    effectiveConfig: {
-      extendedChecks: false,
-      advisories: 'off',
-      checkPillOptical: true,
-      guidelines: 'off',
-      exploreLayers: false,
-      colorScheme: 'light',
-      folds: 1,
+  return makePrimitiveProvenance(
+    {
+      configurationKey: 'cfg-1',
+      planKey: 'plan-1',
+      urlFingerprint: 'fp-1',
+      sessionFingerprint: 'sess-1',
+      effectiveConfig: {
+        extendedChecks: false,
+        advisories: 'off',
+        checkPillOptical: true,
+        guidelines: 'off',
+        exploreLayers: false,
+        colorScheme: 'light',
+        folds: 1,
+      },
+      ...overrides,
     },
-    key: {
-      ordinal: 0,
-      requested: 'https://example.test/app',
-      effective: 'https://example.test/app',
-      platform: 'web',
-      profile: 'desktop',
-      width: 1280,
-      height: 800,
-      scheme: 'light',
-      motion: 'no-preference',
-      step: 0,
-      fold: 0,
-      scrollX: 0,
-      scrollY: 0,
-      layerPath: ['base'],
-      ...keyOverrides,
-    },
-    ...overrides,
-  };
+    keyOverrides,
+  );
 }
 
 function makeView(overrides: Partial<ScanView> = {}): ScanView {

@@ -105,6 +105,10 @@ export function buildHN06StickyTableVariablePills(options: LookalikeOptions = {}
     faultMeta: {
       targetId: 'status-pill-1',
       expectedRuleFamily: 'center-rail-drift',
+      expectedFaultRules: ['x-rail-left-drift', 'x-rail-right-drift'],
+      expectedFaultAxes: ['x'],
+      expectedFaultSubjectIds: ['status-pill-1'],
+      expectedFaultAnchorIds: ['status-pill-2', 'status-pill-3'],
       signedDeltaPx: faultDelta * 3,
       description: 'Shifts row 1 status pill away from the column midX centerline.',
     },
@@ -116,7 +120,7 @@ export function buildHN06StickyTableVariablePills(options: LookalikeOptions = {}
  * HN-07: Adaptive-height side-by-side cards & Bento masonry grid.
  */
 export function buildHN07BentoMasonryCards(options: LookalikeOptions = {}): LookalikePair {
-  const { isMobile, btnH, safeTop, safeArea, ox, oy, faultDelta, scaleFactor, vw, vh, dir } =
+  const { platform, isMobile, btnH, safeTop, safeArea, ox, oy, faultDelta, scaleFactor, vw, vh, dir } =
     resolveBaseOpts(options);
   const colW = 172;
   const gap = 16;
@@ -216,6 +220,10 @@ export function buildHN07BentoMasonryCards(options: LookalikeOptions = {}): Look
     faultMeta: {
       targetId: 'bento-card-3',
       expectedRuleFamily: 'rail-and-sibling-gap',
+      expectedFaultRules: ['x-rail-left-drift', 'x-rail-right-drift'],
+      expectedFaultAxes: ['x'],
+      expectedFaultSubjectIds: platform === 'android' ? ['bento-card-2'] : ['bento-card-3'],
+      expectedFaultAnchorIds: platform === 'android' ? ['bento-card-3'] : ['bento-card-2'],
       signedDeltaPx: faultDelta,
       description: 'Drifts lower right Bento card off column X-rail and breaks vertical gap rhythm.',
     },
@@ -312,6 +320,10 @@ export function buildHN08RightToolbarAndModalFooter(options: LookalikeOptions = 
     faultMeta: {
       targetId: 'footer-save',
       expectedRuleFamily: 'baseline-alignment',
+      expectedFaultRules: ['y-rail-row-misalign'],
+      expectedFaultAxes: ['y'],
+      expectedFaultSubjectIds: ['footer-save'],
+      expectedFaultAnchorIds: ['footer-cancel'],
       signedDeltaPx: faultDelta,
       description: 'Offsets primary Save Changes button off shared modal footer baseline.',
     },
@@ -390,8 +402,12 @@ export function buildHN13VirtualListPool(options: LookalikeOptions = {}): Lookal
     faultMeta: {
       targetId: 'vlist-item-4',
       expectedRuleFamily: 'sibling-gap-inconsistent',
+      expectedFaultRules: ['element-overlap'],
+      expectedFaultAxes: ['spacing'],
+      expectedFaultSubjectIds: ['vlist-item-5'],
+      expectedFaultAnchorIds: ['vlist-item-4'],
       signedDeltaPx: faultDelta,
-      description: 'Breaks vertical spacing and row height on recycled virtual list item #4.',
+      description: 'Breaks vertical spacing and row height on recycled virtual list item #4, colliding with item #5.',
     },
     expectedCleanAtomIds: collectExpectedAtomIds(clean),
   };

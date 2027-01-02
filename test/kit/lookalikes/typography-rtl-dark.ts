@@ -104,6 +104,10 @@ export function buildHN09MultiScriptTypography(options: LookalikeOptions = {}): 
     faultMeta: {
       targetId: 'btn-currency',
       expectedRuleFamily: 'typography-hierarchy-and-baseline',
+      expectedFaultRules: ['y-rail-row-misalign'],
+      expectedFaultAxes: ['y'],
+      expectedFaultSubjectIds: ['btn-currency'],
+      expectedFaultAnchorIds: ['btn-rtl'],
       signedDeltaPx: faultDelta,
       description: 'Inverts H1/H2 font size hierarchy and drifts peer currency button font size & Y-rail.',
     },
@@ -237,6 +241,10 @@ export function buildHN14DarkCanvasWidgets(options: LookalikeOptions = {}): Look
     faultMeta: {
       targetId: 'dark-glare-panel',
       expectedRuleFamily: 'dark-surface-glare-and-overlap',
+      expectedFaultRules: ['element-overlap'],
+      expectedFaultAxes: ['spacing'],
+      expectedFaultSubjectIds: ['dark-glare-panel'],
+      expectedFaultAnchorIds: ['dark-sparkline-card'],
       signedDeltaPx: faultDelta,
       description: 'Expands harsh unrounded white glare block into direct overlap with sparkline card on dark canvas.',
     },
@@ -249,7 +257,7 @@ export function buildHN14DarkCanvasWidgets(options: LookalikeOptions = {}): Look
  * 2.625x density / macOS negative secondary display coordinates.
  */
 export function buildHN15NativeHitSlopAndNegDisplay(options: LookalikeOptions = {}): LookalikePair {
-  const { platform, safeTop, ox, oy, faultDelta, scaleFactor, vw, vh, dir } = resolveBaseOpts({
+  const { platform, isMobile, safeTop, ox, oy, faultDelta, scaleFactor, vw, vh, dir } = resolveBaseOpts({
     scaleFactor: options.scaleFactor ?? 2.625,
     ...options,
   });
@@ -320,8 +328,12 @@ export function buildHN15NativeHitSlopAndNegDisplay(options: LookalikeOptions = 
     faultMeta: {
       targetId: 'hitslop-pill-1',
       expectedRuleFamily: 'touch-target-too-small',
+      expectedFaultRules: isMobile ? ['touch-target-too-small'] : ['row-height-inconsistent'],
+      expectedFaultAxes: ['size'],
+      expectedFaultSubjectIds: isMobile ? ['hitslop-pill-1'] : ['hitslop-pill-2'],
+      expectedFaultAnchorIds: ['hitslop-pill-1'],
       signedDeltaPx: faultHitSize - cleanHitH,
-      description: 'Shrinks hitRect to 30x30 (extracted on all platforms, fails mobile touch-target floor) and drifts sibling Y-rail.',
+      description: 'Shrinks hitRect to 36pt (fails mobile touch-target floor; triggers row-height-inconsistent on desktop) and drifts sibling Y-rail.',
     },
     expectedCleanAtomIds: collectExpectedAtomIds(clean),
   };
@@ -398,6 +410,10 @@ export function buildHN16EditorialAndBrandProof(options: LookalikeOptions = {}):
     faultMeta: {
       targetId: 'editorial-cta',
       expectedRuleFamily: 'element-overlap',
+      expectedFaultRules: ['element-overlap'],
+      expectedFaultAxes: ['spacing'],
+      expectedFaultSubjectIds: ['editorial-cta'],
+      expectedFaultAnchorIds: ['editorial-headline'],
       signedDeltaPx: faultDelta,
       description: 'Pulls editorial CTA upward into direct collision with headline and strips T2 passedProofs.',
     },

@@ -12,11 +12,12 @@ import { analyzeAtomsAndOptical } from '../../src/core/pipeline.js';
 import { decodePng } from '../../src/core/png-codec.js';
 import type { VisualAtom } from '../../src/core/types/atom.js';
 import type { LayoutFinding } from '../../src/core/types/l0/finding.js';
+import { UI_CALIPER_VERSION } from '../../src/core/version.js';
 import {
   ALL_LOOKALIKE_IDS,
   apcaContrastLc,
+  assertLookalikeFaultContract,
   buildLookalikePair,
-  collectExpectedAtomIds,
   compileSceneAllPlatforms,
   createDeterministicRng,
   expectCleanWithExecutionProof,
@@ -32,6 +33,11 @@ import {
   type ScenePlatform,
   type SceneSpec,
 } from './index.js';
+import { buildMacOSCapturePayload } from './native-builders/index.js';
+import { makeAtom as makePrimitiveAtom } from './primitives/atom.js';
+import { makeProvenance } from './primitives/provenance.js';
+import { box } from './primitives/rect.js';
+import { makeTypographySample } from './primitives/typography.js';
 
 function collectAllSceneIds(scene: SceneSpec): Set<string> {
   const ids = new Set<string>();
@@ -54,18 +60,7 @@ function collectAllSceneIds(scene: SceneSpec): Set<string> {
 }
 
 function makeAtom(id: string, left: number, top: number, width = 100, height = 36): VisualAtom {
-  return {
-    id,
-    kind: 'control',
-    subKind: 'button',
-    tag: 'button',
-    label: `button "${id}"`,
-    selector: `button#${id}`,
-    testId: id,
-    regionId: 'main',
-    ancestorAtomIds: [],
-    rect: { left, top, right: left + width, bottom: top + height, width, height, midX: left + width / 2, midY: top + height / 2 },
-  };
+  return makePrimitiveAtom({ id, rect: box(left, top, width, height), selector: `button#${id}`, testId: id });
 }
 
 function analyzeNativeScene(scene: SceneSpec, platform: Exclude<ScenePlatform, 'web'>) {
@@ -173,36 +168,46 @@ describe('test/kit SSOT self-check suite', () => {
           );
           expect(cleanRun.layerFindings, `${id}/${platform} clean layerFindings`).toEqual([]);
 
-          // 2) adjacentFault MUST produce real L0 finding(s) (or layer finding for HN-11)!
+          // 2) adjacentFault MUST satisfy exact causal rule, axis, subject & anchor contract on all 48 native combinations!
           const faultRun = analyzeNativeScene(pair.adjacentFault, platform);
           const allFaultFindings = [...faultRun.analysis.findings, ...faultRun.layerFindings];
-          expect(
-            allFaultFindings.length,
-            `${id}/${platform} adjacentFault must trigger real finding(s) (family=${pair.faultMeta.expectedRuleFamily})`,
-          ).toBeGreaterThan(0);
-
-          if (id === 'HN-04' || id === 'HN-14' || id === 'HN-16') {
-            expect(
-              allFaultFindings.some((f) => f.rule === 'element-overlap'),
-              `${id}/${platform} must fire element-overlap`,
-            ).toBe(true);
-          }
-          if (id === 'HN-11' && (platform === 'ios' || platform === 'android')) {
-            expect(
-              faultRun.layerFindings.some((f) => f.rule === 'popover-viewport-overflow'),
-              `${id}/${platform} must fire popover-viewport-overflow`,
-            ).toBe(true);
-          }
-          if (id === 'HN-15' && (platform === 'ios' || platform === 'android')) {
-            expect(
-              allFaultFindings.some((f) => f.rule === 'touch-target-too-small'),
-              `${id}/${platform} must fire touch-target-too-small`,
-            ).toBe(true);
-          }
+          assertLookalikeFaultContract(allFaultFindings, pair.faultMeta, `${id}/${platform}`);
         }
       }
 
-      // Verify Web HTML retains all expectedCleanAtomIds for every prototype too
+      // Falsification proofs: unrelated rule, wrong/prefix-colliding subject, wrong anchor, wrong axis, or empty contract MUST throw
+      const hn01 = buildLookalikePair('HN-01', { platform: 'ios', faultDeltaPx: 8 });
+      const fakeBase: LayoutFinding = {
+        id: 'F-fake',
+        rule: 'x-rail-left-drift',
+        axis: 'x',
+        severity: 'warn',
+        subject: makeAtom('cal-day-10', 48, 40),
+        anchor: makeAtom('cal-day-17', 40, 80),
+        deltaPx: 8,
+        crossRegion: false,
+        message: 'synthetic',
+      };
+      expect(() =>
+        assertLookalikeFaultContract([{ ...fakeBase, rule: 'image-aspect-distortion' }], hn01.faultMeta, 'unrelated-rule'),
+      ).toThrow(/fault contract unsatisfied/);
+      expect(() =>
+        assertLookalikeFaultContract([{ ...fakeBase, subject: makeAtom('cal-day-1', 48, 40) }], hn01.faultMeta, 'prefix-subject'),
+      ).toThrow(/fault contract unsatisfied/);
+      expect(() =>
+        assertLookalikeFaultContract([{ ...fakeBase, anchor: makeAtom('cal-day-99', 40, 80) }], hn01.faultMeta, 'wrong-anchor'),
+      ).toThrow(/fault contract unsatisfied/);
+      expect(() =>
+        assertLookalikeFaultContract([{ ...fakeBase, axis: 'spacing' }], hn01.faultMeta, 'wrong-axis'),
+      ).toThrow(/fault contract unsatisfied/);
+      expect(() =>
+        assertLookalikeFaultContract([fakeBase], { ...hn01.faultMeta, expectedFaultRules: [] }, 'empty-rules'),
+      ).toThrow(/expectedFaultRules must be non-empty/);
+      expect(() =>
+        assertLookalikeFaultContract([fakeBase], { ...hn01.faultMeta, expectedFaultSubjectIds: [] }, 'empty-subjects'),
+      ).toThrow(/expectedFaultSubjectIds must be non-empty/);
+
+      // Verify Web HTML retains all expectedCleanAtomIds for every prototype too (completing 64/64 clean capture proof)
       for (const id of ALL_LOOKALIKE_IDS) {
         const pair = buildLookalikePair(id, { platform: 'web', faultDeltaPx: 8 });
         const html = compileSceneAllPlatforms(pair.clean).webHtml;
@@ -525,6 +530,17 @@ describe('test/kit SSOT self-check suite', () => {
       const inheritedObj = withInheritedProp({ own: 'yes' }, 'evil', 'inherited');
       expect(readOwnDataProp(inheritedObj as Record<string, unknown>, 'evil')).toBeUndefined();
       expect(({} as Record<string, unknown>).evil).toBeUndefined();
+
+      // Primitives & native-builders SSOT invariants: raw negative box, no fabricated optional facts, UI_CALIPER_VERSION, displays & titlebar consistency
+      expect(box(10, 20, -5, 30)).toEqual({ left: 10, top: 20, right: 5, bottom: 50, width: -5, height: 30, midX: 7.5, midY: 35 });
+      const bareAtom = makePrimitiveAtom({ id: 'bare', rect: box(0, 0, 80, 32) });
+      expect(bareAtom.hasDistinctSurface).toBeUndefined();
+      expect(bareAtom.fontSizePx).toBeUndefined();
+      expect(makeTypographySample({ sampleId: 'ts1', role: 'body-prose', fontSize: 14, rect: box(0, 0, 100, 20) }).hasDistinctSurface).toBeUndefined();
+      expect(makeProvenance().detectorVersion).toBe(UI_CALIPER_VERSION);
+      const macPayload = parseMacOSCaptureResponse(buildMacOSCapturePayload({ children: [] }));
+      expect(macPayload.displays).toHaveLength(1);
+      expect(macPayload.window!.contentRectLocalPt.top).toBeGreaterThanOrEqual(macPayload.window!.titlebarHeightPt);
     });
   });
 });
