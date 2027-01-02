@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -12,35 +12,28 @@ const {
   CHROMIUM_SHARDS,
   LEGACY_CHROMIUM_TEST_FILES,
   LEGACY_CHROMIUM_WEIGHTS_SEC,
-  LEGACY_NON_STRICT_TEST_FILES,
   SHARD_NAMES,
+  TRACK_NODE_OVERRIDE_TEST_FILES,
   balanceChromiumShards,
   estimateWeightFromSource,
   isChromiumTestFile,
   partitionTestFiles,
 } = shardWeights;
 
-const { MAX_NEW_TEST_LINES, QUALITY_RULES, auditSourceText, auditWorkspace } = testQuality;
+const {
+  LEGACY_LINE_LIMIT_EXEMPT_TEST_FILES,
+  LEGACY_NON_STRICT_TEST_FILES,
+  MAX_NEW_TEST_LINES,
+  QUALITY_RULES,
+  auditSourceText,
+  auditWorkspace,
+  isLineLimitStrictDomain,
+  isStrictTestDomain,
+} = testQuality;
 
-interface Violation {
-  readonly rule: string;
-  readonly file: string;
-  readonly line: number;
-  readonly message: string;
-}
-
-interface ShardLoad {
-  readonly fileCount: number;
-  readonly testWeightSec: number;
-  readonly overheadSec: number;
-  readonly totalLoadSec: number;
-}
-
-interface PartitionResult {
-  readonly groups: Record<string, string[]>;
-  readonly loads: Record<string, ShardLoad>;
-  readonly fileWeights: Record<string, number>;
-}
+interface Violation { readonly rule: string; readonly file: string; readonly line: number; readonly message: string; }
+interface ShardLoad { readonly fileCount: number; readonly testWeightSec: number; readonly overheadSec: number; readonly totalLoadSec: number; }
+interface PartitionResult { readonly groups: Record<string, string[]>; readonly loads: Record<string, ShardLoad>; readonly fileWeights: Record<string, number>; }
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const QUALITY_SCRIPT = join(REPO_ROOT, 'scripts/check-test-quality.mjs');
@@ -89,14 +82,57 @@ describe('W2-4.A Deterministic LPT CI Shard Balancing (scripts/lib/shard-weights
     expect(Math.min(...fileCounts)).toBeGreaterThanOrEqual(8);
     expect(Math.max(...totalLoads) - Math.min(...totalLoads)).toBeLessThanOrEqual(6);
 
-    // 4) Independent literal assertions (no R-07 self-verification against imported constants)
+    // 4) Independent literal assertions + monotonic decreasing ratchets (never add exemptions; 0 ghost paths)
     expect(plan.loads.layers.overheadSec).toBe(20);
     expect(plan.loads.interfaces.overheadSec).toBe(7);
     expect(plan.loads.layers.testWeightSec).toBeLessThan(plan.loads.integration.testWeightSec);
     expect(plan.loads.interfaces.testWeightSec).toBeLessThan(plan.loads.integration.testWeightSec);
-    expect(LEGACY_CHROMIUM_TEST_FILES.size).toBe(51);
-    expect(Object.keys(LEGACY_CHROMIUM_WEIGHTS_SEC).length).toBe(69);
-    expect(LEGACY_NON_STRICT_TEST_FILES.size).toBe(156);
+    expect(isChromiumTestFile('test/track3/ipc/standards-browser-vm.test.ts')).toBe(false);
+    expect(plan.groups.node).toContain('test/track3/ipc/standards-browser-vm.test.ts');
+
+    const weightKeys = Object.keys(LEGACY_CHROMIUM_WEIGHTS_SEC);
+    expect(LEGACY_CHROMIUM_TEST_FILES.size).toBeLessThanOrEqual(51);
+    expect(weightKeys.length).toBeLessThanOrEqual(68);
+    expect(TRACK_NODE_OVERRIDE_TEST_FILES.size).toBeLessThanOrEqual(1);
+    expect(LEGACY_NON_STRICT_TEST_FILES.size).toBeLessThanOrEqual(40);
+    expect(LEGACY_LINE_LIMIT_EXEMPT_TEST_FILES.size).toBeLessThanOrEqual(33);
+
+    const allTrackedPaths = [
+      ...LEGACY_CHROMIUM_TEST_FILES,
+      ...weightKeys,
+      ...TRACK_NODE_OVERRIDE_TEST_FILES,
+      ...LEGACY_NON_STRICT_TEST_FILES,
+      ...LEGACY_LINE_LIMIT_EXEMPT_TEST_FILES,
+    ];
+    expect(allTrackedPaths.length).toBeGreaterThan(0);
+    for (const relPath of allTrackedPaths) {
+      expect(existsSync(join(REPO_ROOT, relPath)), `ghost path must be removed: ${relPath}`).toBe(true);
+    }
+    for (const p of LEGACY_LINE_LIMIT_EXEMPT_TEST_FILES as Set<string>) {
+      expect(LEGACY_NON_STRICT_TEST_FILES.has(p), `disjoint legacy sets: ${p}`).toBe(false);
+    }
+    expect('LEGACY_NON_STRICT_TEST_FILES' in shardWeights).toBe(false);
+  });
+
+  it('decouples shard weight keys from AST strictness and enforces strict behavioral rules on graduated/line-exempt legacy files', () => {
+    // Graduated clean files with static weights remain strictly audited even when present in LEGACY_CHROMIUM_WEIGHTS_SEC
+    expect(Object.hasOwn(LEGACY_CHROMIUM_WEIGHTS_SEC, 'test/browser.integration.test.ts')).toBe(true);
+    expect(isStrictTestDomain('test/browser.integration.test.ts')).toBe(true);
+    expect(isLineLimitStrictDomain('test/browser.integration.test.ts')).toBe(true);
+    // Deleted ghost paths stay strictly governed if ever recreated, and weight overrides never relax AST strictness
+    const syntheticWeights = { ...LEGACY_CHROMIUM_WEIGHTS_SEC, 'test/layers.test.ts': 12 };
+    expect(syntheticWeights['test/layers.test.ts']).toBe(12);
+    expect(isStrictTestDomain('test/layers.test.ts')).toBe(true);
+    const slop = `import { it, expect } from 'vitest';\nit('slop', async () => { await new Promise((r) => setTimeout(r, 10)); expect(1).toBe(1); });\n`;
+    expect((auditSourceText(slop, 'test/browser.integration.test.ts') as Violation[]).map((v) => v.rule)).toContain('NO_HARD_SLEEP');
+    // Line-limit-only legacy files waive 550 lines but STILL enforce behavioral AST rules
+    const lineExempt = 'test/wave1-p0-regressions.test.ts';
+    expect(LEGACY_LINE_LIMIT_EXEMPT_TEST_FILES.has(lineExempt)).toBe(true);
+    expect(isStrictTestDomain(lineExempt)).toBe(true);
+    expect(isLineLimitStrictDomain(lineExempt)).toBe(false);
+    const longClean = `import { expect, it } from 'vitest';\nit('ok', () => { expect(1).toBe(1); });\n` + '// pad\n'.repeat(560);
+    expect(auditSourceText(longClean, lineExempt)).toEqual([]);
+    expect((auditSourceText(slop, lineExempt) as Violation[]).map((v) => v.rule)).toContain('NO_HARD_SLEEP');
   });
 
   it('auto-routes future unmerged W2-1/W2-2 *.chromium.test.ts and *.integration.test.ts files without hardcoding filenames', () => {
@@ -307,18 +343,54 @@ it('uses brittle snapshots', () => {
 `,
     },
     {
-      name: '10. NO_UNROUTED_CHROMIUM_LAUNCH catches playwright .launch() and browser-pool imports in node-routed tests',
+      name: '10. NO_UNROUTED_CHROMIUM_LAUNCH catches playwright .launch(), browser-pool, launchScanBrowser, scanUrls, and startDevAndScan',
       file: 'test/matrix/l0-rails/unrouted-browser.test.ts',
       expectedRule: 'NO_UNROUTED_CHROMIUM_LAUNCH',
-      expectedMinCount: 2,
+      expectedMinCount: 6,
       code: `
 import { chromium } from 'playwright';
 import { withSharedPage } from '../../kit/browser-pool/index.js';
+import { launchScanBrowser, scanUrls as runScan } from '../../src/adapters/web/browser.js';
+import * as browserAdapter from '../../src/adapters/web/browser.js';
+import { startDevAndScan } from '../../src/adapters/web/dev-runner.js';
 import { expect, it } from 'vitest';
 it('launches browser inside node shard', async () => {
   const browser = await chromium.launch();
   await withSharedPage(async () => {});
+  const scanBrowser = await launchScanBrowser();
+  await runScan({ urls: ['http://127.0.0.1:4173'] });
+  await browserAdapter.scanUrls({ urls: ['http://127.0.0.1:4173'] });
+  await startDevAndScan({ command: 'npm run dev', port: 4173 });
   expect(typeof browser.close).toBe('function');
+  expect(typeof scanBrowser.close).toBe('function');
+});
+`,
+    },
+    {
+      name: '11. Vitest import aliases (it as t, describe as d, * as v) are caught by NO_SKIP_OR_ONLY and NO_HOLLOW_TEST',
+      file: 'test/matrix/l0-rails/aliased-vitest.test.ts',
+      expectedRule: 'NO_SKIP_OR_ONLY',
+      expectedMinCount: 3,
+      code: `
+import { describe as d, expect as exp, it as t } from 'vitest';
+import * as v from 'vitest';
+d.skip('aliased skipped suite', () => {
+  t.skip('aliased skipped test', () => { exp(1).toBe(1); });
+  v.it.only('ns focused test', () => { exp(1).toBe(1); });
+});
+`,
+    },
+    {
+      name: '12. Aliased Vitest callback and expect.soft weak/optional-chain assertions are still enforced',
+      file: 'test/matrix/l0-rails/aliased-soft-hollow.test.ts',
+      expectedRule: 'NO_HOLLOW_TEST',
+      expectedMinCount: 2,
+      code: `
+import { expect as exp, it as t } from 'vitest';
+t('aliased empty test', () => { const n = 1; void n; });
+t('expect.soft weak-only test', () => {
+  const res = { ok: true };
+  exp.soft(res).toBeDefined();
 });
 `,
     },
@@ -377,14 +449,15 @@ it('launches browser inside node shard', async () => {
     }
   });
 
-  it('produces zero false positives on legitimate it.each, fail-fast throw guards, contract helpers, and *.chromium.test.ts', () => {
+  it('produces zero false positives on it.each, fail-fast throws, expect.soft, mocked/rejected scanUrls, and *.chromium.test.ts', () => {
     const cleanNodeTest = `
 import type { Page } from 'playwright';
-import { describe, expect, it } from 'vitest';
+import { describe, expect as exp, it as t } from 'vitest';
+import { scanUrls } from '../../src/adapters/web/browser.js';
 import { expectCleanWithExecutionProof, expectFindingContract } from '../kit/contracts/index.js';
 
 describe('valid contract suite', () => {
-  it.each([
+  t.each([
     { dx: 1.5, expectHit: false },
     { dx: 4.0, expectHit: true },
   ])('knife-edge dx=$dx', ({ dx, expectHit }) => {
@@ -397,34 +470,29 @@ describe('valid contract suite', () => {
     }
   });
 
-  it('allows type-only playwright references and static non-empty forEach in node tests', () => {
+  t('allows type-only playwright, expect.soft, rejected scanUrls validation, and static non-empty forEach', async () => {
     const maybePage: Page | null = null;
-    expect(maybePage).toBeNull();
-    (['a', 'b'] as const).forEach((x) => expect(x.length).toBe(1));
+    exp.soft(maybePage).toBeNull();
+    await exp(scanUrls({ urls: [] })).rejects.toThrow(/at least one/i);
+    (['a', 'b'] as const).forEach((x) => exp(x.length).toBe(1));
   });
 });
 `;
     expect(auditSourceText(cleanNodeTest, 'test/matrix/l0-rails/valid-suite.test.ts')).toEqual([]);
+    const optChainSoft = `import { expect, it } from 'vitest';\nit('bad soft', () => { const f: { x: number } | undefined = undefined; expect.soft(f?.x).not.toBe(0); });\n`;
+    expect((auditSourceText(optChainSoft, 'test/matrix/l0-rails/bad-soft-opt.test.ts') as Violation[]).map((v) => v.rule)).toContain('NO_CONDITIONAL_ASSERT');
 
-    const cleanChromiumTest = `
-import { chromium } from 'playwright';
+    const cleanChromiumTest = `import { chromium } from 'playwright';
 import { withSharedPage } from '../../kit/browser-pool/index.js';
 import { expect, it } from 'vitest';
 it('runs in Chromium shard without triggering NO_UNROUTED_CHROMIUM_LAUNCH', async () => {
-  const b = await chromium.launch();
-  await withSharedPage(async () => {});
-  expect(typeof b.close).toBe('function');
-  await b.close();
-});
-`;
-    expect(
-      auditSourceText(cleanChromiumTest, 'test/matrix/l0-chromium-e2e/valid-browser.chromium.test.ts'),
-    ).toEqual([]);
+  const b = await chromium.launch(); await withSharedPage(async () => {}); expect(typeof b.close).toBe('function'); await b.close();
+});\n`;
+    expect(auditSourceText(cleanChromiumTest, 'test/matrix/l0-chromium-e2e/valid-browser.chromium.test.ts')).toEqual([]);
   });
 
   it('audits real workspace with 0 violations and exits 1 on violating temp workspace even when invoked via symlink', () => {
     expect(QUALITY_RULES).toHaveLength(7);
-
     const realReport = auditWorkspace(REPO_ROOT) as { filesScanned: number; violations: Violation[] };
     expect(realReport.filesScanned).toBeGreaterThanOrEqual(200);
     expect(realReport.violations).toEqual([]);
@@ -432,22 +500,14 @@ it('runs in Chromium shard without triggering NO_UNROUTED_CHROMIUM_LAUNCH', asyn
     const tmp = mkdtempSync(join(tmpdir(), 'caliper-ast-guard-'));
     try {
       mkdirSync(join(tmp, 'test/contracts'), { recursive: true });
-      writeFileSync(
-        join(tmp, 'test/contracts/broken.test.ts'),
-        `import { expect, it } from 'vitest';\nit.skip('bad', () => { expect(1).toBe(1); });\n`,
-      );
-      // B-1: invoke CLI through a symlink path to prove realpathSync entry detection never false-greens
+      writeFileSync(join(tmp, 'test/contracts/broken.test.ts'), `import { expect, it } from 'vitest';\nit.skip('bad', () => { expect(1).toBe(1); });\n`);
       const symlinkScript = join(tmp, 'check-test-quality-link.mjs');
       symlinkSync(QUALITY_SCRIPT, symlinkScript);
-
       for (const entryPath of [QUALITY_SCRIPT, symlinkScript]) {
         let exitCode = 0;
         let combinedOutput = '';
         try {
-          execFileSync(process.execPath, [entryPath, '--root', tmp], {
-            encoding: 'utf8',
-            stdio: ['ignore', 'pipe', 'pipe'],
-          });
+          execFileSync(process.execPath, [entryPath, '--root', tmp], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
         } catch (err) {
           const e = err as { status?: number; stdout?: string; stderr?: string };
           exitCode = e.status ?? 1;
