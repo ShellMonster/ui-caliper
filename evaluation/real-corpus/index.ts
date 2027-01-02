@@ -68,8 +68,18 @@ export {
   type HoldoutSampleDigest,
   type HoldoutSealFile,
   type ClusterIsolationReport,
+  type CorpusLeakageKind,
   type VerifyHoldoutSealOptions,
 } from './holdout-seal.js';
+export {
+  DEFAULT_CLONE_THRESHOLDS,
+  computeStructuralFingerprint,
+  compareStructuralFingerprints,
+  isStructuralClonePair,
+  type StructuralFingerprint,
+  type StructuralSimilarityPair,
+  type StructuralCloneThresholds,
+} from './structure-fingerprint.js';
 export {
   logGamma,
   regularizedIncompleteBeta,

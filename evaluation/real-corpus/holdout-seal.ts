@@ -6,6 +6,14 @@ import {
   assertNonEmptyString,
   assertStrictPlainObject,
 } from './manifest-guards.js';
+import {
+  compareStructuralFingerprints,
+  computeStructuralFingerprint,
+  DEFAULT_CLONE_THRESHOLDS,
+  isStructuralClonePair,
+  type StructuralCloneThresholds,
+  type StructuralFingerprint,
+} from './structure-fingerprint.js';
 import type { GroundTruthManifestV2, MotherSampleManifest } from './types.js';
 
 export const HOLDOUT_SEAL_VERSION = 1 as const;
@@ -34,14 +42,21 @@ export class HoldoutSealTamperedError extends Error {
   }
 }
 
+export type CorpusLeakageKind =
+  | 'sample-id'
+  | 'source-cluster'
+  | 'snapshot-content'
+  | 'duplicate-cluster'
+  | 'structural-clone';
+
 export class CorpusLeakageError extends Error {
-  readonly kind: 'sample-id' | 'source-cluster' | 'snapshot-content' | 'duplicate-cluster';
+  readonly kind: CorpusLeakageKind;
   readonly overlappingKeys: readonly string[];
 
   constructor(
     message: string,
     details: {
-      readonly kind: 'sample-id' | 'source-cluster' | 'snapshot-content' | 'duplicate-cluster';
+      readonly kind: CorpusLeakageKind;
       readonly overlappingKeys: readonly string[];
     },
   ) {
@@ -85,6 +100,8 @@ export interface ClusterIsolationReport {
   readonly overlappingSampleIds: readonly string[];
   readonly overlappingClusters: readonly string[];
   readonly overlappingContentHashes: readonly string[];
+  readonly maxCrossSplitRectJaccard: number;
+  readonly maxIntraSplitRectJaccard: number;
 }
 
 function sha256Buffer(data: Buffer | string): string {
@@ -396,14 +413,18 @@ export function assertZeroClusterLeakage(params: {
   readonly holdoutManifest: GroundTruthManifestV2;
   readonly holdoutFixtureRoot: string;
   readonly requireUniqueClustersWithinSplit?: boolean;
+  readonly cloneThresholds?: StructuralCloneThresholds;
+  readonly holdoutSnapshotOverrides?: ReadonlyMap<string, string>;
 }): ClusterIsolationReport {
   const { devManifest, devFixtureRoot, holdoutManifest, holdoutFixtureRoot } = params;
   const enforceUnique = params.requireUniqueClustersWithinSplit ?? true;
+  const thresholds = params.cloneThresholds ?? DEFAULT_CLONE_THRESHOLDS;
 
   const devSampleIds = new Set<string>();
   const devClusters = new Set<string>();
   const devContentHashes = new Map<string, string>();
   const intraDupClusters: string[] = [];
+  const devFingerprints: StructuralFingerprint[] = [];
 
   for (const s of devManifest.samples) {
     devSampleIds.add(s.sampleId);
@@ -413,12 +434,14 @@ export function assertZeroClusterLeakage(params: {
     devClusters.add(s.sourceClusterId);
     const h = computeSampleContentHash(s, devFixtureRoot).combinedSha256;
     devContentHashes.set(h, s.sampleId);
+    devFingerprints.push(computeStructuralFingerprint(s, devFixtureRoot, 'dev'));
   }
 
   const holdoutClusters = new Set<string>();
   const overlappingSampleIds: string[] = [];
   const overlappingClusters: string[] = [];
   const overlappingContentHashes: string[] = [];
+  const holdoutFingerprints: StructuralFingerprint[] = [];
 
   for (const s of holdoutManifest.samples) {
     if (devSampleIds.has(s.sampleId)) overlappingSampleIds.push(s.sampleId);
@@ -427,9 +450,11 @@ export function assertZeroClusterLeakage(params: {
       intraDupClusters.push(`holdout:${s.sourceClusterId}`);
     }
     holdoutClusters.add(s.sourceClusterId);
-    const h = computeSampleContentHash(s, holdoutFixtureRoot).combinedSha256;
+    const snapOverride = params.holdoutSnapshotOverrides?.get(s.sampleId);
+    const h = computeSampleContentHash(s, holdoutFixtureRoot, snapOverride).combinedSha256;
     const matchedDev = devContentHashes.get(h);
     if (matchedDev) overlappingContentHashes.push(`${matchedDev}<->${s.sampleId}:${h.slice(0, 12)}`);
+    holdoutFingerprints.push(computeStructuralFingerprint(s, holdoutFixtureRoot, 'holdout', snapOverride));
   }
 
   if (intraDupClusters.length > 0) {
@@ -457,6 +482,40 @@ export function assertZeroClusterLeakage(params: {
     );
   }
 
+  // Enforce text-free structural & normalized geometric anti-clone guard (cross-split & intra-split)
+  const cloneViolations: string[] = [];
+  let maxCrossSplitRectJaccard = 0;
+  let maxIntraSplitRectJaccard = 0;
+
+  const inspectPair = (a: StructuralFingerprint, b: StructuralFingerprint, crossSplit: boolean) => {
+    if (a.platform !== b.platform) return;
+    const sim = compareStructuralFingerprints(a, b);
+    if (crossSplit) maxCrossSplitRectJaccard = Math.max(maxCrossSplitRectJaccard, sim.rectJaccard);
+    else maxIntraSplitRectJaccard = Math.max(maxIntraSplitRectJaccard, sim.rectJaccard);
+    if (isStructuralClonePair(sim, thresholds)) {
+      cloneViolations.push(
+        `${sim.sampleA}<->${sim.sampleB}(sameRoles=${sim.sameRoleSequence},rectJ=${sim.rectJaccard.toFixed(2)},sizeJ=${sim.sizeJaccard.toFixed(2)},roleBG=${sim.roleBigramJaccard.toFixed(2)})`,
+      );
+    }
+  };
+
+  for (const d of devFingerprints) {
+    for (const h of holdoutFingerprints) inspectPair(d, h, true);
+  }
+  for (let i = 0; i < devFingerprints.length; i++) {
+    for (let j = i + 1; j < devFingerprints.length; j++) inspectPair(devFingerprints[i]!, devFingerprints[j]!, false);
+  }
+  for (let i = 0; i < holdoutFingerprints.length; i++) {
+    for (let j = i + 1; j < holdoutFingerprints.length; j++) inspectPair(holdoutFingerprints[i]!, holdoutFingerprints[j]!, false);
+  }
+
+  if (cloneViolations.length > 0) {
+    throw new CorpusLeakageError(
+      `Structural/geometric clone detected (${cloneViolations.length} pairs): ${cloneViolations.slice(0, 6).join('; ')}`,
+      { kind: 'structural-clone', overlappingKeys: cloneViolations },
+    );
+  }
+
   return {
     devSampleCount: devManifest.samples.length,
     devClusterCount: devClusters.size,
@@ -466,5 +525,7 @@ export function assertZeroClusterLeakage(params: {
     overlappingSampleIds: [],
     overlappingClusters: [],
     overlappingContentHashes: [],
+    maxCrossSplitRectJaccard,
+    maxIntraSplitRectJaccard,
   };
 }

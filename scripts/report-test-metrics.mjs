@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -449,7 +449,11 @@ export function formatMetricsMarkdown(report) {
   return `${lines.join('\n')}\n`;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const resolveReal = (p) => {
+  try { return realpathSync(p); } catch { return resolve(p); }
+};
+
+if (process.argv[1] && resolveReal(process.argv[1]) === resolveReal(fileURLToPath(import.meta.url))) {
   const args = process.argv.slice(2);
   let format = 'markdown';
   for (let i = 0; i < args.length; i++) {

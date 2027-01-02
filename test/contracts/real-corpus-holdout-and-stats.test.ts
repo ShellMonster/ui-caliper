@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { describe, expect, it } from 'vitest';
@@ -10,12 +11,16 @@ import {
   clopperPearsonOneSidedUpper,
   clopperPearsonTwoSided,
   CorpusLeakageError,
+  defaultExecuteOfflineSnapshot,
   HIGH_RISK_FAMILY_IDS,
   HoldoutSealTamperedError,
   loadGroundTruthManifestV2,
   loadHoldoutSealFile,
+  prepareFourStatePayloads,
   regularizedIncompleteBeta,
   runFourStateCorpus,
+  runFourStateSample,
+  runInjectionPreChecks,
   verifyHoldoutSeal,
   type FourStateSampleResult,
   type GroundTruthManifestV2,
@@ -114,7 +119,10 @@ describe('W3-3 72-cluster Dev + Sealed Holdout corpus replay, isolation & tamper
     expect([...devDomains].sort()).toEqual(['geometry', 'optical', 'typography']);
     expect([...holdoutDomains].sort()).toEqual(['geometry', 'optical', 'typography']);
 
+    const newDevNodeCounts = devManifest.samples.slice(24).map((s) => countSnapshotNodes(s, DEV_ROOT));
     const holdoutNodeCounts = holdoutManifest.samples.map((s) => countSnapshotNodes(s, HOLDOUT_ROOT));
+    expect(Math.min(...newDevNodeCounts)).toBeGreaterThanOrEqual(30);
+    expect(Math.max(...newDevNodeCounts)).toBeLessThanOrEqual(130);
     expect(Math.min(...holdoutNodeCounts)).toBeGreaterThanOrEqual(30);
     expect(Math.max(...holdoutNodeCounts)).toBeLessThanOrEqual(130);
 
@@ -137,6 +145,8 @@ describe('W3-3 72-cluster Dev + Sealed Holdout corpus replay, isolation & tamper
     expect(iso.overlappingClusters).toEqual([]);
     expect(iso.overlappingSampleIds).toEqual([]);
     expect(iso.overlappingContentHashes).toEqual([]);
+    expect(iso.maxCrossSplitRectJaccard).toBeLessThan(0.5);
+    expect(iso.maxIntraSplitRectJaccard).toBeLessThan(0.5);
 
     const sealCheck = verifyHoldoutSeal(holdoutManifest, holdoutSeal, HOLDOUT_ROOT);
     expect(sealCheck.verifiedSamples).toBe(24);
@@ -185,9 +195,42 @@ describe('W3-3 72-cluster Dev + Sealed Holdout corpus replay, isolation & tamper
     expect(Object.keys(report.splits.all.byPlatform).sort()).toEqual(['android', 'ios', 'macos', 'web']);
     expect(Object.keys(report.splits.all.byFamily).sort()).toEqual([...HIGH_RISK_FAMILY_IDS]);
     expect(Object.keys(report.splits.all.byRule).length).toBeGreaterThanOrEqual(15);
-  });
+  }, 20_000);
 
-  it('negative self-check #1: rejects any Dev/Holdout cluster, sampleId, or snapshot-content leakage', () => {
+  it('contract proof: rejects all 72 un-injected State A preChecks and rejects sign-flipped Holdout deltaPx in bipartite matcher', async () => {
+    const preCheckPassedInStateA: string[] = [];
+    for (const [manifest, root] of [
+      [devManifest, DEV_ROOT],
+      [holdoutManifest, HOLDOUT_ROOT],
+    ] as const) {
+      for (const sample of manifest.samples) {
+        const prepared = prepareFourStatePayloads(sample, root);
+        const res = runInjectionPreChecks(prepared.basePayload, sample.counterfactualInjection.preChecks, sample.scaleFactor);
+        if (res.ok) preCheckPassedInStateA.push(sample.sampleId);
+      }
+    }
+    expect(preCheckPassedInStateA).toEqual([]);
+
+    // Flip deltaPx sign on a Holdout sample's real State B finding -> must produce 1 FN + 1 FP (0 matched)
+    const hoSample = holdoutManifest.samples.find((s) => s.sampleId === 'ho-f05-web-rtl-hr-form')!;
+    const signFlippedResult = await runFourStateSample(hoSample, {
+      fixtureRoot: HOLDOUT_ROOT,
+      executeOverride: async (sample, state, payload) => {
+        const views = await defaultExecuteOfflineSnapshot(sample, state, payload);
+        if (state !== 'B') return views;
+        return views.map((v) => ({
+          ...v,
+          findings: v.findings.map((f) => ({ ...f, deltaPx: -f.deltaPx })),
+        }));
+      },
+    });
+    expect(signFlippedResult.states.B.ok).toBe(false);
+    expect(signFlippedResult.states.B.match.matched).toHaveLength(0);
+    expect(signFlippedResult.states.B.match.falseNegatives).toHaveLength(1);
+    expect(signFlippedResult.states.B.match.falsePositives).toHaveLength(1);
+  }, 20_000);
+
+  it('negative self-check #1: rejects any Dev/Holdout cluster, sampleId, content-hash, or renamed structural clone leakage', () => {
     // 1a. Shared sourceClusterId between Dev and Holdout
     const leakedClusterHoldout = structuredClone(holdoutManifest) as unknown as {
       samples: Array<{ sourceClusterId: string }>;
@@ -231,6 +274,30 @@ describe('W3-3 72-cluster Dev + Sealed Holdout corpus replay, isolation & tamper
         holdoutFixtureRoot: HOLDOUT_ROOT,
       }),
     ).toThrow(CorpusLeakageError);
+
+    // 1d. Renamed shallow clone (text labels altered, but identical roles and normalized geometry)
+    const devWebSample = devManifest.samples.find((s) => s.sampleId === 'f05-web-rtl-billing-form')!;
+    const rawDevSnap = readFileSync(resolve(DEV_ROOT, devWebSample.snapshotPath), 'utf8');
+    const renamedCloneSnap = rawDevSnap.replaceAll('الاسم التجاري', 'اسم المؤسسة البديل').replaceAll('رقم الحساب', 'حساب التحويل');
+    expect(renamedCloneSnap).not.toBe(rawDevSnap);
+    const clonedHoldout = structuredClone(holdoutManifest) as unknown as {
+      samples: Array<{ sampleId: string; snapshotFormat: string }>;
+    };
+    const cloneTargetId = clonedHoldout.samples[0]!.sampleId;
+    clonedHoldout.samples[0]!.snapshotFormat = devWebSample.snapshotFormat;
+    let caughtKind = '';
+    try {
+      assertZeroClusterLeakage({
+        devManifest,
+        devFixtureRoot: DEV_ROOT,
+        holdoutManifest: clonedHoldout as unknown as GroundTruthManifestV2,
+        holdoutFixtureRoot: HOLDOUT_ROOT,
+        holdoutSnapshotOverrides: new Map([[cloneTargetId, renamedCloneSnap]]),
+      });
+    } catch (err) {
+      if (err instanceof CorpusLeakageError) caughtKind = err.kind;
+    }
+    expect(caughtKind).toBe('structural-clone');
   });
 
   it('negative self-check #2: rejects 1-byte tampering in Holdout expectedTP, bindings, snapshot text, or PNG bytes', () => {
@@ -255,7 +322,7 @@ describe('W3-3 72-cluster Dev + Sealed Holdout corpus replay, isolation & tamper
     // 2c. Tamper 1 coordinate byte in snapshot JSON
     const first = holdoutManifest.samples[0]!;
     const rawSnap = readFileSync(resolve(HOLDOUT_ROOT, first.snapshotPath), 'utf8');
-    const tamperedSnap = rawSnap.replace('"width":1240', '"width":1241');
+    const tamperedSnap = rawSnap.replace('"width":1420', '"width":1421');
     expect(tamperedSnap).not.toBe(rawSnap);
     expect(() =>
       verifyHoldoutSeal(holdoutManifest, holdoutSeal, HOLDOUT_ROOT, {
@@ -381,5 +448,26 @@ describe('W3-3 scripts/report-test-metrics.mjs contract self-check', () => {
     expect(parsed.unitProgress.totalUnits).toBe(110);
     const familySum = Object.values(parsed.unitProgress.byFamily).reduce((s, f) => s + f.total, 0);
     expect(familySum).toBe(110);
-  });
+
+    // BLOCKER-3 regression: invoking via a temporary symlink path must emit full valid JSON (not 0 bytes)
+    const tmpDir = mkdtempSync(join(tmpdir(), 'w3-3-metrics-link-'));
+    let symlinkOutput = '';
+    try {
+      const linkPath = join(tmpDir, 'report-test-metrics.mjs');
+      symlinkSync(REPORT_SCRIPT_PATH, linkPath);
+      symlinkOutput = execFileSync(process.execPath, [linkPath, '--format', 'json'], {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+      });
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+    expect(symlinkOutput.trim().length).toBeGreaterThan(1000);
+    const symlinkParsed = JSON.parse(symlinkOutput) as {
+      modules: readonly unknown[];
+      unitProgress: { totalUnits: number };
+    };
+    expect(symlinkParsed.modules).toHaveLength(15);
+    expect(symlinkParsed.unitProgress.totalUnits).toBe(110);
+  }, 20_000);
 });

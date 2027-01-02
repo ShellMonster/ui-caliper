@@ -1,276 +1,276 @@
 {
   "sealVersion": 1,
   "algorithm": "sha256",
-  "corpusId": "ui-caliper-real-corpus-w3-3-holdout-v1",
+  "corpusId": "ui-caliper-real-corpus-holdout-v3",
   "split": "holdout",
-  "sealedAt": "2026-04-20T00:00:00.000Z",
+  "sealedAt": "2026-04-21T12:00:00Z",
   "sampleCount": 24,
   "clusterCount": 24,
-  "treeDigest": "1a6a1e68203ae019ffbbfa10737cde5ce9ec779f5b7ab46d0638cd9072bc0074",
+  "treeDigest": "cfb890419292d57ce34155ad801e272eb712b544c7dcf4a0bee2ec76e6676524",
   "samples": {
     "ho-f01-ios-habit-grid": {
       "sampleId": "ho-f01-ios-habit-grid",
       "familyId": "F01",
       "sourceClusterId": "habit-grid-ios",
       "platform": "ios",
-      "snapshotSha256": "76aadecef69dfe9a4d1c19734e1fc47defb667d11bb101f476c0aa1508d14262",
+      "snapshotSha256": "237e055c0bf7bd3d03bed87d10afe1061225308491d58a79b1a088f3a6b5e430",
       "screenshotSha256": null,
-      "bindingsSha256": "3870fdfa162f8ee067ce7008ff95fee67783adc518beffbc27289a74128a642e",
-      "truthSha256": "0288670cbd6da577d71a1a632e58401ef2c35fd631677bfe499122a493c5f4c0",
-      "sampleDigest": "1056a4f609d4a9fa9c628d4a7e0d6a7c94a67528293a7736d0a499d36272d077"
+      "bindingsSha256": "b59d35b73bf792f6d74453927106080cf7f37585be2b8e5b4a10f24281c486bd",
+      "truthSha256": "e4928a3da2fc69dcee0675b3dce74e8e979b4eb768eac9a7d10a4f8e8440d97f",
+      "sampleDigest": "02a6358519423b36143e262d28d369076663f53ea4c79224d7e14ed992b9bd6d"
     },
     "ho-f01-web-flight-matrix": {
       "sampleId": "ho-f01-web-flight-matrix",
       "familyId": "F01",
       "sourceClusterId": "flight-matrix-web",
       "platform": "web",
-      "snapshotSha256": "c14ed660dc4edddf7faaefb6bd7399d1549de4e4f18ea4c1ed851e032c2ffa0c",
+      "snapshotSha256": "802251a7335d96439d4689458163d2775035b7797e8b676404528bb0cb7199d4",
       "screenshotSha256": null,
-      "bindingsSha256": "f1b4b4b2a5fda794c1b59903d692f480db46e947ab5a8aa46a5fd7313173f0c7",
-      "truthSha256": "4f8df531ba02d2520d9cacb17a3026e7ed55ab803916f61f6e951cfe3c83d561",
-      "sampleDigest": "abe54e16073df9327f76a9e4ddf83fe7694fa16c8826210e74fbf1fddccfb3a5"
+      "bindingsSha256": "8f6ea68e1025c7aa911e40ac55d698e94dbaaf9c403687a12c1018f82f451e71",
+      "truthSha256": "a8e85f9afb00bef57ad0b5a274f641247dfb115e70dcb75ed0e1833c6deabdd7",
+      "sampleDigest": "bc43980fae01afb9ccd1720a698415ae30e835f81d2cd9669426e02c7b0104b9"
     },
     "ho-f02-macos-negdisp-export": {
       "sampleId": "ho-f02-macos-negdisp-export",
       "familyId": "F02",
       "sourceClusterId": "negdisp-export-macos",
       "platform": "macos",
-      "snapshotSha256": "ca66f5d315bbbe8812be45aa7cfdece1b98725c3893a7f03f47974ff066d62a9",
-      "screenshotSha256": "21120cd634c36b84b515af94575d186960df5f15ad24908e29e07dd9cc4e7c01",
-      "bindingsSha256": "2b4298105da9363680e5fdfcec1d1ba6d2e9689daa8897560830c5dbabf266de",
-      "truthSha256": "62bb3306b61ce980771ab5e885aae6c1ae31ce39f4da89282619050ed243780f",
-      "sampleDigest": "279804cbebd98291c74f4ccd8a70e45718b1678d39a0160c726ece98354d15c9"
+      "snapshotSha256": "5eebc21104829aa2301da5e68672ae032a973e348f1f2b1fc61af748d050aa4f",
+      "screenshotSha256": "26dcbea728251607ecbfcf616383ed5593e69ff6aede916c65440538936bea3d",
+      "bindingsSha256": "d2f28e7ccff6ae1ca8d9f514b4406434e756f9bd9b9a33b9865b72924c3fb4a5",
+      "truthSha256": "167cd101176659020a0fdecf6c137aa452df4bf987731e7d9cd15ca2b03b8fc8",
+      "sampleDigest": "0d8c84ccfca0d527601e519de6c13841e0159e1be591cebc4a4d7d8066d73b0a"
     },
     "ho-f02-web-ide-command": {
       "sampleId": "ho-f02-web-ide-command",
       "familyId": "F02",
       "sourceClusterId": "ide-command-web",
       "platform": "web",
-      "snapshotSha256": "f02a789cf1d6b49f0551fa1f7e70327c6bdc45aa088a070b39a1e9d760e2d13d",
+      "snapshotSha256": "523c9fd48e544e9964b660849c729482667f41563aeef919313f62a58965683b",
       "screenshotSha256": null,
-      "bindingsSha256": "322f2be2963e8ffe30ba0c22790f9a8ea356217c2b5227ddabbcc1f715db8345",
-      "truthSha256": "9a61c8469fd65fcbda55b96ed08e57cad6e02a18b08cc91c7a863fdc69a29968",
-      "sampleDigest": "1fd567f167f8db6bb38d1a019893515856358f5e03c5269870392072e8a3a0c6"
+      "bindingsSha256": "7f7bba3e078b61aa413ad0b2e12c3c0bb9fb5ad276dd5d3417d037b2ba3ef2f5",
+      "truthSha256": "fb8dd9c1927e6d667e76e45ab195e740cfc2b3dd7f1d97d83c0afb009d1b56ba",
+      "sampleDigest": "15b62780ca70dfbe5091639d95361930b8ab02a40dc36d3a481feb8d0aa23f8a"
     },
     "ho-f03-macos-daw-toolbar": {
       "sampleId": "ho-f03-macos-daw-toolbar",
       "familyId": "F03",
       "sourceClusterId": "daw-toolbar-macos",
       "platform": "macos",
-      "snapshotSha256": "4dc29e5a57b2a0db32d05f93b6977a205a2f768d090d8863020951f28c8af36d",
-      "screenshotSha256": "a87c2d0441e448ca2a3eaa2c15062c6ef2aa22fa8621cf0f2df15a42299c368f",
-      "bindingsSha256": "fd835a7b13ef1434b137e81417bdcf9fbf90f6431ad44862b26be0db22c6dfb7",
-      "truthSha256": "52db8e4f87bd124f1127b776f089c965c67ae52c0c1a5d7521342da39d5abe0a",
-      "sampleDigest": "248565db62f74804342a5c4f4b01410ed98b47c4692a77ca7aa57e0020fa070e"
+      "snapshotSha256": "8aba83baeb010b53de1193fbd973c6853aad992707ea1d7ee145a64cf930c868",
+      "screenshotSha256": "be6af8e7e404cd271bae0989d1ba1d8e54fd1d889718b0edda3daaf933eb8e55",
+      "bindingsSha256": "9ec3a9cb39af219c2babc602e316df14c6e2adedd6a078754c401ec8d5635713",
+      "truthSha256": "96182fb72905c7b35e8e511f48951b7b7dc706596fb4c86bea1df4f096b68c72",
+      "sampleDigest": "3df83ffeebaa2e1bea212dc7b56e0c29860b2165e6de0de194a247a005fd2659"
     },
     "ho-f03-web-video-timeline": {
       "sampleId": "ho-f03-web-video-timeline",
       "familyId": "F03",
       "sourceClusterId": "video-timeline-web",
       "platform": "web",
-      "snapshotSha256": "985ad4f7ee58ab8003dcc9e0f51f8686cfa57ec47a613e33b7c202ab04dfaa62",
-      "screenshotSha256": "79069e78bd0d3d44c0e657b381eee78bf61455e38a19e43d5cab589d7c8d658a",
-      "bindingsSha256": "2c8cf42b3a5f23d9e70da27e515fa778a42c3aeafee6b078e2f5c8d166ecc5ca",
-      "truthSha256": "f3a0cae31586427272f3ef7506f00d0c06faade19c508065c4d3afe120d6b3cd",
-      "sampleDigest": "8bdf7f5a9a040fc9d47018cb56b4d817e861a81b27698d9b750f549d864e83ca"
+      "snapshotSha256": "3f86707aa63f8eb0f91a5a46fe268f5500b4ca885a99feb0dd68711f84edaa89",
+      "screenshotSha256": "e937b28222ce11312f61094974af3b503dee8a08d8d38f36b1efaa25e67db1f4",
+      "bindingsSha256": "1c1cf30817446d121d292f32c701563030cbc3d710a546bab88a8faa327a6f09",
+      "truthSha256": "f80d00e91a8376e81e9e4322c1de516fa6d0e768a2a2bb33cfb011ff4a897b1b",
+      "sampleDigest": "0003498d9f8651f6a3c4d0e3efe98c2e8d11393eeac24560bf81067fb71b0fce"
     },
     "ho-f04-ios-travel-cards": {
       "sampleId": "ho-f04-ios-travel-cards",
       "familyId": "F04",
       "sourceClusterId": "travel-cards-ios",
       "platform": "ios",
-      "snapshotSha256": "d14028edb7f97b396c2eb701526676098013c0d3f1c6e06d6873a4142940a305",
-      "screenshotSha256": "814feaf38c91795048dba84d8c17f6b11138033a5373371e0bde45d1923611db",
-      "bindingsSha256": "6044ca847c5145c16adaa24a76bd80a93c1dd6d7de4638cfbf7212d3f7cb131b",
-      "truthSha256": "7f9c5255cd810d60e5e81764c162fa820a9ea5470dba21e770c2963cf27879c2",
-      "sampleDigest": "38cd51a55349d58fa81008b8c885c26aaf536de6a9557cf6916cd7f315d3588c"
+      "snapshotSha256": "0868b9efb68893cc6d19943f177d230609178407fbd6027be826f52bbf386b2f",
+      "screenshotSha256": "0031a2febbcfbae8622be65b317e50056e0936e6ab37221a7a9f8c4c866a3161",
+      "bindingsSha256": "ab4f9f1cb652b37d88d933f7dfc9467a62e9475598ed0c20af152cedf78b176a",
+      "truthSha256": "eb1753a99f31fde85534da6ab1c967ec68361dd13288aa72db2809b8bd206f81",
+      "sampleDigest": "8fb96a70a6b12fb76fa75a8cf9b9686f5114dda492c9d7c9395681a60c8f1973"
     },
     "ho-f04-web-saas-bento": {
       "sampleId": "ho-f04-web-saas-bento",
       "familyId": "F04",
       "sourceClusterId": "saas-bento-web",
       "platform": "web",
-      "snapshotSha256": "fc2b0b33e9a48dcf14ed852d4a2a87c72a01149d8dd2aaf89f90f5095568f5c0",
-      "screenshotSha256": "3e6ab998cbc7e7d3de96491db194b7c37a10bb5d6dbc3d3d1707b177bf41ebd0",
-      "bindingsSha256": "bd9ede94f862f5c1701f9d4f239bf8402d0e5a02dcb40855d4962a83b7e7a731",
-      "truthSha256": "729964cb30a86a490b3503b6e437a0cbdb30786ce6652d122f99080c3d8e6bad",
-      "sampleDigest": "ae6d8c6d8d1974e31ddb9f830316867867012e25c1e2b2937bdd9e4763432f18"
+      "snapshotSha256": "2a5edec352f16e5162b5b89922012ae8253dfbc693f2ce185e9050cb3315b4c1",
+      "screenshotSha256": "be4f40fb3faacc043b1d17ef6bc5a84758c10e3277fc536d9837e4b465c864dd",
+      "bindingsSha256": "4877accd6abfc6b22d8b6ce41dc1a6dfacd24222e3d11932000708d5a4243a52",
+      "truthSha256": "8137359918ee9df33faaef04860dbf3781f71d334647c7d158ee0537c4ff518d",
+      "sampleDigest": "6aeb4341097f64c8caa7ddfb2eef8647f1dd733238f22168044c7c47d24ac355"
     },
     "ho-f05-android-tax-form": {
       "sampleId": "ho-f05-android-tax-form",
       "familyId": "F05",
       "sourceClusterId": "tax-form-android",
       "platform": "android",
-      "snapshotSha256": "0a21ccf474cd33875dcae5dff8ddf0fa364b53d6daae31cd164eee8f2cbd3fd2",
+      "snapshotSha256": "649392001ba49dd9b9a33ff3fb4c289108e629cb31409d9171bc78ae73b1a117",
       "screenshotSha256": null,
-      "bindingsSha256": "e3267559b22235467abc2e6f980d45d8643074fea7aee621085ba030e6706e2e",
-      "truthSha256": "dd66d5e466a87734f73fff1f388efd67461829cda55b602e0813b9ab5b9737e4",
-      "sampleDigest": "0d5f2141bae942b0b6067d65f84388461c82953b9d8c79c24de54cc38dcdd255"
+      "bindingsSha256": "81aa1a2cba1a73aef5126fbf03f2b71db2b2af8c4b9d1fa1e55beda72480f7b6",
+      "truthSha256": "8ea7893a9fa21e9001d5fb1de604ff8122d7703d51887754036f803eaf77852b",
+      "sampleDigest": "e372d619ee194ae2ae0b1ddde3215fee388e36d7f732fcd25f51f9ea92f7ee8a"
     },
     "ho-f05-web-rtl-hr-form": {
       "sampleId": "ho-f05-web-rtl-hr-form",
       "familyId": "F05",
       "sourceClusterId": "rtl-hr-form-web",
       "platform": "web",
-      "snapshotSha256": "4e21ff5e5d78b025c33382c914ab0843f3f99376ccbe68985732ebb9a62d5095",
+      "snapshotSha256": "edd7925e8e69ad89a37ccfeb43c92a3ee3f014af202f9b278049324e4a9c4bb1",
       "screenshotSha256": null,
-      "bindingsSha256": "fa60089f5e28a28c316f921a67527cb7d01c763da039ff06f91cc3799c74f0c8",
-      "truthSha256": "0bc23eca2a248af577d5e7463d5d9b13b2d72fda6439cfdec2d3883b3830c1a1",
-      "sampleDigest": "29c4e9677bc774502e7b89b19ef6f43fa8e3b833efec4760056fd71a2df939ff"
+      "bindingsSha256": "e57b8e04d5a9570efedfbc8a06eb157815a548de052aeb959a59f4efb590b2e9",
+      "truthSha256": "9d13e6232ecdde175b7a75b2e28cc61ab0ca480f11ecc058aec95ed37ef4f4a3",
+      "sampleDigest": "b9807289ca7c26edc4984915934a084277cb29d5683ef3836b00546bed840b05"
     },
     "ho-f06-macos-git-table": {
       "sampleId": "ho-f06-macos-git-table",
       "familyId": "F06",
       "sourceClusterId": "git-table-macos",
       "platform": "macos",
-      "snapshotSha256": "10bc5688f07b2a91f261ec2ec577d56f69e43f738c227380db3a6e1f8b237fd8",
+      "snapshotSha256": "8913e2591b69063e6c74a0e10923bef4e471f62b079a2dbb9ff16c865b31770b",
       "screenshotSha256": null,
-      "bindingsSha256": "a209e76ba7505ac8e439a5e2bf37daa8642d9928028398f94d0049bc25de74c2",
-      "truthSha256": "3b92750d910aa9e3cf26bcf52e0944b6a1814178850942d8d4e1160acbab263a",
-      "sampleDigest": "9110a98a6fa85af80a91453779deb4b59770e952fb244c811ace8d4da136d00e"
+      "bindingsSha256": "2240d810ebc2e94e84c79e752292c57a7fec5a6bf02fc1dd21096b5ecb4c04c0",
+      "truthSha256": "c942b3b9718c7fb6d18b8e887753f1abef9579cec27508d3de94b606c3b7b878",
+      "sampleDigest": "470dc42cd6dbbb1df6db949a754332d882d6b1b69d0ae411183a22b65e5e3915"
     },
     "ho-f06-web-bisticky-inventory": {
       "sampleId": "ho-f06-web-bisticky-inventory",
       "familyId": "F06",
       "sourceClusterId": "bisticky-inventory-web",
       "platform": "web",
-      "snapshotSha256": "d94015ca5ca254bce842373c6cdfa50dc48e3f9ecff632f77ea167acb0730fb9",
+      "snapshotSha256": "ecb793ad9dba47abb6878f2223f3d8bc8ed939f665e52d6c26e37f5528aa6165",
       "screenshotSha256": null,
-      "bindingsSha256": "aa5436074af8ad0ddf140e92f431d1d97fc365816a574490e9e00f66d59d8c9a",
-      "truthSha256": "d2109654cb7be1e9c658ececb40d2fdafc971c75229e4cfc76be0e901baa4791",
-      "sampleDigest": "939132ea53be3edfd38b7b4d1d701cdac789eadc8220dbda57231f08aeb21e4a"
+      "bindingsSha256": "aa0bbb7594057556bd56a6ea36cc9ffc9e45f1343331866d4e7b8b1eb29eb486",
+      "truthSha256": "7f2fb6e4a121474aee278a902c6794a429d0b8eaabb89c0975606f54da9d6c9b",
+      "sampleDigest": "adc19b7351a3339a63bc559e3e722590ce5c747a276fbbe33f4791606fadc580"
     },
     "ho-f07-macos-cad-inspector": {
       "sampleId": "ho-f07-macos-cad-inspector",
       "familyId": "F07",
       "sourceClusterId": "cad-inspector-macos",
       "platform": "macos",
-      "snapshotSha256": "b2ef88836d7ba927c3296a3e373db05c9a87c5ea66de161cb7f1189dd28b8198",
+      "snapshotSha256": "e56b07425c174f7ccc77665726bb18aa7fe0f00a16e14905652d43bab865f1c8",
       "screenshotSha256": null,
-      "bindingsSha256": "c9314d85ae7f3ee7dec6917a8aa9c0731dd9b4afd6c536f29d4eb36f0b5ed98b",
-      "truthSha256": "c286023d6a7f89291e20f838e0b1e8fc445e56347cd46202d10bc1391f58269b",
-      "sampleDigest": "f5608541403a46c2a24fa0a944c379b5d2b53c33eec1cb6398ee801ef4d2593a"
+      "bindingsSha256": "c2e969682f756740fc9ee4967609aea285424305fdd77616164b3ad921d353b7",
+      "truthSha256": "6284f0911b99076bfe0e336e877b9114229a335194916d43e2d88a768d8f017d",
+      "sampleDigest": "3e468fe4d56292a71e992a3abb969d4d3834c4c108b92e16b917819191d8799d"
     },
     "ho-f07-web-security-soc": {
       "sampleId": "ho-f07-web-security-soc",
       "familyId": "F07",
       "sourceClusterId": "security-soc-web",
       "platform": "web",
-      "snapshotSha256": "b2d556a18bee44e4f3f42c24db9fca00631b9c3aceafb98be1b0604831adca40",
+      "snapshotSha256": "753827013df60db52bf8398163574e79be3f12efd204169c81f049d30af80af8",
       "screenshotSha256": null,
-      "bindingsSha256": "ca6a443d66bbe5ebe80c4d52a777e9479ee1725faeb38a8b03535c8ef5faa199",
-      "truthSha256": "4ecef08c38aee187a549196d234b2d5e2aafae67fac87a792aaced4d229ba5b7",
-      "sampleDigest": "f5fef6d896777038c9770c00c2c2f9239ec1ba22444f398b1b86562683524990"
+      "bindingsSha256": "a6f67c7fe041743f49df68e82bd351b318fba5541f498ff00c2e54e7d67ef7ad",
+      "truthSha256": "a1bb5c0914ed1776b51d721d22e43a77a62d395d19c1ecaa2a554b325ba7effe",
+      "sampleDigest": "148b3ce9be5d26488506d45619f9c83bdc360327b22ef03218c693fe62043c60"
     },
     "ho-f08-android-compose-drawer": {
       "sampleId": "ho-f08-android-compose-drawer",
       "familyId": "F08",
       "sourceClusterId": "compose-drawer-android",
       "platform": "android",
-      "snapshotSha256": "dddf976297da4ad75e39d8a06785491ca1c2cf36de55d50f87e342f04560946d",
+      "snapshotSha256": "f3483c8abcee3fbe7cf68a92b60d6f474df59a496f396de2fcea7b721ca5bbb0",
       "screenshotSha256": null,
-      "bindingsSha256": "ba738d23d5a49c1b8c25e64513f3b8aa9791093de4bef91863b5a523c41ea473",
-      "truthSha256": "9032adf68f6dbc9f898a6afdd72bac50a9f900a5e96dca104b4288c91d1d6539",
-      "sampleDigest": "a2d8292cf681517edc2feee13bb3a43bd541095cb47c2c8055968c6cad5740ea"
+      "bindingsSha256": "b861acf68a09efaf07dd1ba822e55971317cbe968bcee94bfedec44cb66f58bc",
+      "truthSha256": "e5399a705a533124e9cee9e39ac672421468bd599db7ee898ea9bcdc1f9bcb9b",
+      "sampleDigest": "064c3b59a15c11c083ab33efd660427bd1657601eaf739ca4d9e87498f648151"
     },
     "ho-f08-web-mfe-catalog": {
       "sampleId": "ho-f08-web-mfe-catalog",
       "familyId": "F08",
       "sourceClusterId": "mfe-catalog-web",
       "platform": "web",
-      "snapshotSha256": "f25a86399ddeedfc4b0f34373d93f6ee91ef1b52980dddbd44af6c35c3b2f0de",
+      "snapshotSha256": "54b7a3294b817f04a93087ffb9ba2abe397dcd44fc1af58a12806cc2031bba33",
       "screenshotSha256": null,
-      "bindingsSha256": "09b338223857fe32a05272414d0887846a25928c72c2feffd7a8f8c1e200f1d8",
-      "truthSha256": "435a0e97f022d4ae5c7708a5119a271da14ee09c7b82c6fdc8ee2c80c01c1b1b",
-      "sampleDigest": "5e0c7ffa142e704ccb0b12166c80d5325f211da5b2927dece492ce6c4b79dd00"
+      "bindingsSha256": "8ebad1bbe77a071213bd32d23f11c86f0e49000f6f1a9d462cdbc1a7c3041ec1",
+      "truthSha256": "7813c80a4345e318596b23788e6fe771f4c64030d1ede969e13af7f8b5b7c6e0",
+      "sampleDigest": "e708e0a94be5e789944daf0b68bbdad82b44e56fba7e10b42c534394385d50b0"
     },
     "ho-f09-android-wallet-confirm": {
       "sampleId": "ho-f09-android-wallet-confirm",
       "familyId": "F09",
       "sourceClusterId": "wallet-confirm-android",
       "platform": "android",
-      "snapshotSha256": "28a0eb93c7fb8006703813fd22f447440f28ac8f70dcf74e317328fb7f028b0d",
+      "snapshotSha256": "a7336a2d0a4652564a83f24acac41811e9e04ff9e216ecdf66f8cc233114a4f4",
       "screenshotSha256": null,
-      "bindingsSha256": "8046586dd68c3d5f11f07e7ac6981a9cf6f9e6320c041cd4dd057590f64cf716",
-      "truthSha256": "bf9106fcbc505bcaaa2a14a2cd6b4e27fc2a7bce1271e67595ab95fff9a801c0",
-      "sampleDigest": "ed52238f46b890174bdd18fa92aebf648f80944fb2d40d9e65342be50b9a38b7"
+      "bindingsSha256": "882da773ab2b7c95a41eefa4ac7bb09f6e24489ff2a4bac6b2c038e147ac3350",
+      "truthSha256": "cef5abdaf6170b24e82576e72c8c97349258a4197930787962750d3b70935c45",
+      "sampleDigest": "548b7bdc913188ef1851d9ac9d428e618eb57303b2eb8f606786030efdfb6cb1"
     },
     "ho-f09-web-db-migration-bar": {
       "sampleId": "ho-f09-web-db-migration-bar",
       "familyId": "F09",
-      "sourceClusterId": "db-migration-web",
+      "sourceClusterId": "db-migration-bar-web",
       "platform": "web",
-      "snapshotSha256": "93751ece8c5f52d77b1c8ad604a3f49e00fff0440faf8e788bb7b2c3f5e3ba12",
+      "snapshotSha256": "8aee9168c6f8b27c8b1123d7207a05d5b61c245857711c70d67071a93e91146f",
       "screenshotSha256": null,
-      "bindingsSha256": "12f1f60e3e98200a5d57ddac6a09b7a01f83a8625a7090099425d7bff7a2b3f8",
-      "truthSha256": "a483cd867de87051f7bf6a7a70e4eaae56cfda088a3f642e540494d043d9b818",
-      "sampleDigest": "628ae6e238947cc219cb8dc433060016a701be7a7c75226e63d192d66cfcea86"
+      "bindingsSha256": "6bfe4a1f51d11b7894650443ae0a2bbf38a3d97426f6b315dd563e583b8e7cce",
+      "truthSha256": "dc933e99c1d0b6416be26ad0a7a60c77e37bf3439519a0344f372634e29871e1",
+      "sampleDigest": "de399ae31c01647470582b36255f3f9da06ad5f9293dbb997eca2e400d783b64"
     },
     "ho-f10-ios-dark-smart-home": {
       "sampleId": "ho-f10-ios-dark-smart-home",
       "familyId": "F10",
       "sourceClusterId": "dark-smart-home-ios",
       "platform": "ios",
-      "snapshotSha256": "c78718ff161bbae06cdb17a48030141bb8e6be1ff68ee55095a8daa672068de7",
-      "screenshotSha256": "8941f0d29e4f4a72133245863394759e5d39484faa8a3310c751de08eafffaec",
-      "bindingsSha256": "42d4c3197237501e3a6ee1c56297f8a04f08dc9189e78791f33b306d83bf734b",
-      "truthSha256": "71de3c8c9aa1005c9dda04d4311d03a7b49080830499f1b2db10f1aea0325ced",
-      "sampleDigest": "4268a6da114b4d585dae0ad7d394de390f6b4d8e346ad6b8ce02b57d2793354e"
+      "snapshotSha256": "89ab82078020d5e1859f06339ef16428f7a8e7aea46a2e3566673351e6a5cb15",
+      "screenshotSha256": "a5a1305171a29836c7d9505d1957564815b02b672a01c4a0a0d6de32fb316c0e",
+      "bindingsSha256": "468496a9a62c28a025bdb9fd342709fede2866488890a5615d9341c3b6a436c5",
+      "truthSha256": "8ba5c0faba50a11bd06535c355ad1fbe33415885eb765edbf4105b077712f8fb",
+      "sampleDigest": "703748773553ceea5436f6e75ab59cdf1c5f0e7e9a735e5533633415a5204aea"
     },
     "ho-f10-web-dark-observability": {
       "sampleId": "ho-f10-web-dark-observability",
       "familyId": "F10",
       "sourceClusterId": "dark-observability-web",
       "platform": "web",
-      "snapshotSha256": "5719632f029ce9219d585b57735e72fc179d619ecbcb99993383e09b19866db0",
-      "screenshotSha256": "b7ed0e2a2bcfe2fe49d8556ebb906123e59909af6f1bdbafcf386a25846bca02",
-      "bindingsSha256": "e620f8abfe1ea7fcf8c4fb3543709fd2769873b6bdfe775e6380fd203fa21e66",
-      "truthSha256": "d2ea201e22f8bce74f149d7714b5730e75620100d7f25f0367e59a033d68f866",
-      "sampleDigest": "4a1d739b32d5110ed3d4ed776ee67863b37842bff51526986e6eaf6544709074"
+      "snapshotSha256": "c5183c342962946208000c861fb4e83cecf33c2f08d173f5763a53a5aecc0c35",
+      "screenshotSha256": "23e38e27671319bfe460dbd28967e5ca29860e06e62f474cfe66a2b401b83469",
+      "bindingsSha256": "a63d2ff5adec1744f3b1dc7e4d384e6c1039b4db889b1f481afacaf589f6a001",
+      "truthSha256": "2b344997383d3fe3191d94653f3aa789c73af9b7ef823b44e21d6e45cfb7633b",
+      "sampleDigest": "255033d6a4a208e298f35de81f4fe77eb76bf0b2212686b87f1a9d7e65b10aac"
     },
     "ho-f11-android-rtl-banking": {
       "sampleId": "ho-f11-android-rtl-banking",
       "familyId": "F11",
       "sourceClusterId": "rtl-banking-android",
       "platform": "android",
-      "snapshotSha256": "f7d3a7ac4262161b3745d5eda37ae81533119d6636fa04dd6070aaf845721c4d",
+      "snapshotSha256": "b93cc6fe62046b221884bcd8eceb07833921609808a1f2837bfc16244e812db0",
       "screenshotSha256": null,
-      "bindingsSha256": "3cbcfa1fd9d731ac751dfeac29fb72c25ece0d0c80b561816c8b8e55007a6531",
-      "truthSha256": "f1542ea0b4495dbc5cbf26e96397783c6b79094e77be2ee316764154ab45d69e",
-      "sampleDigest": "dc1751a507b98d0d4710ea4e95bfb46274fdef0d2903718c28b03c2c7c7aa731"
+      "bindingsSha256": "52e9fa992cb7d3976cf7a0757f9880225d34924ce4cbec41db6231a0aecafa18",
+      "truthSha256": "9aec86a20048453dbb99b8d0820518d14de975b70c998de6818f9dcfaea2a4d9",
+      "sampleDigest": "5ae451e2b7d99c217a9419cf73d7678ebd30b13d3da33bfccdb2e1c20433fc04"
     },
     "ho-f11-web-rtl-logistics": {
       "sampleId": "ho-f11-web-rtl-logistics",
       "familyId": "F11",
       "sourceClusterId": "rtl-logistics-web",
       "platform": "web",
-      "snapshotSha256": "c2aa21dcfdb0966cdae1a6cb0b486a56089d0b7a7f4a69c4898d709665007815",
+      "snapshotSha256": "7564fa5db3708b41d42d60a0e1fd18e57c8abc759ee1b638e153e77048493231",
       "screenshotSha256": null,
-      "bindingsSha256": "c3fddd1ab94472b0bbb8d612045cf4502ea633d845e2778081f155252beec688",
-      "truthSha256": "896c75b087068894817295dc8b7b00a86ebc70a85ad1c96f313d027570e3f03f",
-      "sampleDigest": "add80eda67f55ee1098ee040f00170121c2d1f5c0ccd3b8e57ca447c36d3702d"
+      "bindingsSha256": "3eadbe0f19186fadfca569a00a00d5b60ee4e12deb6b7bc220dbfa979f208dad",
+      "truthSha256": "7b47236c949f16ca622a4b97ba207ba32b99b594c04400c441e8899f68fc8dd7",
+      "sampleDigest": "0b18e7e4441c1ce66d8a6b3edf7e03b1f5f43d7d95d2db72593fa3eafb77d0bd"
     },
     "ho-f12-ios-dyntype-medical": {
       "sampleId": "ho-f12-ios-dyntype-medical",
       "familyId": "F12",
       "sourceClusterId": "dyntype-medical-ios",
       "platform": "ios",
-      "snapshotSha256": "30bcdcb9a507dfa47e150985d1da5e01f464202b5461835c218b59f8baf0b74d",
+      "snapshotSha256": "1a130de430ac6d0c97fb438dee2285a23ae456faa7c883e6043f87435337ffef",
       "screenshotSha256": null,
-      "bindingsSha256": "f25159f8606863b50ba752dd492e174b9c7cb4d6cbfb94a243e7d575f30e71e5",
-      "truthSha256": "66ccb5cc1248cb06f4cffbdcf677dfcee35156cc6552acccdd4a134472b9c152",
-      "sampleDigest": "a1d11cfe5767c65b5fb76ce9c5f8712aa7a1ef60758ac8dce5e1a34068e12860"
+      "bindingsSha256": "b477fb2c95c778900e2a69a51c7bab1bd6e0889cc9f0a0dbd4a10572239e7ec8",
+      "truthSha256": "85fe42a3b1d8501e817da903551635b86f2cd664b9fd2ab56a4fd67732d8603b",
+      "sampleDigest": "6694d600d4202ccabc182edcf49f105d4f3c89b658b811703364637bfd70866c"
     },
     "ho-f12-web-research-journal": {
       "sampleId": "ho-f12-web-research-journal",
       "familyId": "F12",
       "sourceClusterId": "research-journal-web",
       "platform": "web",
-      "snapshotSha256": "9671978f18484f81977f646874be2bb2742537b2db1788211bfddaf72ae590ab",
+      "snapshotSha256": "30b4a777d9c250f30fdafcb9d886fa8d4765428a0b5061f9eeb9268ac25e7f61",
       "screenshotSha256": null,
-      "bindingsSha256": "d743518db6192cb3d5f9aea0b9be05e80d1d5b324400ef8c971c0c22594bc646",
-      "truthSha256": "10b767300f655bbfbaddfc386e125178ae91c8b81afcf0f139e220b33ceee4f5",
-      "sampleDigest": "59f6b3ff1a4da8c728a2cd1357b026c3d2e017965f4339e4222c748a091453fe"
+      "bindingsSha256": "5bb99dcee249b6193281e93d46fd13884dec349e11158e54587c2466dd5b61ed",
+      "truthSha256": "3cd8882bd701020c8c28cab511215196a5a16ccc78a377e845fff864a5f06751",
+      "sampleDigest": "7c649d85497e06a3d3600bfa49bc5a1c785097f1213f701c8f3db08c2c19dd80"
     }
   }
 }

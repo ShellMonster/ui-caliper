@@ -1,39 +1,38 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<hierarchy rotation="0">
-  <node class="android.widget.FrameLayout" package="com.acme.shifts" bounds="[0,0][1082,2402]">
-    <node class="androidx.appcompat.widget.Toolbar" resource-id="com.acme.shifts:id/top_bar" bounds="[0,74][1082,221]">
-      <node class="android.widget.Button" resource-id="com.acme.shifts:id/btn_back" text="Back" clickable="true" bounds="[42,84][210,210]"/>
-      <node class="android.widget.TextView" resource-id="com.acme.shifts:id/bar_title" text="Shift Schedule" bounds="[289,110][793,184]"/>
-      <node class="android.widget.Button" resource-id="com.acme.shifts:id/btn_filter" text="Filter" clickable="true" bounds="[872,84][1040,210]"/>
-    </node>
-    <node class="android.widget.LinearLayout" resource-id="com.acme.shifts:id/compose_list" bounds="[42,263][1040,2205]">
-      <node class="android.widget.Button" resource-id="com.acme.shifts:id/item_btn_0" text="Morning Ops" clickable="true" bounds="[63,294][746,431]"/>
-      <node class="android.widget.TextView" resource-id="com.acme.shifts:id/meta_0" text="Slot 1" bounds="[788,331][998,394]"/>
-      <node class="android.widget.Button" resource-id="com.acme.shifts:id/item_btn_1" text="Midday Desk" clickable="true" bounds="[63,462][746,599]"/>
-      <node class="android.widget.TextView" resource-id="com.acme.shifts:id/meta_1" text="Slot 2" bounds="[788,499][998,562]"/>
-      <node class="android.widget.Button" resource-id="com.acme.shifts:id/item_btn_2" text="Afternoon SRE" clickable="true" bounds="[63,630][746,767]"/>
-      <node class="android.widget.TextView" resource-id="com.acme.shifts:id/meta_2" text="Slot 3" bounds="[788,667][998,730]"/>
-      <node class="android.widget.Button" resource-id="com.acme.shifts:id/item_btn_3" text="Evening Desk" clickable="true" bounds="[63,798][746,935]"/>
-      <node class="android.widget.TextView" resource-id="com.acme.shifts:id/meta_3" text="Slot 4" bounds="[788,835][998,898]"/>
-      <node class="android.widget.Button" resource-id="com.acme.shifts:id/item_btn_4" text="Overnight A" clickable="true" bounds="[63,966][746,1103]"/>
-      <node class="android.widget.TextView" resource-id="com.acme.shifts:id/meta_4" text="Slot 5" bounds="[788,1003][998,1066]"/>
-      <node class="android.widget.Button" resource-id="com.acme.shifts:id/item_btn_5" text="Overnight B" clickable="true" bounds="[63,1134][746,1271]"/>
-      <node class="android.widget.TextView" resource-id="com.acme.shifts:id/meta_5" text="Slot 6" bounds="[788,1171][998,1234]"/>
-      <node class="android.widget.Button" resource-id="com.acme.shifts:id/item_btn_6" text="Weekend A" clickable="true" bounds="[63,1302][746,1439]"/>
-      <node class="android.widget.TextView" resource-id="com.acme.shifts:id/meta_6" text="Slot 7" bounds="[788,1339][998,1402]"/>
-      <node class="android.widget.Button" resource-id="com.acme.shifts:id/item_btn_7" text="Weekend B" clickable="true" bounds="[63,1470][746,1607]"/>
-      <node class="android.widget.TextView" resource-id="com.acme.shifts:id/meta_7" text="Slot 8" bounds="[788,1507][998,1570]"/>
-      <node class="android.widget.Button" resource-id="com.acme.shifts:id/item_btn_8" text="Holiday Call" clickable="true" bounds="[63,1638][746,1775]"/>
-      <node class="android.widget.TextView" resource-id="com.acme.shifts:id/meta_8" text="Slot 9" bounds="[788,1675][998,1738]"/>
-      <node class="android.widget.Button" resource-id="com.acme.shifts:id/item_btn_9" text="Standby Pool" clickable="true" bounds="[63,1806][746,1943]"/>
-      <node class="android.widget.TextView" resource-id="com.acme.shifts:id/meta_9" text="Slot 10" bounds="[788,1843][998,1906]"/>
-    </node>
-    <node class="android.widget.LinearLayout" resource-id="com.acme.shifts:id/footer_meta" bounds="[42,2090][1040,2195]">
-      <node class="android.widget.TextView" resource-id="com.acme.shifts:id/foot_stat_0" text="Info 1" bounds="[63,2111][273,2168]"/>
-      <node class="android.widget.TextView" resource-id="com.acme.shifts:id/foot_stat_1" text="Info 2" bounds="[305,2111][515,2168]"/>
-      <node class="android.widget.TextView" resource-id="com.acme.shifts:id/foot_stat_2" text="Info 3" bounds="[546,2111][756,2168]"/>
-      <node class="android.widget.TextView" resource-id="com.acme.shifts:id/foot_stat_3" text="Info 4" bounds="[788,2111][998,2168]"/>
-    </node>
-    <node class="android.widget.Button" resource-id="com.acme.shifts:id/cta_primary" text="Confirm" clickable="true" bounds="[63,2221][746,2347]"/>
-  </node>
-</hierarchy>
+<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">
+<node class="android.widget.FrameLayout" package="com.ops.shifts" bounds="[0,0][1082,2402]">
+<node class="androidx.appcompat.widget.Toolbar" resource-id="com.ops.shifts:id/tb" bounds="[0,74][1082,221]">
+<node class="android.widget.Button" resource-id="com.ops.shifts:id/tb_menu" text="Menu" clickable="true" bounds="[42,84][221,210]"/>
+<node class="android.widget.TextView" resource-id="com.ops.shifts:id/tb_title" text="On-Call Shifts" bounds="[326,110][756,184]"/>
+<node class="android.widget.Button" resource-id="com.ops.shifts:id/tb_add" text="Add" clickable="true" bounds="[861,84][1040,210]"/>
+</node>
+<node class="android.widget.EditText" resource-id="com.ops.shifts:id/search_roster" text="Filter engineer" clickable="true" focusable="true" bounds="[42,257][1040,383]"/>
+<node class="android.widget.GridLayout" resource-id="com.ops.shifts:id/shift_grid" bounds="[42,425][1040,793]">
+<node class="android.widget.Button" resource-id="com.ops.shifts:id/grid_0" text="Mon AM" clickable="true" bounds="[58,441][357,567]"/>
+<node class="android.widget.Button" resource-id="com.ops.shifts:id/grid_1" text="Tue AM" clickable="true" bounds="[389,441][688,567]"/>
+<node class="android.widget.Button" resource-id="com.ops.shifts:id/grid_2" text="Wed AM" clickable="true" bounds="[719,441][1019,567]"/>
+<node class="android.widget.Button" resource-id="com.ops.shifts:id/grid_3" text="Thu PM" clickable="true" bounds="[58,625][357,751]"/>
+<node class="android.widget.Button" resource-id="com.ops.shifts:id/grid_4" text="Fri PM" clickable="true" bounds="[389,625][688,751]"/>
+<node class="android.widget.Button" resource-id="com.ops.shifts:id/grid_5" text="Sat PM" clickable="true" bounds="[719,625][1019,751]"/>
+</node>
+<node class="android.widget.ScrollView" resource-id="com.ops.shifts:id/handover_scroll" bounds="[42,793][1040,2116]">
+<node class="android.widget.Button" resource-id="com.ops.shifts:id/ho_btn_0" text="US-East Primary" clickable="true" bounds="[58,809][709,945]"/>
+<node class="android.widget.TextView" resource-id="com.ops.shifts:id/ho_tz_0" text="UTC+0" bounds="[761,824][1008,872]"/>
+<node class="android.widget.TextView" resource-id="com.ops.shifts:id/ho_st_0" text="Active" bounds="[761,882][1008,929]"/>
+<node class="android.widget.Button" resource-id="com.ops.shifts:id/ho_btn_1" text="US-West Shadow" clickable="true" bounds="[58,1003][709,1139]"/>
+<node class="android.widget.TextView" resource-id="com.ops.shifts:id/ho_tz_1" text="UTC+1" bounds="[761,1019][1008,1066]"/>
+<node class="android.widget.TextView" resource-id="com.ops.shifts:id/ho_st_1" text="Active" bounds="[761,1076][1008,1124]"/>
+<node class="android.widget.Button" resource-id="com.ops.shifts:id/ho_btn_2" text="EU-Central Lead" clickable="true" bounds="[58,1197][709,1334]"/>
+<node class="android.widget.TextView" resource-id="com.ops.shifts:id/ho_tz_2" text="UTC+2" bounds="[761,1213][1008,1260]"/>
+<node class="android.widget.TextView" resource-id="com.ops.shifts:id/ho_st_2" text="Active" bounds="[761,1271][1008,1318]"/>
+<node class="android.widget.Button" resource-id="com.ops.shifts:id/ho_btn_3" text="APAC Escalation" clickable="true" bounds="[58,1391][709,1528]"/>
+<node class="android.widget.TextView" resource-id="com.ops.shifts:id/ho_tz_3" text="UTC+3" bounds="[761,1407][1008,1454]"/>
+<node class="android.widget.TextView" resource-id="com.ops.shifts:id/ho_st_3" text="Active" bounds="[761,1465][1008,1512]"/>
+<node class="android.widget.Button" resource-id="com.ops.shifts:id/ho_btn_4" text="DB On-Call" clickable="true" bounds="[58,1586][709,1722]"/>
+<node class="android.widget.TextView" resource-id="com.ops.shifts:id/ho_tz_4" text="UTC+4" bounds="[761,1601][1008,1649]"/>
+<node class="android.widget.TextView" resource-id="com.ops.shifts:id/ho_st_4" text="Active" bounds="[761,1659][1008,1706]"/>
+<node class="android.widget.Button" resource-id="com.ops.shifts:id/ho_btn_5" text="Edge Network" clickable="true" bounds="[58,1780][709,1916]"/>
+<node class="android.widget.TextView" resource-id="com.ops.shifts:id/ho_tz_5" text="UTC+5" bounds="[761,1796][1008,1843]"/>
+<node class="android.widget.TextView" resource-id="com.ops.shifts:id/ho_st_5" text="Active" bounds="[761,1853][1008,1901]"/>
+</node>
+<node class="android.widget.Button" resource-id="com.ops.shifts:id/btn_publish" text="Publish Roster" clickable="true" bounds="[58,2163][1024,2289]"/>
+</node></hierarchy>

@@ -1,45 +1,45 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<hierarchy rotation="0">
-  <node class="android.widget.FrameLayout" package="com.holdout.bank" bounds="[0,0][1082,2730]">
-    <node class="androidx.appcompat.widget.Toolbar" resource-id="com.holdout.bank:id/rtl_bar" bounds="[0,74][1082,221]">
-      <node class="android.widget.Button" resource-id="com.holdout.bank:id/rtl_menu" text="القائمة" clickable="true" bounds="[830,84][1040,210]"/>
-      <node class="android.widget.Button" resource-id="com.holdout.bank:id/rtl_search" text="بحث" clickable="true" bounds="[42,84][231,210]"/>
-    </node>
-    <node class="android.widget.LinearLayout" resource-id="com.holdout.bank:id/row_0" bounds="[53,273][1029,530]">
-      <node class="android.widget.TextView" resource-id="com.holdout.bank:id/title_0" text="حوالة 1" font-size="16" line-height="24" line-count="2" bounds="[53,273][1029,383]"/>
-      <node class="android.widget.Button" resource-id="com.holdout.bank:id/act_0" text="تفاصيل" clickable="true" font-size="14" line-height="20" bounds="[683,404][1029,530]"/>
-    </node>
-    <node class="android.widget.LinearLayout" resource-id="com.holdout.bank:id/row_1" bounds="[53,567][1029,824]">
-      <node class="android.widget.TextView" resource-id="com.holdout.bank:id/title_1" text="حوالة 2" font-size="16" line-height="24" line-count="2" bounds="[53,567][1029,677]"/>
-      <node class="android.widget.Button" resource-id="com.holdout.bank:id/act_1" text="تفاصيل" clickable="true" font-size="14" line-height="20" bounds="[683,698][1029,824]"/>
-    </node>
-    <node class="android.widget.LinearLayout" resource-id="com.holdout.bank:id/row_2" bounds="[53,861][1029,1118]">
-      <node class="android.widget.TextView" resource-id="com.holdout.bank:id/title_2" text="حوالة 3" font-size="16" line-height="24" line-count="2" bounds="[53,861][1029,971]"/>
-      <node class="android.widget.Button" resource-id="com.holdout.bank:id/act_2" text="تفاصيل" clickable="true" font-size="14" line-height="20" bounds="[683,992][1029,1118]"/>
-    </node>
-    <node class="android.widget.LinearLayout" resource-id="com.holdout.bank:id/row_3" bounds="[53,1155][1029,1412]">
-      <node class="android.widget.TextView" resource-id="com.holdout.bank:id/title_3" text="حوالة 4" font-size="16" line-height="24" line-count="2" bounds="[53,1155][1029,1265]"/>
-      <node class="android.widget.Button" resource-id="com.holdout.bank:id/act_3" text="تفاصيل" clickable="true" font-size="14" line-height="20" bounds="[683,1286][1029,1412]"/>
-    </node>
-    <node class="android.widget.LinearLayout" resource-id="com.holdout.bank:id/row_4" bounds="[53,1449][1029,1706]">
-      <node class="android.widget.TextView" resource-id="com.holdout.bank:id/title_4" text="حوالة 5" font-size="16" line-height="24" line-count="2" bounds="[53,1449][1029,1559]"/>
-      <node class="android.widget.Button" resource-id="com.holdout.bank:id/act_4" text="تفاصيل" clickable="true" font-size="14" line-height="20" bounds="[683,1580][1029,1706]"/>
-    </node>
-    <node class="android.widget.LinearLayout" resource-id="com.holdout.bank:id/row_5" bounds="[53,1743][1029,2000]">
-      <node class="android.widget.TextView" resource-id="com.holdout.bank:id/title_5" text="حوالة 6" font-size="16" line-height="24" line-count="2" bounds="[53,1743][1029,1853]"/>
-      <node class="android.widget.Button" resource-id="com.holdout.bank:id/act_5" text="تفاصيل" clickable="true" font-size="14" line-height="20" bounds="[683,1874][1029,2000]"/>
-    </node>
-    <node class="android.widget.LinearLayout" resource-id="com.holdout.bank:id/row_6" bounds="[53,2037][1029,2294]">
-      <node class="android.widget.TextView" resource-id="com.holdout.bank:id/title_6" text="حوالة 7" font-size="16" line-height="24" line-count="2" bounds="[53,2037][1029,2147]"/>
-      <node class="android.widget.Button" resource-id="com.holdout.bank:id/act_6" text="تفاصيل" clickable="true" font-size="14" line-height="20" bounds="[683,2168][1029,2294]"/>
-    </node>
-    <node class="android.widget.LinearLayout" resource-id="com.holdout.bank:id/row_7" bounds="[53,2331][1029,2588]">
-      <node class="android.widget.TextView" resource-id="com.holdout.bank:id/title_7" text="حوالة 8" font-size="16" line-height="24" line-count="2" bounds="[53,2331][1029,2441]"/>
-      <node class="android.widget.Button" resource-id="com.holdout.bank:id/act_7" text="تفاصيل" clickable="true" font-size="14" line-height="20" bounds="[683,2462][1029,2588]"/>
-    </node>
-    <node class="android.widget.LinearLayout" resource-id="com.holdout.bank:id/rtl_foot" bounds="[53,2630][1029,2704]">
-      <node class="android.widget.TextView" resource-id="com.holdout.bank:id/rtl_foot_0" text="1 / 4" font-size="12" line-height="16" bounds="[63,2641][315,2693]"/>
-      <node class="android.widget.TextView" resource-id="com.holdout.bank:id/rtl_foot_1" text="RTL" font-size="12" line-height="16" bounds="[761,2641][1013,2693]"/>
-    </node>
-  </node>
-</hierarchy>
+<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">
+<node class="android.widget.FrameLayout" package="com.masraf.corporate" bounds="[0,0][1103,2447]">
+<node class="androidx.appcompat.widget.Toolbar" resource-id="com.masraf.corporate:id/top" bounds="[0,74][1103,221]">
+<node class="android.widget.Button" resource-id="com.masraf.corporate:id/rtl_home" text="الرئيسية" clickable="true" bounds="[830,84][1061,210]"/>
+<node class="android.widget.TextView" resource-id="com.masraf.corporate:id/rtl_title" text="حسابات الشركات" bounds="[331,110][772,184]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.masraf.corporate:id/bal_card" bounds="[53,252][1050,494]">
+<node class="android.widget.TextView" resource-id="com.masraf.corporate:id/bal_lbl" text="الرصيد المتاح" font-size="13" line-height="18" bounds="[604,284][1008,331]"/>
+<node class="android.widget.TextView" resource-id="com.masraf.corporate:id/bal_amt" text="2,450,800 ر.س" font-size="22" line-height="30" bounds="[420,357][1008,436]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.masraf.corporate:id/filters" bounds="[53,525][1050,656]">
+<node class="android.widget.Button" resource-id="com.masraf.corporate:id/flt_all" text="الكل" clickable="true" bounds="[761,530][1040,656]"/>
+<node class="android.widget.Button" resource-id="com.masraf.corporate:id/flt_out" text="صادر" clickable="true" bounds="[431,530][709,656]"/>
+<node class="android.widget.Button" resource-id="com.masraf.corporate:id/flt_in" text="وارد" clickable="true" bounds="[100,530][378,656]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.masraf.corporate:id/tx_0" bounds="[53,698][1050,966]">
+<node class="android.widget.TextView" resource-id="com.masraf.corporate:id/tx_desc_0" text="حوالة مورد خدمات سحابية للربع الأول" font-size="16" line-height="24" line-count="2" bounds="[63,709][1040,819]"/>
+<node class="android.widget.TextView" resource-id="com.masraf.corporate:id/tx_amt_0" text="84,200 ر.س" font-size="14" line-height="20" bounds="[63,861][457,919]"/>
+<node class="android.widget.Button" resource-id="com.masraf.corporate:id/tx_det_0" text="التفاصيل" clickable="true" font-size="14" line-height="20" bounds="[704,830][1040,956]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.masraf.corporate:id/tx_1" bounds="[53,998][1050,1265]">
+<node class="android.widget.TextView" resource-id="com.masraf.corporate:id/tx_desc_1" text="تسوية رواتب موظفي فرع الرياض المركزي" font-size="16" line-height="24" line-count="2" bounds="[63,1008][1040,1118]"/>
+<node class="android.widget.TextView" resource-id="com.masraf.corporate:id/tx_amt_1" text="312,500 ر.س" font-size="14" line-height="20" bounds="[63,1160][457,1218]"/>
+<node class="android.widget.Button" resource-id="com.masraf.corporate:id/tx_det_1" text="التفاصيل" clickable="true" font-size="14" line-height="20" bounds="[704,1129][1040,1255]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.masraf.corporate:id/tx_2" bounds="[53,1297][1050,1565]">
+<node class="android.widget.TextView" resource-id="com.masraf.corporate:id/tx_desc_2" text="دفعة عقد الصيانة السنوي للمبنى الرئيسي" font-size="16" line-height="24" line-count="2" bounds="[63,1307][1040,1418]"/>
+<node class="android.widget.TextView" resource-id="com.masraf.corporate:id/tx_amt_2" text="46,900 ر.س" font-size="14" line-height="20" bounds="[63,1460][457,1517]"/>
+<node class="android.widget.Button" resource-id="com.masraf.corporate:id/tx_det_2" text="التفاصيل" clickable="true" font-size="14" line-height="20" bounds="[704,1428][1040,1554]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.masraf.corporate:id/tx_3" bounds="[53,1596][1050,1864]">
+<node class="android.widget.TextView" resource-id="com.masraf.corporate:id/tx_desc_3" text="توريد معدات شبكات وأمن معلومات" font-size="16" line-height="24" line-count="2" bounds="[63,1607][1040,1717]"/>
+<node class="android.widget.TextView" resource-id="com.masraf.corporate:id/tx_amt_3" text="129,000 ر.س" font-size="14" line-height="20" bounds="[63,1759][457,1817]"/>
+<node class="android.widget.Button" resource-id="com.masraf.corporate:id/tx_det_3" text="التفاصيل" clickable="true" font-size="14" line-height="20" bounds="[704,1727][1040,1853]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.masraf.corporate:id/tx_4" bounds="[53,1895][1050,2163]">
+<node class="android.widget.TextView" resource-id="com.masraf.corporate:id/tx_desc_4" text="رسوم اشتراك بوابة المدفوعات الفورية" font-size="16" line-height="24" line-count="2" bounds="[63,1906][1040,2016]"/>
+<node class="android.widget.TextView" resource-id="com.masraf.corporate:id/tx_amt_4" text="18,450 ر.س" font-size="14" line-height="20" bounds="[63,2058][457,2116]"/>
+<node class="android.widget.Button" resource-id="com.masraf.corporate:id/tx_det_4" text="التفاصيل" clickable="true" font-size="14" line-height="20" bounds="[704,2027][1040,2153]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.masraf.corporate:id/foot_nav" bounds="[53,2242][1050,2378]">
+<node class="android.widget.Button" resource-id="com.masraf.corporate:id/fn_0" text="كشف" clickable="true" bounds="[719,2247][1029,2373]"/>
+<node class="android.widget.Button" resource-id="com.masraf.corporate:id/fn_1" text="تحويل" clickable="true" bounds="[383,2247][693,2373]"/>
+<node class="android.widget.Button" resource-id="com.masraf.corporate:id/fn_2" text="إعدادات" clickable="true" bounds="[58,2247][352,2373]"/>
+</node></node></hierarchy>
