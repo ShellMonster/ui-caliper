@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  analyzeDarkSurfaceGlare,
-  DARK_CANVAS_MAX_DOMINANT_LUMINANCE,
-  DARK_CANVAS_MIN_DARK_RATIO,
-  MAX_GLARE_ROIS,
-  MIN_GLARE_ERODED_CORE_AREA_LOGICAL_SQ,
-} from '../../../src/core/optical/dark-surface-glare.js';
+import { analyzeDarkSurfaceGlare } from '../../../src/core/optical/dark-surface-glare.js';
 import { createPixelImage } from '../../../src/core/png-codec.js';
 import type { VisualAtom } from '../../../src/core/types/atom.js';
 import {
@@ -34,11 +28,7 @@ function makeIconSlot(id: string, x: number, y: number, w: number, h: number, ov
 }
 
 describe('L0 optical-deep: dark-surface glare ROI engine & soft-shadow card boundary visibility', () => {
-  it('enforces dark-canvas luminance/ratio gates and MIN_GLARE_ERODED_CORE_AREA_LOGICAL_SQ=225 knife-edge', () => {
-    expect(DARK_CANVAS_MAX_DOMINANT_LUMINANCE).toBe(0.07);
-    expect(DARK_CANVAS_MIN_DARK_RATIO).toBe(0.55);
-    expect(MIN_GLARE_ERODED_CORE_AREA_LOGICAL_SQ).toBe(225);
-
+  it('decouples dark-canvas luminance (<=0.07) and darkRatio (>=0.55) gates and locks 225 eroded core area knife-edge', () => {
     // 1. Missing screenshot & invalid scaleFactor honest skips
     expect(
       analyzeDarkSurfaceGlare({
@@ -56,17 +46,71 @@ describe('L0 optical-deep: dark-surface glare ROI engine & soft-shadow card boun
       }).skipReason,
     ).toBe('invalid-scale-factor');
 
-    // 2. Canvas darkness gate: luminance > 0.07 ([82, 82, 82] => ~0.084) skips as 'not-dark-canvas'
-    const lightGrayImg = createPixelImage(240, 200, [82, 82, 82, 255]);
-    const notDark = analyzeDarkSurfaceGlare({
-      screenshot: lightGrayImg,
-      atoms: [makeIconSlot('ic-1', 60, 60, 32, 32)],
+    // 2a. Decoupled dominantLuminance <= 0.07 gate (darkRatio === 1.00 >= 0.55 ALWAYS holds!):
+    //     - [79,79,79] => lum ≈ 0.0782 <= 0.08 (darkRatio = 1.00), round2(lum) = 0.08 > 0.07 -> SKIP!
+    //     - [75,75,75] => lum ≈ 0.0704 <= 0.08 (darkRatio = 1.00), round2(lum) = 0.07 <= 0.07 -> MEASURED!
+    const lumFail = analyzeDarkSurfaceGlare({
+      screenshot: createPixelImage(240, 200, [79, 79, 79, 255]),
+      atoms: [makeIconSlot('ic-lum-fail', 60, 60, 32, 32)],
       viewport: { width: 240, height: 200 },
       scaleFactor: 1,
     });
-    expect(notDark.state).toBe('skipped');
-    expect(notDark.skipReason).toBe('not-dark-canvas');
-    expect(notDark.canvasDominantLuminance).toBeGreaterThan(0.07);
+    expect(lumFail.state).toBe('skipped');
+    expect(lumFail.skipReason).toBe('not-dark-canvas');
+    expect(lumFail.canvasDarkRatio).toBe(1);
+    expect(lumFail.canvasDominantLuminance).toBe(0.08);
+
+    const lumPass = analyzeDarkSurfaceGlare({
+      screenshot: createPixelImage(240, 200, [75, 75, 75, 255]),
+      atoms: [makeIconSlot('ic-lum-pass', 60, 60, 32, 32)],
+      viewport: { width: 240, height: 200 },
+      scaleFactor: 1,
+    });
+    expect(lumPass.state).toBe('measured');
+    expect(lumPass.canvasDarkRatio).toBe(1);
+    expect(lumPass.canvasDominantLuminance).toBe(0.07);
+
+    // 2b. Decoupled darkRatio >= 0.55 gate (dominantLuminance === 0.05 <= 0.07 ALWAYS holds!):
+    //     On a 256x256 canvas (16x16 sampling grid of 16x16px tiles):
+    //     - 133 dark tiles [60,60,60] + 123 light tiles [220,220,220] => median=0.05 (raw 0.045), darkRatio=0.52 < 0.55 -> SKIP!
+    //     - 144 dark tiles [60,60,60] + 112 light tiles [220,220,220] => median=0.05 (raw 0.045), darkRatio=0.56 >= 0.55 -> MEASURED!
+    const buildTiledCanvas = (darkTileCount: number) => {
+      const img = createPixelImage(256, 256, [220, 220, 220, 255]);
+      for (let t = 0; t < darkTileCount; t++) {
+        const tx = (t % 16) * 16;
+        const ty = Math.floor(t / 16) * 16;
+        for (let y = ty; y < ty + 16; y++) {
+          for (let x = tx; x < tx + 16; x++) {
+            const idx = (y * 256 + x) * 4;
+            img.data[idx] = 60;
+            img.data[idx + 1] = 60;
+            img.data[idx + 2] = 60;
+            img.data[idx + 3] = 255;
+          }
+        }
+      }
+      return img;
+    };
+    const ratioFail = analyzeDarkSurfaceGlare({
+      screenshot: buildTiledCanvas(133),
+      atoms: [makeIconSlot('ic-ratio-fail', 16, 16, 32, 32)],
+      viewport: { width: 256, height: 256 },
+      scaleFactor: 1,
+    });
+    expect(ratioFail.state).toBe('skipped');
+    expect(ratioFail.skipReason).toBe('not-dark-canvas');
+    expect(ratioFail.canvasDominantLuminance).toBe(0.05);
+    expect(ratioFail.canvasDarkRatio).toBe(0.52);
+
+    const ratioPass = analyzeDarkSurfaceGlare({
+      screenshot: buildTiledCanvas(144),
+      atoms: [makeIconSlot('ic-ratio-pass', 16, 16, 32, 32)],
+      viewport: { width: 256, height: 256 },
+      scaleFactor: 1,
+    });
+    expect(ratioPass.state).toBe('measured');
+    expect(ratioPass.canvasDominantLuminance).toBe(0.05);
+    expect(ratioPass.canvasDarkRatio).toBe(0.56);
 
     // 3. Eroded core area knife-edge at scaleFactor=2 (erosionRadiusPx=5 => trims 10px physical = 5px logical):
     //    - 20x20 logical white sticker => (40-10)^2 / 4 = 225 logical sq px -> EXACT TRIGGER!
@@ -203,7 +247,7 @@ describe('L0 optical-deep: dark-surface glare ROI engine & soft-shadow card boun
       scaleFactor: 1,
     });
     expect(capRes.state).toBe('measured');
-    expect(capRes.roisEvaluated).toBe(MAX_GLARE_ROIS);
+    expect(capRes.roisEvaluated).toBe(32);
     expect(capRes.roisTruncated).toBe(3);
 
     // Oversized physical ROI: 70x70 logical @ 2x = 140x140 > 128px -> truncated cleanly
@@ -328,6 +372,38 @@ describe('L0 optical-deep: dark-surface glare ROI engine & soft-shadow card boun
     expectCleanWithExecutionProof(
       { analysis: twoEdgeRes, atoms: [twoEdgeCard] },
       { expectedTargets: ['two-edge-card'], requireOpticalExecuted: true },
+    );
+
+    // Near-identical #fcfdfe backdrop (fillDelta ≈ 0.012 < 0.032) where ONLY soft outer shadow
+    // prevents #034 surface-boundary-invisible (proves shadow borderDelta >= 0.04 decides 0 FP!)
+    const nearMeltedShadowScene = renderSynthScene({
+      width: 280,
+      height: 200,
+      ssaaFactor: 2,
+      background: [252, 253, 254, 1],
+      boxes: [
+        { id: 'footer-bar', x: 0, y: 158, width: 280, height: 42, fill: [15, 23, 42, 1] },
+        {
+          id: 'shadow-only-card',
+          x: 40,
+          y: 30,
+          width: 200,
+          height: 110,
+          radii: 8,
+          fill: [255, 255, 255, 1],
+          outerShadow: { offsetY: 2, blur: 6, color: [15, 23, 42, 0.22] },
+        },
+      ],
+    });
+    const shadowOnlyCard = makeOpticalCardAtom('shadow-only-fcfdfe', rectOf(40, 30, 200, 110));
+    const shadowOnlyRes = runOpticalPipeline({
+      atoms: [shadowOnlyCard],
+      image: synthToPixelImage(nearMeltedShadowScene),
+      viewport: { width: 280, height: 200 },
+    });
+    expectCleanWithExecutionProof(
+      { analysis: shadowOnlyRes, atoms: [shadowOnlyCard] },
+      { expectedTargets: ['shadow-only-fcfdfe'], requireOpticalExecuted: true },
     );
   });
 });

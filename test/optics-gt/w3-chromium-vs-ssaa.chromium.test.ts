@@ -112,7 +112,7 @@ afterAll(async () => {
 });
 
 describe('L-C W3-2 (Live Chromium vs 8x8 SSAA): Multi-script, gradient, shadow, Halo & SVG icon parity', () => {
-  it('achieves 100% rule-set parity across multi-script, short numeric, gradient, soft-shadow card & O80B Halo cases', async () => {
+  it('achieves 100% rule-set parity across multi-script, descender, accent, short numeric & RTL cases', async () => {
     const liveCases = [
       {
         id: 'descender-clean',
@@ -144,31 +144,6 @@ describe('L-C W3-2 (Live Chromium vs 8x8 SSAA): Multi-script, gradient, shadow, 
           <button id="target-el" dir="rtl" style="width:152px;height:40px;background:#0f172a;color:#ffffff;border:0;border-radius:8px;font-size:16px;line-height:40px;">HELO 08</button>
         </div>`,
       },
-      {
-        id: 'gradient-low-contrast',
-        html: `<div style="width:320px;height:220px;background:#e2e8f0;display:flex;align-items:center;justify-content:center;">
-          <button id="target-el" style="width:168px;height:40px;background:linear-gradient(90deg,#f8fafc,#eef2f6);color:#9ca3af;border:1px solid #cbd5e1;border-radius:8px;font-size:16px;line-height:38px;">DEPLOY</button>
-        </div>`,
-      },
-      {
-        id: 'soft-shadow-card',
-        html: `<div style="width:320px;height:220px;background:#f8fafc;position:relative;">
-          <div style="position:absolute;left:0;top:164px;width:320px;height:56px;background:#0f172a;"></div>
-          <article id="target-el" style="position:absolute;left:48px;top:30px;width:224px;height:108px;background:#ffffff;border:0;border-radius:8px;box-shadow:0 2px 10px rgba(15,23,42,0.20);padding:16px;color:#0f172a;font-size:14px;">Shadow Card</article>
-        </div>`,
-      },
-      {
-        id: 'o80b-halo-high',
-        html: `<div style="width:320px;height:220px;background:#e2e8f0;display:flex;align-items:center;justify-content:center;">
-          <button id="target-el" style="width:176px;height:42px;background:#ffffff;color:#0f172a;border:1px solid #94a3b8;border-radius:6px;font-size:18px;line-height:40px;letter-spacing:1px;">O80B</button>
-        </div>`,
-      },
-      {
-        id: 'o80b-halo-low',
-        html: `<div style="width:320px;height:220px;background:#e2e8f0;display:flex;align-items:center;justify-content:center;">
-          <button id="target-el" style="width:176px;height:42px;background:#ffffff;color:#cbd5e1;border:1px solid #94a3b8;border-radius:6px;font-size:18px;line-height:40px;letter-spacing:1px;">O80B</button>
-        </div>`,
-      },
     ];
 
     const liveResults = await runBatchStaticCases(liveCases, {
@@ -178,11 +153,8 @@ describe('L-C W3-2 (Live Chromium vs 8x8 SSAA): Multi-script, gradient, shadow, 
       analyzeOptions: { checkPillOptical: true, opticalV2: true },
     });
 
-    // Build matching 8x8 SSAA scenes for every live case and verify 100% rule-set parity!
     const ssaaPairs: ReadonlyArray<{
       readonly id: string;
-      readonly template?: GlyphTemplateId;
-      readonly text?: string;
       readonly expectRules: readonly string[];
       readonly build: () => { readonly atoms: readonly VisualAtom[]; readonly png: Buffer; readonly v2: boolean };
     }> = [
@@ -246,6 +218,71 @@ describe('L-C W3-2 (Live Chromium vs 8x8 SSAA): Multi-script, gradient, shadow, 
           return { atoms: [makeSynthAtom('target-el', 84, 90, 152, 40, { text: 'العربية', borderRadiusPx: 8 })], png: out.png, v2: true };
         },
       },
+    ];
+
+    for (const pair of ssaaPairs) {
+      const liveView = liveResults.get(pair.id)!;
+      const synth = pair.build();
+      const synthRes = analyzeAtomsAndOptical({
+        atoms: synth.atoms,
+        viewport: { width: 320, height: 220 },
+        platform: 'web',
+        unit: 'px',
+        scaleFactor: 1,
+        stats: { probedOpticalAtomIds: synth.atoms.map((a) => a.id) },
+        decodedScreenshot: decodePng(synth.png),
+        checkPillOptical: true,
+        opticalV2: synth.v2,
+        extendedContext: makeDocCtx(320, 220, synth.atoms),
+      });
+      expect(uniqueRuleNames(liveView.analysis.findings), `Live rules for ${pair.id}`).toEqual(pair.expectRules);
+      expect(uniqueRuleNames(synthRes.findings), `SSAA parity for ${pair.id}`).toEqual(pair.expectRules);
+      expectCleanWithExecutionProof(liveView.analysis, { expectedTargets: ['#target-el'], requireOpticalExecuted: true });
+      expectCleanWithExecutionProof({ analysis: synthRes, atoms: synth.atoms }, { expectedTargets: ['#target-el'], requireOpticalExecuted: true });
+    }
+  }, 15_000);
+
+  it('achieves 100% rule-set parity across gradient contrast, soft-shadow card & O80B Halo v2 cases', async () => {
+    const liveCases = [
+      {
+        id: 'gradient-low-contrast',
+        html: `<div style="width:320px;height:220px;background:#e2e8f0;display:flex;align-items:center;justify-content:center;">
+          <button id="target-el" style="width:168px;height:40px;background:linear-gradient(90deg,#f8fafc,#eef2f6);color:#9ca3af;border:1px solid #cbd5e1;border-radius:8px;font-size:16px;line-height:38px;">DEPLOY</button>
+        </div>`,
+      },
+      {
+        id: 'soft-shadow-card',
+        html: `<div style="width:320px;height:220px;background:#f8fafc;position:relative;">
+          <div style="position:absolute;left:0;top:164px;width:320px;height:56px;background:#0f172a;"></div>
+          <article id="target-el" style="position:absolute;left:48px;top:30px;width:224px;height:108px;background:#ffffff;border:0;border-radius:8px;box-shadow:0 2px 10px rgba(15,23,42,0.20);padding:16px;color:#0f172a;font-size:14px;">Shadow Card</article>
+        </div>`,
+      },
+      {
+        id: 'o80b-halo-high',
+        html: `<div style="width:320px;height:220px;background:#e2e8f0;display:flex;align-items:center;justify-content:center;">
+          <button id="target-el" style="width:176px;height:42px;background:#ffffff;color:#0f172a;border:1px solid #94a3b8;border-radius:6px;font-size:18px;line-height:40px;letter-spacing:1px;">O80B</button>
+        </div>`,
+      },
+      {
+        id: 'o80b-halo-low',
+        html: `<div style="width:320px;height:220px;background:#e2e8f0;display:flex;align-items:center;justify-content:center;">
+          <button id="target-el" style="width:176px;height:42px;background:#ffffff;color:#cbd5e1;border:1px solid #94a3b8;border-radius:6px;font-size:18px;line-height:40px;letter-spacing:1px;">O80B</button>
+        </div>`,
+      },
+    ];
+
+    const liveResults = await runBatchStaticCases(liveCases, {
+      viewport: PARITY_VP,
+      mode: 'sequential',
+      sharedCss: SHARED_RESET_CSS,
+      analyzeOptions: { checkPillOptical: true, opticalV2: true },
+    });
+
+    const ssaaPairs: ReadonlyArray<{
+      readonly id: string;
+      readonly expectRules: readonly string[];
+      readonly build: () => { readonly atoms: readonly VisualAtom[]; readonly png: Buffer; readonly v2: boolean };
+    }> = [
       {
         id: 'gradient-low-contrast',
         expectRules: ['low-contrast-text'],
@@ -332,20 +369,14 @@ describe('L-C W3-2 (Live Chromium vs 8x8 SSAA): Multi-script, gradient, shadow, 
       expect(ssaaRules, `SSAA vs Live Chromium rule parity for ${pair.id}`).toEqual(liveRules);
 
       if (pair.expectRules.length === 0) {
-        expectCleanWithExecutionProof(liveView.analysis, {
-          expectedTargets: ['#target-el'],
-          requireOpticalExecuted: true,
-        });
-        expectCleanWithExecutionProof(
-          { analysis: synthRes, atoms: synth.atoms },
-          { expectedTargets: ['#target-el'], requireOpticalExecuted: true },
-        );
+        expectCleanWithExecutionProof(liveView.analysis, { expectedTargets: ['#target-el'], requireOpticalExecuted: true });
+        expectCleanWithExecutionProof({ analysis: synthRes, atoms: synth.atoms }, { expectedTargets: ['#target-el'], requireOpticalExecuted: true });
       } else {
         expect(liveView.analysis.findings.length).toBeGreaterThanOrEqual(1);
         expect(synthRes.findings.length).toBeGreaterThanOrEqual(1);
       }
     }
-  });
+  }, 15_000);
 
   it('agrees within <= 0.35px on inkCentroidOffsetY and eccentric SVG play-icon 2D centroid between Chromium and 8x8 SSAA', async () => {
     await withIsolatedPage({ viewport: { width: 320, height: 220 } }, async (page) => {

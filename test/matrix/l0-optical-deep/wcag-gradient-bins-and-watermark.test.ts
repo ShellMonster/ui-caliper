@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  LARGE_TEXT_CONTRAST,
-  NORMAL_TEXT_CONTRAST,
   reportedContrastRatio,
   resolveBinnedContrastOutcome,
 } from '../../../src/core/optical/contrast-wcag.js';
@@ -255,14 +253,14 @@ describe('L0 optical-deep: unrounded WCAG thresholds, 2/3 bin consensus & waterm
       ...Array.from({ length: 5 }, () => ({ rgb: [15, 23, 42] as const })),
       ...Array.from({ length: 4 }, () => ({ rgb: [170, 175, 185] as const })),
     ];
-    expect(resolveBinnedContrastOutcome(splitHighPeaks, bg, NORMAL_TEXT_CONTRAST)).toBeUndefined();
+    expect(resolveBinnedContrastOutcome(splitHighPeaks, bg, 4.5)).toBeUndefined();
 
     // 6/9 bins (= 2/3 exact knife-edge) at [15, 23, 42] => MUST pass using real sampled pixel!
     const consensusPeaks = [
       ...Array.from({ length: 6 }, () => ({ rgb: [15, 23, 42] as const })),
       ...Array.from({ length: 3 }, () => ({ rgb: [170, 175, 185] as const })),
     ];
-    const consensusOut = resolveBinnedContrastOutcome(consensusPeaks, bg, NORMAL_TEXT_CONTRAST);
+    const consensusOut = resolveBinnedContrastOutcome(consensusPeaks, bg, 4.5);
     expect(consensusOut).toBeDefined();
     expect(consensusOut!.fgRgb).toEqual([15, 23, 42]);
     expect(consensusOut!.ratio).toBeGreaterThan(15);
@@ -273,11 +271,11 @@ describe('L0 optical-deep: unrounded WCAG thresholds, 2/3 bin consensus & waterm
       ...Array.from({ length: 5 }, () => ({ rgb: [155, 155, 155] as const })),
       ...Array.from({ length: 4 }, () => ({ rgb: [200, 140, 140] as const })),
     ];
-    const splitLowOut = resolveBinnedContrastOutcome(splitLowPeaks, bg, NORMAL_TEXT_CONTRAST);
+    const splitLowOut = resolveBinnedContrastOutcome(splitLowPeaks, bg, 4.5);
     expect(splitLowOut).toBeDefined();
     expect(splitLowOut!.fgRgb).toEqual([155, 155, 155]);
     expect(splitLowOut!.ratio).toBeCloseTo(wcagContrastRatio([155, 155, 155], bg), 4);
-    expect(splitLowOut!.ratio).toBeLessThan(LARGE_TEXT_CONTRAST);
+    expect(splitLowOut!.ratio).toBeLessThan(3.0);
 
     // 2. End-to-end pipeline verification: two-tone text inside a single button where half bins
     //    are dark blue [15, 23, 42] (>17:1) and half are vivid red [220, 40, 40] (dist > 32)

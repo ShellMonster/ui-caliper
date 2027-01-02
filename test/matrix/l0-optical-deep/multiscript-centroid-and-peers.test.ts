@@ -364,39 +364,62 @@ describe('L0 optical-deep: multi-script centroids, short numeric pills, dual ico
       tolerance: 1.5,
     });
 
-    // Flip each of the 5 gating keys independently -> 0 FP!
+    // Flip each of the 5 identity keys + unseparated leading-icon exemption -> 0 FP!
     const gateFlips: ReadonlyArray<{ readonly name: string; readonly patch: Partial<typeof p2> }> = [
       { name: 'diff-region', patch: { regionId: 'sidebar' } },
       { name: 'diff-overlay', patch: { fixedOverlayGroupId: 'ov-2' } },
       { name: 'diff-subkind', patch: { subKind: 'pill' } },
       { name: 'diff-controlTag', patch: { controlTag: 'button' } },
       { name: 'diff-group', patch: { controlGroupId: 'grp-b' } },
+      // peers.ts:33: pill declaring hasLeadingIcon without a separated iconRect is excluded from peer drift
+      { name: 'unsplit-icon', patch: { hasLeadingIcon: true } },
     ];
     for (const flip of gateFlips) {
       const p2Flipped = { ...p2, id: `peer-2-${flip.name}`, selector: `#peer-2-${flip.name}`, ...flip.patch };
-      const res = runOpticalPipeline({
-        atoms: [p1, p2Flipped],
-        image: peerImg,
-        viewport: { width: vw, height: vh },
-        scaleFactor: scale,
-      });
+      const res = runOpticalPipeline({ atoms: [p1, p2Flipped], image: peerImg, viewport: { width: vw, height: vh }, scaleFactor: scale });
       expectCleanWithExecutionProof(
         { analysis: res, atoms: [p1, p2Flipped] },
-        {
-          expectedTargets: ['peer-1', `peer-2-${flip.name}`],
-          requireOpticalExecuted: true,
-          minOpticalEvaluated: 2,
-          forbidRules: ['pill-group-text-padding-drift'],
-        },
+        { expectedTargets: ['peer-1', `peer-2-${flip.name}`], requireOpticalExecuted: true, minOpticalEvaluated: 2, forbidRules: ['pill-group-text-padding-drift'] },
       );
     }
 
-    // Stacked input fields: misaligned text inset triggers #032; side-by-side search icon field + plain field -> 0 FP
+    // Flip each of the 3 geometric peer gates (wRatio > 3, |h1-h2| > 4, overlap < 0.5*minH) -> 0 FP!
+    const geomFlips: ReadonlyArray<{
+      readonly name: string;
+      readonly b1: { readonly x: number; readonly y: number; readonly w: number; readonly h: number; readonly gx: number; readonly gy: number; readonly gw: number; readonly gh: number };
+      readonly b2: { readonly x: number; readonly y: number; readonly w: number; readonly h: number; readonly gx: number; readonly gy: number; readonly gw: number; readonly gh: number };
+    }> = [
+      // 1. wRatio = 132 / 40 = 3.3 > 3.0 (identical heights, full overlap, 2px topGap drift)
+      { name: 'wRatio-gt3', b1: { x: 30, y: 80, w: 40, h: 40, gx: 39, gy: 90.5, gw: 22, gh: 18 }, b2: { x: 100, y: 80, w: 132, h: 40, gx: 136, gy: 92.2, gw: 60, gh: 18 } },
+      // 2. |h1 - h2| = |34 - 40| = 6 > 4 (same width, 34px overlap, topGap differs by 3.6px, both |asym| < 1.5)
+      { name: 'hDiff-gt4', b1: { x: 30, y: 80, w: 120, h: 34, gx: 60, gy: 88.5, gw: 60, gh: 16 }, b2: { x: 180, y: 80, w: 120, h: 40, gx: 210, gy: 92.6, gw: 60, gh: 16 } },
+      // 3. overlap = 120 - 102 = 18 < 0.5 * 40 = 20 (same 120x40 dimensions, 1.7px topGap drift)
+      { name: 'overlap-lt-half', b1: { x: 30, y: 80, w: 120, h: 40, gx: 60, gy: 90.5, gw: 60, gh: 18 }, b2: { x: 180, y: 102, w: 120, h: 40, gx: 210, gy: 114.2, gw: 60, gh: 18 } },
+    ];
+    for (const gf of geomFlips) {
+      const gScene = renderSynthScene({
+        width: vw * scale, height: vh * scale, ssaaFactor: 2, background: [241, 245, 249, 1],
+        boxes: [
+          { id: 'gb1', x: gf.b1.x * scale, y: gf.b1.y * scale, width: gf.b1.w * scale, height: gf.b1.h * scale, radii: 6 * scale, fill: [15, 23, 42, 1] },
+          { id: 'gb2', x: gf.b2.x * scale, y: gf.b2.y * scale, width: gf.b2.w * scale, height: gf.b2.h * scale, radii: 6 * scale, fill: [15, 23, 42, 1] },
+        ],
+        glyphs: [
+          { id: 'gg1', template: 'HE', x: gf.b1.gx * scale, y: gf.b1.gy * scale, width: gf.b1.gw * scale, height: gf.b1.gh * scale, color: [255, 255, 255, 1], containerBoxId: 'gb1' },
+          { id: 'gg2', template: 'HE', x: gf.b2.gx * scale, y: gf.b2.gy * scale, width: gf.b2.gw * scale, height: gf.b2.gh * scale, color: [255, 255, 255, 1], containerBoxId: 'gb2' },
+        ],
+      });
+      const ga1 = makeOpticalControlAtom(`${gf.name}-1`, rectOf(gf.b1.x, gf.b1.y, gf.b1.w, gf.b1.h), { text: 'OK', controlTag: 'pill', controlGroupId: 'grp-g', regionId: 'main' });
+      const ga2 = makeOpticalControlAtom(`${gf.name}-2`, rectOf(gf.b2.x, gf.b2.y, gf.b2.w, gf.b2.h), { text: 'NEXT', controlTag: 'pill', controlGroupId: 'grp-g', regionId: 'main' });
+      const gRes = runOpticalPipeline({ atoms: [ga1, ga2], image: synthToPixelImage(gScene), viewport: { width: vw, height: vh }, scaleFactor: scale });
+      expectCleanWithExecutionProof(
+        { analysis: gRes, atoms: [ga1, ga2] },
+        { expectedTargets: [`${gf.name}-1`, `${gf.name}-2`], requireOpticalExecuted: true, minOpticalEvaluated: 2, forbidRules: ['pill-group-text-padding-drift'] },
+      );
+    }
+
+    // Stacked input fields: misaligned text inset triggers #032; stacked search-input + text-input (same X column!) -> 0 FP via controlTag bucketing!
     const fieldScene = renderSynthScene({
-      width: 360,
-      height: 220,
-      ssaaFactor: 4,
-      background: [241, 245, 249, 1],
+      width: 360, height: 220, ssaaFactor: 4, background: [241, 245, 249, 1],
       boxes: [
         { id: 'f1', x: 40, y: 30, width: 160, height: 36, radii: 6, fill: [255, 255, 255, 1], stroke: { color: [148, 163, 184, 1], width: 1 } },
         { id: 'f2', x: 40, y: 90, width: 160, height: 36, radii: 6, fill: [255, 255, 255, 1], stroke: { color: [148, 163, 184, 1], width: 1 } },
@@ -408,56 +431,35 @@ describe('L0 optical-deep: multi-script centroids, short numeric pills, dual ico
     });
     const f1 = makeOpticalControlAtom('field-top', rectOf(40, 30, 160, 36), { subKind: 'field', text: 'NAME', controlTag: 'text-input' });
     const f2 = makeOpticalControlAtom('field-bot', rectOf(40, 90, 160, 36), { subKind: 'field', text: 'MAIL', controlTag: 'text-input' });
-    const fieldDriftRes = runOpticalPipeline({
-      atoms: [f1, f2],
-      image: synthToPixelImage(fieldScene),
-      viewport: { width: 360, height: 220 },
-      scaleFactor: 1,
-    });
+    const fieldDriftRes = runOpticalPipeline({ atoms: [f1, f2], image: synthToPixelImage(fieldScene), viewport: { width: 360, height: 220 }, scaleFactor: 1 });
     expectFindingContract(fieldDriftRes.findings, {
-      rule: 'field-group-text-inset-drift',
-      subject: 'field-bot',
-      anchor: 'field-top',
-      axis: 'optical',
-      signedDelta: 8,
-      tolerance: 1.5,
+      rule: 'field-group-text-inset-drift', subject: 'field-bot', anchor: 'field-top', axis: 'optical', signedDelta: 8, tolerance: 1.5,
     });
 
-    // Side-by-side (different X columns) search-icon field + plain field -> 0 FP on #032
-    const sideFieldScene = renderSynthScene({
-      width: 440,
-      height: 200,
-      ssaaFactor: 4,
-      background: [241, 245, 249, 1],
+    // Same X column (x=40) stacked search-input (leading icon + textLeftInset ≈ 22px) above plain text-input (textLeftInset ≈ 12px, Δ=10px ∈ [2.5, 14]):
+    // controlTag bucketing ('search-input' vs 'text-input') MUST prevent false #032!
+    const stackedSearchScene = renderSynthScene({
+      width: 360, height: 220, ssaaFactor: 4, background: [241, 245, 249, 1],
       boxes: [
-        { id: 'sf1', x: 30, y: 80, width: 170, height: 36, radii: 6, fill: [255, 255, 255, 1], stroke: { color: [148, 163, 184, 1], width: 1 } },
-        { id: 'sf2', x: 230, y: 80, width: 170, height: 36, radii: 6, fill: [255, 255, 255, 1], stroke: { color: [148, 163, 184, 1], width: 1 } },
+        { id: 'sf1', x: 40, y: 30, width: 170, height: 36, radii: 6, fill: [255, 255, 255, 1], stroke: { color: [148, 163, 184, 1], width: 1 } },
+        { id: 'sf2', x: 40, y: 90, width: 170, height: 36, radii: 6, fill: [255, 255, 255, 1], stroke: { color: [148, 163, 184, 1], width: 1 } },
       ],
       glyphs: [
-        { id: 's-ic', template: 'search-magnifier', x: 40, y: 90, width: 16, height: 16, color: [100, 116, 139, 1], containerBoxId: 'sf1' },
-        { id: 's-tx', template: 'HE', x: 64, y: 90, width: 64, height: 16, color: [15, 23, 42, 1], containerBoxId: 'sf1' },
-        { id: 'p-tx', template: 'HE', x: 242, y: 90, width: 64, height: 16, color: [15, 23, 42, 1], containerBoxId: 'sf2' },
+        { id: 's-ic', template: 'search-magnifier', x: 46, y: 42, width: 11, height: 11, color: [100, 116, 139, 1], containerBoxId: 'sf1' },
+        { id: 's-tx', template: 'HE', x: 62, y: 40, width: 64, height: 16, color: [15, 23, 42, 1], containerBoxId: 'sf1' },
+        { id: 'p-tx', template: 'HE', x: 52, y: 100, width: 64, height: 16, color: [15, 23, 42, 1], containerBoxId: 'sf2' },
       ],
     });
-    const sf1 = makeOpticalControlAtom('search-field', rectOf(30, 80, 170, 36), {
+    const sf1 = makeOpticalControlAtom('stacked-search-field', rectOf(40, 30, 170, 36), {
       subKind: 'field', text: 'SEARCH', hasLeadingIcon: true, controlTag: 'search-input',
     });
-    const sf2 = makeOpticalControlAtom('plain-field', rectOf(230, 80, 170, 36), {
+    const sf2 = makeOpticalControlAtom('stacked-plain-field', rectOf(40, 90, 170, 36), {
       subKind: 'field', text: 'FILTER', controlTag: 'text-input',
     });
-    const sideFieldRes = runOpticalPipeline({
-      atoms: [sf1, sf2],
-      image: synthToPixelImage(sideFieldScene),
-      viewport: { width: 440, height: 200 },
-      scaleFactor: 1,
-    });
+    const stackedFieldRes = runOpticalPipeline({ atoms: [sf1, sf2], image: synthToPixelImage(stackedSearchScene), viewport: { width: 360, height: 220 }, scaleFactor: 1 });
     expectCleanWithExecutionProof(
-      { analysis: sideFieldRes, atoms: [sf1, sf2] },
-      {
-        expectedTargets: ['search-field', 'plain-field'],
-        requireOpticalExecuted: true,
-        minOpticalEvaluated: 2,
-      },
+      { analysis: stackedFieldRes, atoms: [sf1, sf2] },
+      { expectedTargets: ['stacked-search-field', 'stacked-plain-field'], requireOpticalExecuted: true, minOpticalEvaluated: 2 },
     );
   });
 });
