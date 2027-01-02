@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error -- pure Node ESM verification script without .d.ts
-import { runMutationVerification } from '../../scripts/verify-mutations.mjs';
+import { resolveTestTargets, runMutationVerification } from '../../scripts/verify-mutations.mjs';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const SCRIPT_PATH = join(REPO_ROOT, 'scripts/verify-mutations.mjs');
@@ -25,6 +25,7 @@ interface ExecReport {
   readonly timeouts: number;
   readonly killRatePercent: number;
   readonly sandboxPath: string;
+  readonly tests: ReadonlyArray<string>;
   readonly results: ReadonlyArray<{
     readonly kind: string;
     readonly direction: string;
@@ -190,4 +191,66 @@ assert.equal(evaluateAlignmentDelta(10, 10, false, 21).truncated, true);
     expect(report.results[0].exitCode).toBe(1);
     expect(existsSync(report.sandboxPath)).toBe(false);
   }, 30_000);
+
+  it('expands directory arguments to pure-Node *.test.ts files and kills mutants across comma-separated multi-file suites with zero /tmp residue', () => {
+    const resolvedDir = resolveTestTargets(join(REPO_ROOT, 'test/matrix/l0-rails')) as string[];
+    expect(resolvedDir.length).toBeGreaterThanOrEqual(3);
+    expect(resolvedDir.every((p) => p.endsWith('.test.ts') && !p.endsWith('.chromium.test.ts'))).toBe(true);
+
+    const workDir = mkdtempSync(join(tmpdir(), 'caliper-mut-multi-'));
+    try {
+      const targetFile = join(workDir, 'multi.ts');
+      const testA = join(workDir, 'part-a.check.mjs');
+      const testB = join(workDir, 'part-b.check.mjs');
+      writeFileSync(
+        targetFile,
+        `export function checkPair(x: number, exempt: boolean): number {\n  if (exempt) return 0;\n  return x > 10 ? x - 5 : 0;\n}\n`,
+      );
+      writeFileSync(
+        testA,
+        `import assert from 'node:assert/strict';\nimport { checkPair } from './multi.ts';\nassert.equal(checkPair(50, true), 0);\n`,
+      );
+      writeFileSync(
+        testB,
+        `import assert from 'node:assert/strict';\nimport { checkPair } from './multi.ts';\nassert.equal(checkPair(10, false), 0);\nassert.equal(checkPair(11, false), 6);\n`,
+      );
+
+      // Individually testA misses threshold/sign mutants, while testA,testB jointly kill 100%
+      const soloReport = runMutationVerification({
+        target: targetFile,
+        test: testA,
+      }) as ExecReport;
+      expect(soloReport.survived).toBeGreaterThan(0);
+      expect(existsSync(soloReport.sandboxPath)).toBe(false);
+
+      const jointReport = runMutationVerification({
+        target: targetFile,
+        test: `${testA},${testB}`,
+      }) as ExecReport;
+      expect(jointReport.tests).toHaveLength(2);
+      expect(jointReport.compileErrors).toBe(0);
+      expect(jointReport.survived).toBe(0);
+      expect(jointReport.killed).toBe(jointReport.totalMutants);
+      expect(jointReport.killRatePercent).toBe(100);
+      expect(existsSync(jointReport.sandboxPath)).toBe(false);
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it('executes directory + explicit file comma-separated Vitest suites against real in-repo src/ and cleans /tmp', () => {
+    const report = runMutationVerification({
+      target: join(REPO_ROOT, 'src/core/evidence/bounds.ts'),
+      test: `${join(REPO_ROOT, 'test/properties')},${join(REPO_ROOT, 'test/matrix/l0-spacing/mobile-and-grid.test.ts')}`,
+      kinds: ['MUT-TRUNC'],
+      maxMutants: 1,
+    }) as ExecReport;
+
+    expect(report.mode).toBe('execute');
+    expect(report.tests.length).toBeGreaterThanOrEqual(2);
+    expect(report.compileErrors).toBe(0);
+    expect(report.killed).toBe(1);
+    expect(report.survived).toBe(0);
+    expect(existsSync(report.sandboxPath)).toBe(false);
+  }, 45_000);
 });

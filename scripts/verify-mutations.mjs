@@ -11,10 +11,10 @@
 
 import { spawnSync } from 'node:child_process';
 import {
-  cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+  cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
@@ -244,33 +244,118 @@ function createIncrementalTypeChecker(sandboxRoot, sandboxTarget, targetInsideRe
   };
 }
 
-function runTestCommand(sandboxRoot, testPathInSandbox, timeoutMs) {
-  const isVitest = /\.(?:test|spec)\.[cm]?[jt]sx?$/.test(testPathInSandbox);
-  const nodeMajor = Number(process.versions.node.split('.')[0]);
-  const relTestPosix = relative(sandboxRoot, testPathInSandbox).split('\\').join('/');
-  const cmd = isVitest ? join(REPO_ROOT, 'node_modules/.bin/vitest') : process.execPath;
-  const args = isVitest
-    ? ['run', '--no-file-parallelism', relTestPosix]
-    : nodeMajor >= 22
-      ? [testPathInSandbox]
-      : ['--import', 'tsx', testPathInSandbox];
+const VITEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
+const NON_NODE_TEST_RE = /\.(?:chromium|integration)\.test\.ts$/;
+const TRACK_CHROMIUM_DIR_RE = /^test\/track[123]\/(?:integration|layers|reliability|ipc|layout|interfaces)\//;
 
-  const proc = spawnSync(cmd, args, {
-    cwd: sandboxRoot, encoding: 'utf8', timeout: timeoutMs, env: { ...process.env, CI: '1' },
-  });
-  const combined = `${proc.stdout ?? ''}\n${proc.stderr ?? ''}`;
-  if (proc.error && proc.error.code === 'ETIMEDOUT') {
-    return { status: 'timeout', exitCode: null, outputSnippet: 'Test timed out' };
-  }
-  const exitCode = proc.status ?? 1;
-  if (exitCode === 0) return { status: 'survived', exitCode: 0, outputSnippet: '' };
-  if (COMPILE_ERROR_RE.test(combined) || /No test files found/i.test(combined)) {
-    return { status: 'compile-error', exitCode, outputSnippet: combined.trim().slice(-400) };
-  }
-  return { status: 'killed', exitCode, outputSnippet: combined.trim().slice(-300) };
+function compareAscii(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function prepareSandbox(absTarget, absTest) {
+function collectPureNodeTestsInDir(absDir, out = []) {
+  const entries = readdirSync(absDir, { withFileTypes: true }).sort((a, b) => compareAscii(a.name, b.name));
+  for (const entry of entries) {
+    const full = join(absDir, entry.name);
+    if (entry.isDirectory()) {
+      collectPureNodeTestsInDir(full, out);
+    } else if (entry.isFile() && entry.name.endsWith('.test.ts') && !NON_NODE_TEST_RE.test(entry.name)) {
+      const rel = relative(REPO_ROOT, full).split(sep).join('/');
+      if (!TRACK_CHROMIUM_DIR_RE.test(rel)) out.push(realpathSync(full));
+    }
+  }
+  return out;
+}
+
+export function resolveTestTargets(rawTest) {
+  const rawList = Array.isArray(rawTest)
+    ? rawTest.flatMap((item) => String(item).split(','))
+    : String(rawTest).split(',');
+  const entries = rawList.map((s) => s.trim()).filter(Boolean);
+  if (entries.length === 0) throw new Error('--test must specify at least one test file or directory');
+
+  const resolved = [];
+  const seen = new Set();
+  const pushUnique = (p) => {
+    if (!seen.has(p)) {
+      seen.add(p);
+      resolved.push(p);
+    }
+  };
+  for (const entry of entries) {
+    const abs = realpathSync(resolve(entry));
+    if (statSync(abs).isDirectory()) {
+      const found = collectPureNodeTestsInDir(abs);
+      if (found.length === 0) {
+        throw new Error(`No pure-Node *.test.ts files found in directory: ${entry}`);
+      }
+      for (const f of found) pushUnique(f);
+    } else {
+      pushUnique(abs);
+    }
+  }
+  return resolved;
+}
+
+function findCommonAncestorDir(paths) {
+  const partsList = paths.map((p) => resolve(p).split(sep));
+  let commonLen = partsList[0].length;
+  for (let i = 1; i < partsList.length; i++) {
+    let j = 0;
+    while (j < commonLen && j < partsList[i].length && partsList[0][j] === partsList[i][j]) j++;
+    commonLen = j;
+  }
+  return partsList[0].slice(0, commonLen).join(sep) || sep;
+}
+
+function runTestCommand(sandboxRoot, sandboxTests, timeoutMs) {
+  const vitestFlags = sandboxTests.map((p) => VITEST_FILE_RE.test(p));
+  const allVitest = vitestFlags.every(Boolean);
+  const anyVitest = vitestFlags.some(Boolean);
+  if (anyVitest && !allVitest) {
+    throw new Error('Cannot mix Vitest test files and standalone Node scripts in --test');
+  }
+
+  if (allVitest) {
+    const relTestsPosix = sandboxTests.map((p) => relative(sandboxRoot, p).split('\\').join('/'));
+    const cmd = join(REPO_ROOT, 'node_modules/.bin/vitest');
+    const args = ['run', '--no-file-parallelism', '--bail', '1', ...relTestsPosix];
+    const proc = spawnSync(cmd, args, {
+      cwd: sandboxRoot, encoding: 'utf8', timeout: timeoutMs, env: { ...process.env, CI: '1' },
+    });
+    const combined = `${proc.stdout ?? ''}\n${proc.stderr ?? ''}`;
+    if (proc.error && proc.error.code === 'ETIMEDOUT') {
+      return { status: 'timeout', exitCode: null, outputSnippet: 'Test timed out' };
+    }
+    const exitCode = proc.status ?? 1;
+    if (exitCode === 0) return { status: 'survived', exitCode: 0, outputSnippet: '' };
+    if (COMPILE_ERROR_RE.test(combined) || /No test files found/i.test(combined)) {
+      return { status: 'compile-error', exitCode, outputSnippet: combined.trim().slice(-400) };
+    }
+    return { status: 'killed', exitCode, outputSnippet: combined.trim().slice(-300) };
+  }
+
+  const nodeMajor = Number(process.versions.node.split('.')[0]);
+  for (const testPathInSandbox of sandboxTests) {
+    const args = nodeMajor >= 22 ? [testPathInSandbox] : ['--import', 'tsx', testPathInSandbox];
+    const proc = spawnSync(process.execPath, args, {
+      cwd: sandboxRoot, encoding: 'utf8', timeout: timeoutMs, env: { ...process.env, CI: '1' },
+    });
+    const combined = `${proc.stdout ?? ''}\n${proc.stderr ?? ''}`;
+    if (proc.error && proc.error.code === 'ETIMEDOUT') {
+      return { status: 'timeout', exitCode: null, outputSnippet: 'Test timed out' };
+    }
+    const exitCode = proc.status ?? 1;
+    if (exitCode !== 0) {
+      if (COMPILE_ERROR_RE.test(combined)) {
+        return { status: 'compile-error', exitCode, outputSnippet: combined.trim().slice(-400) };
+      }
+      return { status: 'killed', exitCode, outputSnippet: combined.trim().slice(-300) };
+    }
+  }
+  return { status: 'survived', exitCode: 0, outputSnippet: '' };
+}
+
+function prepareSandbox(absTarget, absTests) {
   const sandbox = realpathSync(mkdtempSync(join(tmpdir(), 'caliper-mut-')));
   const relTarget = relative(REPO_ROOT, absTarget);
   const targetInsideRepo = !relTarget.startsWith('..') && !isAbsolute(relTarget);
@@ -286,28 +371,32 @@ function prepareSandbox(absTarget, absTest) {
     cpSync(join(REPO_ROOT, 'scripts'), join(sandbox, 'scripts'), { recursive: true });
     cpSync(join(REPO_ROOT, 'test'), join(sandbox, 'test'), { recursive: true });
 
-    const relTest = relative(REPO_ROOT, absTest);
-    const testInsideRepo = !relTest.startsWith('..') && !isAbsolute(relTest);
-    const sandboxTest = testInsideRepo ? join(sandbox, relTest) : join(sandbox, 'mut-test.mjs');
-    if (!testInsideRepo) cpSync(absTest, sandboxTest);
-    return { sandbox, sandboxTarget: join(sandbox, relTarget), sandboxTest, targetInsideRepo: true };
+    const sandboxTests = absTests.map((absTest, idx) => {
+      const relTest = relative(REPO_ROOT, absTest);
+      const testInsideRepo = !relTest.startsWith('..') && !isAbsolute(relTest);
+      if (testInsideRepo) return join(sandbox, relTest);
+      const copied = join(sandbox, `mut-test-${idx}${extname(absTest) || '.mjs'}`);
+      cpSync(absTest, copied);
+      return copied;
+    });
+    return { sandbox, sandboxTarget: join(sandbox, relTarget), sandboxTests, targetInsideRepo: true };
   }
 
   symlinkSync(join(REPO_ROOT, 'node_modules'), join(sandbox, 'node_modules'));
   writeFileSync(join(sandbox, 'package.json'), '{"type":"module"}\n');
-  const commonBase = dirname(absTarget);
+  const commonBase = findCommonAncestorDir([dirname(absTarget), ...absTests.map((p) => dirname(p))]);
   cpSync(commonBase, join(sandbox, 'work'), { recursive: true });
   return {
     sandbox,
     sandboxTarget: join(sandbox, 'work', relative(commonBase, absTarget)),
-    sandboxTest: join(sandbox, 'work', relative(commonBase, absTest)),
+    sandboxTests: absTests.map((absTest) => join(sandbox, 'work', relative(commonBase, absTest))),
     targetInsideRepo: false,
   };
 }
 
 export function runMutationVerification(options) {
   const absTarget = realpathSync(resolve(options.target));
-  const absTest = options.test ? realpathSync(resolve(options.test)) : undefined;
+  const absTests = options.test ? resolveTestTargets(options.test) : [];
   const sourceText = readFileSync(absTarget, 'utf8');
   const allowedKinds = options.kinds?.length ? new Set(options.kinds) : VALID_KINDS;
 
@@ -323,17 +412,17 @@ export function runMutationVerification(options) {
       mutants,
     };
   }
-  if (!absTest) throw new Error('--test <test-file> is required unless --dry-run is specified');
+  if (absTests.length === 0) throw new Error('--test <test-file[,...]> is required unless --dry-run is specified');
 
   const timeoutMs = options.timeoutMs ?? 30_000;
-  const { sandbox, sandboxTarget, sandboxTest, targetInsideRepo } = prepareSandbox(absTarget, absTest);
+  const { sandbox, sandboxTarget, sandboxTests, targetInsideRepo } = prepareSandbox(absTarget, absTests);
   try {
     const checkTypes = createIncrementalTypeChecker(sandbox, sandboxTarget, targetInsideRepo);
     const baselineTypeErrors = checkTypes(sourceText);
     if (baselineTypeErrors.length > 0) {
       throw new Error(`Baseline TypeScript errors: ${baselineTypeErrors.map((d) => `${d.code} ${d.message}`).join('; ')}`);
     }
-    const baseline = runTestCommand(sandbox, sandboxTest, timeoutMs);
+    const baseline = runTestCommand(sandbox, sandboxTests, timeoutMs);
     if (baseline.exitCode !== 0) {
       throw new Error(`Baseline test failed before mutation (exit=${baseline.exitCode}): ${baseline.outputSnippet}`);
     }
@@ -351,7 +440,7 @@ export function runMutationVerification(options) {
         continue;
       }
       writeFileSync(sandboxTarget, mutatedSource, 'utf8');
-      const outcome = runTestCommand(sandbox, sandboxTest, timeoutMs);
+      const outcome = runTestCommand(sandbox, sandboxTests, timeoutMs);
       results.push({
         id: mutant.id, kind: mutant.kind, direction: mutant.direction, line: mutant.line,
         original: mutant.original, replacement: mutant.replacement, description: mutant.description,
@@ -368,7 +457,8 @@ export function runMutationVerification(options) {
     return {
       mode: 'execute',
       target: absTarget,
-      test: absTest,
+      test: absTests.length === 1 ? absTests[0] : absTests.join(','),
+      tests: absTests,
       totalMutants: results.length,
       killed,
       survived,
@@ -396,7 +486,7 @@ function parseArgs(argv) {
     else if (arg === '--timeout-ms') out.timeoutMs = Number(argv[++i]);
     else if (arg === '--kinds') out.kinds = String(argv[++i]).split(',').map((s) => s.trim()).filter(Boolean);
     else if (arg === '--help' || arg === '-h') {
-      console.log('Usage: node scripts/verify-mutations.mjs --target <src-file> [--test <test-file>] [--dry-run] [--json] [--kinds ...] [--max-mutants N]');
+      console.log('Usage: node scripts/verify-mutations.mjs --target <src-file> [--test <path1[,path2...]>] [--dry-run] [--json] [--kinds ...] [--max-mutants N]');
       process.exit(0);
     } else throw new Error(`Unknown option: ${arg}`);
   }
