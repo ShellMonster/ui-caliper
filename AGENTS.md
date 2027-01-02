@@ -11,7 +11,7 @@
 - **四层输出严格隔离（L0 / L1 / L2 / L3）**。
   - T0/L0 共 50 条规则（46 核心 `CORE_FINDING_RULES`，含字号同侪漂移/标题倒挂/行盒挤压/同列控件视觉高度一致 4 条 + 4 `--extended-checks` 扩展 `EXTENDED_ONLY_FINDING_RULES`），以 `src/core/rule-catalog.ts` 与 `rule-copy.ts` 为真源；适用端、轴、偏差类型与证据须同步；`responsive-stretch-overflow` 仅限 Web/macOS。
   - T1/L1 独立版本化，`GUIDELINE_CATALOG` 共 12 条（5 几何/热区 + 5 四端可读字号 + `inline-control-visual-height-range` + `icon-control-accessible-name`，另含 v2 焦点/APCA 参考），默认 off，auto 按平台选取；仅 info、`autoFix: false`，不作合规认证；每视图上限 20，超限与截断跳过计入 `coverage.truncated`；评估任一条即 measured 并留 `ruleSkips`，全跳过须 skipped 与 `skipReason`。
-  - Android 紧凑单栏（<600 dp）参考 16 dp 正文边距，热区仅提示实测正间距 <8 dp；Web 按 WCAG 2.2 SC 2.5.8 复核 24×24 CSS px 目标（保留直径 24 px 间距圆例外，允许相切）；两端搜索截断/超预算须整条跳过（`candidates-truncated`）。iOS 单栏优先 `analyzerOptions.layoutMargins` 再取快照，缺指南以 `missing-layout-margins-guide` 跳过；macOS 最小 20×20 pt、建议 28×28 pt，区分实测/推断/回退。详见[平台细则](docs/ENGINEERING_REFERENCE.md#平台规范与项目规格)。
+  - 四端 T1 平台参考值与跳过边界（Android `<600 dp` 16 dp 正文边距与实测正间距 `<8 dp`；Web WCAG 2.2 SC 2.5.8 24×24 CSS px 及直径 24 px 间距圆；iOS 仅实测 `layoutMargins`，缺指南以 `missing-layout-margins-guide` 跳过；macOS 20/28 pt 区分实测/推断/回退；候选截断以 `candidates-truncated` 跳过）详见[平台细则](docs/ENGINEERING_REFERENCE.md#平台规范与项目规格)。
   - T2 统一单一 `LayoutSpec`（`version: 2`，唯一校验 `parseLayoutSpec`；含边距 `rules`、`designTokens`、`drawerActions`/`modalActions`/`formLabels`/`typographyRoles`/`controlHeights`/`siblingSpacing`/`maxTextLines`/`edgeToEdgeSurfaces`/`darkSurfaceSlots`/`equalWidthGroups` 及作用域限定 T2→T3 `passedProofs`）；`caliper tokens import` 编译 DTCG 2025.10（含复合 `$type: "typography"`，32 跳上限、全路径无软链 + `O_NOFOLLOW` 读写，cwd 相对输出另验 `realpath(cwd)`）。目标检查交 `target-guidelines.ts`；T2 按逻辑起止边与方向判断，`safeContentPane` 受约束边须有可信 inset；仅通过规格可按覆盖边抑制 T1 正文边距提示。
   - T3/L3 通过 `--advisories off|craft|ai-slop|all`（`craft` 已解锁移动/macOS，新增字阶泛滥/控件视觉虚胖/垂直节奏/局部 ROI 暗色亮块等 6 条建议）+ `--surface auto|marketing-landing|app-workspace` 与离线 `caliper consistency`（分层、顺序无关、BH 校正精确对数二项检验 + 11 维跨界面字号共识）输出独立建议。L1/L2/L3 与 `comparisons` 均不得进入 T0 目录、`LayoutFinding`、`findingCount`、`gridScore`、红线/裁图、`--screenshots on-finding`、MCP 传统分页或 `--fail-on-finding`，且绝不隐式开启额外 T0 检查或改动 UA。
 - **统一 Web Runner、光学 v2、动态探针与 MCP `layout_probe_diff`**：
@@ -20,7 +20,7 @@
   - `--cdp-url` 经只读本地回环 CDP 代理（`cdp-proxy.ts`，跨 Linux/CI 须用 `node:http` `agent: false` 并在非 200/302 立即销毁 socket，禁 `undici` keep-alive）借用单标签页（每 URL 1 槽），与写操作/滚动/视口或配色修改/`dismiss`/`exploreLayers`/`focusProbe`/`responsiveSweep` 互斥，绝不发 `Browser.close`/`Page.setFontFamilies`，断开后原页存活。
   - `--optical-v2`（APCA Lc + Halo P15 + 2D 图标质心，不替 WCAG；`halo.ts`/`run.ts` 区分封闭空洞防高对比误报 `Lc=0`）、`--focus-probe`（自有 Chromium CDP `:focus-visible` ≤12 候选 + A/B/A'）、`--responsive-sweep`（单自有页 1440..320 + `@media` ±1 + 跨断点字阶与最窄端退化，与 `folds>1`/`exploreLayers` 互斥）、`--theme-switch-probe`（同页浅↔深热切肤 `A->B->A'`，与 `--cdp-url` 互斥）、`--root-cause`（9 条确定性 CSS 归因在 ID 分配后附加，零改写）。
   - MCP 注册 `layout_probe_diff`（`mode: "regression"|"cross-state"`，保留 4 工具、`protocolVersion`、1 MiB 上限与 `callback+drain` 背压）；`scan` 沿用 MCP Web 白名单（禁 `cdpUrl`/`storageState`/`dismiss`/脚本/可执行路径），`O_NONBLOCK|O_NOFOLLOW` 根目录约束与基线覆写防护，无 provenance 报告永不误标 `resolved`。
-- **单 Schema Wire、浏览器链接与规模守卫**：`src/**/*.ts` 与新测试单文件 `<= 800` 行；10 个浏览器程序经 `scripts/link-browser.cjs` 链接（仅导 `**/page/**`/`page-shared/*`/`extractor/wire/limits.ts`，单可序列化入参，禁外部闭包/`__name`）。DOM 提取统一单平铺 `DomExtractResult`/`decodeDomExtractResult`（`returnJsonString: true`，原型安全字节预算与 own-data-descriptor 校验），单一 API 黄金快照 `test/fixtures/public-api.json`。`test/architecture-ssot.test.ts` 守卫 0 豁免、0 环、禁 `adapters -> report`、四层闭合、SSOT 与 `AGENTS.md <= 28 KiB`。
+- **单 Schema Wire、浏览器链接与规模守卫**：`src/**/*.ts` 与全部 `test/**/*.test.ts` 单文件 `<= 800` 行（0 豁免）；10 个浏览器程序经 `scripts/link-browser.cjs` 链接（仅导 `**/page/**`/`page-shared/*`/`extractor/wire/limits.ts`，单可序列化入参，禁外部闭包/`__name`）。DOM 提取统一单平铺 `DomExtractResult`/`decodeDomExtractResult`（`returnJsonString: true`，原型安全字节预算与 own-data-descriptor 校验），单一 API 黄金快照 `test/fixtures/public-api.json`。`test/architecture-ssot.test.ts` 守卫 0 豁免、0 环、禁 `adapters -> report`、四层闭合、SSOT、语料/指标文档自动同步（`--check-docs`）与 `AGENTS.md <= 28 KiB`。
 - **零兼容包袱**：修改类型、CLI、目录、报告或数学接口一步到位，禁留废弃别名或转发壳。
 - **单一真源（SSOT）强制红线与权威注册表**：`>= 2` 处复用的脱敏、选项校验、有界 I/O、Diff 身份、几何并集、DOM 状态、Wire 限额或脚本环境须下沉至五层 DAG 最低公共层唯一真源，禁在调用处复制副本。
   | 共享领域概念 | 唯一权威真源路径 | 层级与边界约束 |
@@ -49,11 +49,9 @@
   - 跨区域 X 导轨对比必须强制要求相同 `subKind`、采用更紧捕获半径（默认 `crossRegionXCaptureRadiusPx = 8px`），并对非卡片元素要求多区域共识锚点（`>= 2` 兼容成员且分布于 `>= 2` 区域）；表格居中列中的变宽胶囊（`midX` 已对齐）豁免左右缘漂移，`row-height-inconsistent` 保留同行输入框与按钮比较，豁免宽比悬殊的方型 `icon-button` 与宽体按钮。分段控件（`subKind` 为 `segmented`）与胶囊（`controlTag` 为 `pill`）各自只比较同类。两按钮分属不同已知组且任一带换行轴时跳过。
   - `GridMetrics` 必须同时输出 `railCoverageRatio`、`offRailRatio` 与 `gridScore`，避免零对齐混乱页面显示 100 满分。除对比度外，规则、严重度、区域、浮层、主体类型与组（`controlGroupId` 缺失时取 `directParentId`）均相同时按全额、½、¼ 等递减扣分，无组时全额扣分。对比度按严重度与对比度区间独立计分，累计最多扣 18 分。
 - **空间索引、间距、碰撞与移动端规则不变量（`src/core/spatial-index.ts`, `src/core/rules/spacing/*`）**：
-  - 重叠、拥挤、区块碰撞用零依赖全局 STR R-Tree（`buildSpatialIndex`）粗筛，再用 OBB/SAT（`obbIntersects`）检验旋转与斜切四边形。有序去重并限制单元素比较次数。标题亲密性用 `queryNearestInDirection` 四向查询，O(log N)。Web 以 `elementsFromPoint` 探测固定/粘性遮挡，`hasVisualOverlapInk` 排除透明空盒。
-  - 原子仅归属最深、面积最小的最近卡片。`card-padding-inconsistent` 按深度、侧栏、浮层和是否包含标签及胶囊以外的控件分层，排除祖孙卡。仅合并主体、锚点、带符号偏差均相同的多边告警，主体与锚点有序。
-  - 导航内无独立表面的透明按钮豁免拥挤。豁免卡片零缝须同直接父容器且上下圆角互补，单侧圆角不足。表格同胞按 `tableCellId` 隔离，排除单元格内纵向堆叠。标题下方用 `visualBelowGapPx` 核实可见间距。
-  - **兄弟间距与可选网格**：保留 `gap === 0` 参与 `sibling-gap-inconsistent`。不同已知控件组、可见分隔线及 flex 换行交叉轴切断中位数序列。仅对流内子项按书写模式与 flex 方向映射交叉轴。底边分隔线须有可见颜色，按线段与视口及裁剪祖先求交，禁止用变换盒的包围盒底部推断。`spacing-off-grid` 默认关闭（显式传 `gridStepPx` 才开启），覆盖 `>= 2` 元素相邻间距与卡片内边距，保留同组且无可见分隔线的有效跨行间距并共用网格预算。
-  - Web、Android、iOS 适配器须向下传播 `inNavContainer`，导航栏子树豁免 `safe-area-violation`。识别范围见[导航细则](docs/ENGINEERING_REFERENCE.md#碰撞卡片与导航识别)。
+  - 碰撞用零依赖 STR R-Tree（`buildSpatialIndex`）+ OBB/SAT（`obbIntersects`）检验旋转/斜切四边形，有序去重并限单元素比较次数；标题亲密性用 `queryNearestInDirection` 四向 `O(log N)` 查询；Web 以 `elementsFromPoint` 探测固定/粘性遮挡，`hasVisualOverlapInk` 排除透明空盒。
+  - 原子仅归属最深最小卡片；`card-padding-inconsistent` 按深度、侧栏、浮层和控件类型分层并排除祖孙卡；透明导航按钮豁免拥挤，卡片零缝豁免须同父且上下圆角互补，表格同胞按 `tableCellId` 隔离，标题下方用 `visualBelowGapPx` 核实；三端须传播 `inNavContainer` 豁免 `safe-area-violation`。详见[碰撞与导航细则](docs/ENGINEERING_REFERENCE.md#碰撞卡片与导航识别)。
+  - **兄弟间距与可选网格**：保留 `gap === 0` 参与 `sibling-gap-inconsistent`；不同已知组、可见分隔线（须有可见颜色并与视口/裁剪祖先求交，禁按变换盒底推断）及 flex 换行交叉轴切断中位数序列；`spacing-off-grid` 默认关闭（显式 `gridStepPx` 才开启），覆盖 `>= 2` 间距与卡片内边距并共用网格预算。
 - **像素墨迹光学检测不变量（`src/core/optical/*`）**：
   - 必须采用**解析圆角欧氏 SDF（`sdRoundedBox`）+ 逐行轮廓裁剪**（排除全圆角胶囊四角露白，同时兼容深色底白字与纯描边白底输入框）与**壁厚探测**；自动精修视觉胶囊边界消除 iOS 44pt 扩大热区干扰。
   - 垂直居中采用 **x-height 密集核心带 + 墨迹质心（`inkCentroidOffsetY`）** 双重确认，配合拉丁下伸字母（`g, j, p, q, y`）容差与 DOM 图标先验（`hasLeadingIcon`/`hasTrailingIcon`）防误报；被视口边裁断的半截控件、旋转元素（`orientedQuad`）与无可见盒壁的透明幽灵按钮（`hasDistinctSurface === false`）跳过壁面光学检查（幽灵按钮仍保留对比度与图文对齐）；像素侧 `content-clipped-or-overflow` 与水平不对称互斥防重报。
@@ -64,11 +62,9 @@
   - Web 自动触发器发现仅允许明确只读语义（`combobox`、`listbox`、`menu`、未选中 `tab`、指向菜单/列表框的 `aria-controls`），**禁止自动点击泛化 `[aria-haspopup="true"]` 与危险动作词按钮**；每层结束后必须验证恢复状态，浮层按 `Escape 或指定关闭键 → 原触发器切换 → 基线重载` 分级恢复，Tab 优先恢复原选项，禁止按坐标点击空白处。
   - Android / iOS 原生浮层拆分必须递归收集嵌套浮层并过滤同框结构壳（`PopupDecorView > DropDownListView` / 同尺寸嵌套 `XCUIElementTypePopover`），确保每层 `atoms` 严格隔离；`popover-anchor-misalign` 与 `popover-anchor-gap` 仅作用于贴靠型浮层（`dropdown`/`menu`/`popover`），`popover-viewport-overflow` 作用于全部浮层。
 - **覆盖率摘要、原生边界/安全区证据与超限降级（`src/core/evidence/*`, `src/adapters/native-bounds-evidence.ts`, `src/report/coverage/*`）**：
-  - CLI 文本/JSON 与 MCP 直接输出 `coverageSummary`，SDK 用 `summarizeReportCoverage`/`summarizeViewCoverage` 共用计算并保持 `completeCoverageClaimed: false`；严格区分 measured、not-run（附原因）与 unknown，缺失或历史视图禁填 0，单位按平台归一。
-  - 原生安全区逐边按 `explicit-config > window-insets > accessibility-tree > heuristic-default`（仅采信贴边系统栏，禁猜键盘/应用导航/刘海/灵动岛/Home Indicator）；仅上下边允许默认估算（`confirmed: false`，全估算标 `inferred-default`，macOS 为 `not-applicable`），混合来源经 `edgeSources` 逐边保留 `source`/`confirmed`，`mixed` 不得覆盖单边证据。
-  - `touch-target-too-small` 默认采用 iOS 推荐值 44×44pt（Apple HIG 最小尺寸 28×28pt）与 Android 建议值 48×48dp。判定、红线、裁图和报告坐标统一优先 `hitRect`，缺失回退 `rect`。区分实测、`heuristic-default` 推断和布局回退，只有实测热区写入 `spacingMetrics.measuredPx`。
-  - `diffScanFindings` 与 `diffExtendedScanViews` 共用整份计划的 v2 provenance 可比性校验（缺槽/失配/`complete: false` 均整体不可比），并复核主体与锚点（位置选择器须匹配类型与归一化非空标签）。消失的 T0 atom 对比度问题仅在原目标有探针、复扫同目标有 `contrastPassedAtomIds` 像素通过证据时可标 `resolved`（不借用 `probeVerdicts`）；带 `witnessId` 的扩展光学项按同作用域 `probeVerdicts`（`failed -> passed` 且标签匹配）核验。
-  - 当原生图层生成的遮挡掩码超过 `MAX_OPTICAL_OCCLUSIONS`（256）时，必须保守降级为 `not-run`（`disabledReason: 'occlusion-limit-exceeded'`，保留 `occlusionCount`/`occlusionLimit`），保留几何检测而光学缺陷保持未验证。
+  - CLI/MCP 直接输出 `coverageSummary`，SDK 经 `summarizeReportCoverage`/`summarizeViewCoverage` 共享单源计算（`completeCoverageClaimed: false`），严格区分 `measured`/`not-run`/`unknown`，禁填 0；原生安全区按 `explicit-config > window-insets > accessibility-tree > heuristic-default` 逐边保留 `edgeSources`（macOS 为 `not-applicable`）；`touch-target-too-small`（iOS 44pt / Android 48dp）优先 `hitRect`，仅实测热区写 `spacingMetrics.measuredPx`。详见[覆盖率与原生采集](docs/ENGINEERING_REFERENCE.md#覆盖率与原生采集)。
+  - `diffScanFindings` 与 `diffExtendedScanViews` 共用整份计划 v2 provenance 可比性校验并复核主体/锚点；消失的 T0 对比度问题仅在复扫有 `contrastPassedAtomIds` 像素通过证据时可标 `resolved`（不借 `probeVerdicts`）；带 `witnessId` 扩展项按同作用域 `probeVerdicts` 核验。
+  - 原生图层遮挡掩码超 `MAX_OPTICAL_OCCLUSIONS`（256）时须降级 `not-run`（`disabledReason: 'occlusion-limit-exceeded'`），保留几何检测而光学保持未验证。
 
 ## 3. 性能、虚拟列表与低 CPU/内存硬边界
 
@@ -76,11 +72,8 @@
   - `src/core/rails/*` 与 `src/core/rules/spacing/*` 须对活动窗口、单轨成员检查、单元素碰撞比较次数、`HARD_MAX_ATOMS` 与 `MAX_FINDINGS` 施加硬上限；`test/rails.test.ts` 与 `test/spacing-and-mobile-rules.test.ts` 的 2,000 网格原子 + 1,200 重叠卡片压测本地须 `< 80ms`（CI `< 250ms`）。
   - `src/core/finding-collector.ts` 按确定性顺序保留编号，合并截断优先保留页面溢出、表头错位与页面级遮挡信号，区分阶段预算耗尽、已知丢弃量与最终合并截断；表单双向匹配与密集导航搜索须有界。
 - **单次只读 DOM 提取与子树剪枝（`src/adapters/web/extractor/page/*`）**：
-  - 提取阶段严禁任何 DOM 写操作（零 Layout Thrashing）；每个节点的 `getBoundingClientRect()` 与 `getComputedStyle()` 必须经 `WeakMap` 缓存复用。
-  - Web T1（`auto` / `web-wcag`）从同一次有界遍历独立采样小目标，完成 T0 投影后才收集 `webTargets`，不得改变 T0 原子与指标。排除正文行内链接、禁用和不可交互目标，按可见范围裁切。每次提取最多 **2048 次尝试 / 2560 条射线**，每次先预留中心及四边共 5 条射线，中心被挡再探边，完全遮挡的尝试也计入预算。目标上限或探测预算导致截断时标记 `webTargetsTruncated`，探测预算不足时另附 `webTargetBudget`，Node 侧须校验计数。
-  - 用指针命中结果识别 `showModal()` 自动禁用的背景，弹窗叠放时还须排除已失活的下层弹窗。按 `fixedOverlayGroupId` 隔离对话框、打开的 popover 和浮动 `menu` / `listbox`，保留组内兄弟比较，禁止跨组与触发器配对。仅浮动列表本身或浮动外壳形成独立菜单组，查找外壳止于主区、导航等地标，不能仅凭菜单项绝对定位或固定导航栏拆组。
-  - `TreeWalker` + `FILTER_REJECT` 剪枝 display:none、脚本、样式和视口外裁切子树。开放 Shadow DOM 深度 ≤6，延后复查隐藏节点下重新可见的后代，保留 SVG foreignObject 内 HTML 且只计一次。主遍历、可见性、补查分别计预算，仅记录实际探针。求交全部 overflow auto/scroll/hidden/clip 祖先。表格行和 div 虚拟项限 `maxRowsPerTable`。仅剪瞬态轻量 fixed Toast，保留持久 alert 及表单、主区、弹窗提示。
-  - 无边框透明输入框最多上溯 3 层找单/多输入视觉外壳。按钮命名按 W3C AccName 优先级（`aria-label` 优先于子 `<svg><title>`）；角标关闭图标须严格内交（`t, u ∈ (0.15, 0.85)`）并以一级字段 `VisualAtom.isCornerDismissButton` 仅豁免 `card-padding.ts`（禁并入 `isFloatingTool`）。占位符须跨框架识别，禁止误豁免高饱和低对比按钮。仅 sticky 且 left/right 非 auto 的列扣除横向遮挡。旋转/斜切徽标按未变换 offset 尺寸筛选并输出 `orientedQuad`。详见[Web 提取细则](docs/ENGINEERING_REFERENCE.md#web-提取与像素隔离)。
+  - 提取阶段严禁任何 DOM 写操作（零 Layout Thrashing），`getBoundingClientRect()` 与 `getComputedStyle()` 须经 `WeakMap` 复用；Web T1 在完成 T0 投影后独立采样 `webTargets`（上限 **2048 尝试 / 2560 射线**，超限标 `webTargetsTruncated` 并附 `webTargetBudget`），不得改变 T0 原子与指标。
+  - 经指针命中识别 `showModal()` 失活背景并按 `fixedOverlayGroupId` 隔离浮层组；`TreeWalker` + `FILTER_REJECT` 剪枝不可见/视口外子树（开放 Shadow DOM 深 ≤6，保留持久 `role="alert"` 与 `foreignObject`）；无边框输入框最多上溯 3 层复合外壳；按钮命名按 W3C AccName，角标关闭图标须严格内交 `(0.15, 0.85)` 并以 `VisualAtom.isCornerDismissButton` 仅豁免 `card-padding.ts`；仅 `sticky` 横向列扣遮挡，旋转徽标按未变换尺寸输出 `orientedQuad`。详见[Web 提取细则](docs/ENGINEERING_REFERENCE.md#web-提取与像素隔离)。
 - **非侵入式水印隔离盾（`src/adapters/web/shields/page/*`）**：默认启用 `isolateWatermarkOverlays`，仅向 head 与匹配 ShadowRoot 注入结构路径样式隔离全屏 `pointer-events:none` 水印，保护合法 canvas/svg，于 `try/finally` 按 O(k) 清理 `window.__lrpWmShields` 并记录 `perf.watermarksIsolated`。
 - **轻量 Overlay 与离线红线合成（`src/adapters/web/redline/page/*`, `src/core/offscreen-redline.ts`）**：Web 透视层用单固定 HiDPI `<canvas>` 并走 `buildOverlayDto(analysis)`；Node 端纯 TS `png-codec.ts` 零原生依赖，按 Unicode code points 测宽并按 `focusClip` 截断 badge。
 
@@ -90,10 +83,8 @@
   - 所有核心公共入口（`analyzeRailGrid`、`analyzeSpacingAndGeometry`、`analyzeAtomsAndOptical`、`analyzeLayerAnchorRules`）必须共享 `validateViewportDimensions`（`200..7680` × `200..4320`）；`AnalyzerOptions`、`BoxRect`（含 `width/height/midX/midY` 几何自洽）、`LayerMeta`、`scaleFactor`/`density`、`timeoutMs`、`waitAfterLoadMs`、`exploreLayers`/`maxLayersPerPage`/`layerInteractions` 与 CLI/MCP 参数必须拒绝 `NaN`、`Infinity`、负数与越界值，抛出明确 `RangeError`/`TypeError`。
 - **PNG 与原生树解析安全上限（防 OOM / Zip-Bomb / 畸形输入）**：
   - `src/core/png-codec.ts` 必须执行全 chunk CRC32 校验、chunk 顺序与 `colorType/bitDepth` 合法组合校验、Grayscale/RGB/Indexed `tRNS` 支持、40M 总像素上限、64 MiB 输入 / 48 MiB IDAT / 256 MiB 解压扫描线上限与 `inflateSync({ maxOutputLength })` 防 zip-bomb。反滤波仅轮换当前行与上一行。Android、iOS、macOS 同帧复用已校验的解码像素，移动端处理完同帧图层后释放缓存。`renderFindingCropPngFromImage` 只在局部 ROI 绘制裁图，不为每个特写复制整帧。
-  - Android/iOS 离线经 `safe-fs.ts` 有界 `O_NONBLOCK|O_NOFOLLOW` fd 读取（树 ≤20 MiB，截图 ≤64 MiB）。XML 解析限 50,000 节点、深度 128，支持单双引号，EOF 检查闭合。iOS JSON 先验 UTF-8 字节数再完整解析，仅归一化限 50,000 节点、128 层（根 0），跳过超限节点。视口仅从显式参数、截图或非浮层主应用窗口推断，禁止浮层撑大。
-  - iOS 在线采集按驱动选择截图途径（`idb` 优先 `idb screenshot`，仅 Simulator 回退 `simctl`），截图失败时保留已获取的控件树继续完成导轨分析并记录 `deviceInfo.screenshotError`。
-  - **macOS 14+ 单窗隐私**。Swift helper 按需构建，协议 1.0.0，不增加默认安装开销。在线须显式指定 `--pid`、`--bundle-id` 或 `--window-id`。禁止无目标枚举、读取或保留无关窗口详情、截取桌面或其他窗口。窗口 ID 走单窗查询，必要系统目录查询须立即按目标过滤。不匹配或歧义拒绝，禁止猜测。不得弹窗或修改辅助功能、录屏权限，录屏拒绝降级纯几何。
-  - `caliper macos` 默认纯几何，用 `--include-screenshot` 开启，不支持 `--geometry-only`。独立 helper 默认尝试截图，纯几何须传 `--geometry-only`。AX 安全输入恒脱敏，可编辑输入默认脱敏，范围仅 JSON 字段与子树，不改变 PNG。离线跨平台，禁止按 `screenshot.filePath` 自动读盘。MCP 白名单拒绝可执行路径覆写和移动专属参数。详见[采集细则](docs/ENGINEERING_REFERENCE.md#覆盖率与原生采集)。
+  - Android/iOS 离线经 `safe-fs.ts` 有界 `O_NONBLOCK|O_NOFOLLOW` 读取（树 ≤20 MiB，图 ≤64 MiB；XML/JSON 归一限 50,000 节点、128 层），视口禁由越界浮层撑大；iOS 在线按驱动截图失败时保留控件树并记 `screenshotError`。
+  - **macOS 14+ 单窗隐私**：Swift helper（协议 1.0.0）按需构建；在线须显式指定 `--pid`/`--bundle-id`/`--window-id`，严禁无目标枚举、读取无关窗口或截取桌面，歧义即拒、禁弹窗改权限（录屏拒则降级纯几何）。`caliper macos` 默认纯几何（`--include-screenshot` 开启），独立 helper 默认截图（`--geometry-only` 关闭）；AX 脱敏仅改 JSON 不改 PNG，离线禁按 `screenshot.filePath` 自动读盘，MCP 拒可执行路径覆写。详见[采集细则](docs/ENGINEERING_REFERENCE.md#覆盖率与原生采集)。
 - **异常清理与报告落盘保障**：
   - `scanUrls` 默认按 URL × 视口隔离 `BrowserContext`，并发 1–4（默认 1），同时约束 DPR 2 像素总量并保持结果顺序。`sharedSession` 按浏览器配置串行复用页面，SDK 提供 `localStorageInit` 时默认共享。主文档提交与就绪后均校验导航结果，单页预算覆盖图层和截图，超时后禁止迟到截图覆盖后续扫描。`dev-runner.ts` 在退出、异常、`SIGINT` / `SIGTERM` 时清理自己启动的进程树，POSIX 使用独立进程组，必要时从 `SIGTERM` 升级为 `SIGKILL`，最终移除信号监听。
   - **防止输出覆盖输入与原始路径校验（`src/runtime/safe-fs.ts`）**：须在 `path.resolve()` 之前按原始未规范路径逐段检验软链（跨 `..` 追踪 `missingDepth`，POSIX 仅按 `/` 分段、`win32` 按 `/\`）。原生树（含 `extraLayers`）、采集 JSON、截图、`--storage-state`、MCP 基线与 DTCG 输入均经 `O_NONBLOCK|O_NOFOLLOW` 有界 fd 即时锁定 `dev/ino`、原路径与规范路径；`--layout-spec` 走有界 fd（允许叶软链并同时锁定原/规范路径）。报告与 DTCG 输出核验祖先无软链、`realpath` 一致、`O_NOFOLLOW` 普通文件与输入非冲突及写后 `lstat`；cwd 内相对输出另检 `realpath(cwd)`，MCP 另检 `allowedRoots`。Web 截图用独立临时文件校验后重命名；`browser.close()` 与落盘嵌套 `try/catch/finally` 隔离，Linux/CI 下分离 Chromium 测试 teardown 须清理进程组并对 `rmSync` 重试 `ENOTEMPTY`。
@@ -104,7 +95,7 @@
 
 ```bash
 rm -rf dist && pnpm typecheck && pnpm build && node scripts/sdk-surface.mjs && node scripts/check-product.mjs && node scripts/smoke-pack.mjs && pnpm test
-pnpm corpus:check && pnpm test test/architecture-ssot.test.ts && pnpm test:perf
+pnpm corpus:check && node scripts/report-test-metrics.mjs --check-docs && pnpm test test/architecture-ssot.test.ts && pnpm test:perf
 pnpm exec tsx evaluation/cli.ts --preset four-platform-scaled
 for shard in node integration layers reliability ipc layout interfaces; do
   CI=true node --import tsx scripts/ci-tests.mjs "$shard" 7 || break

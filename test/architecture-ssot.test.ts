@@ -329,6 +329,21 @@ describe('Architecture & SSOT Permanent Guards', () => {
     expect(rootSdk.UI_CALIPER_VERSION).toBe(pkg.version);
   });
 
+  it('keeps docs/TESTING_ARCHITECTURE.md and docs/RULE_TEST_LEDGER.md byte-for-byte synchronized with scripts/report-test-metrics.mjs --check-docs', async () => {
+    const { checkDocs } = (await import(
+      // @ts-expect-error -- untyped ESM helper script
+      '../scripts/report-test-metrics.mjs'
+    )) as {
+      checkDocs: (root?: string) => { ok: boolean; mismatches: string[] };
+    };
+    const res = checkDocs(REPO_ROOT);
+    expect(
+      res.mismatches,
+      'Auto-generated test metric docs are stale. Run `node scripts/report-test-metrics.mjs --sync-docs`.',
+    ).toEqual([]);
+    expect(res.ok).toBe(true);
+  }, 30_000);
+
   it('enforces zero legacy >800-line test file exemptions across the entire test/ tree', () => {
     expect(LEGACY_LONG_TEST_FILES.size).toBe(0);
     const oversized: string[] = [];
