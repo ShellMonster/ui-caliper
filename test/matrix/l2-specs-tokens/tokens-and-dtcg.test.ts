@@ -198,14 +198,16 @@ describe('L2 #076 dtcg-tokens-import — DTCG 2025.10 typography, 32-hop limit, 
       return { chain };
     };
 
-    const ok32 = parseDtcgTokens(buildChain(MAX_DTCG_DEPTH));
-    expect(ok32.tokens[`chain.n${MAX_DTCG_DEPTH}`]).toMatchObject({
+    // Independent literals (avoid R-07 self-referencing MAX_DTCG_DEPTH) + explicit constant contract
+    expect(MAX_DTCG_DEPTH).toBe(32);
+    const ok32 = parseDtcgTokens(buildChain(32));
+    expect(ok32.tokens['chain.n32']).toMatchObject({
       type: 'dimension',
       value: 16,
       unit: 'px',
     });
 
-    expect(() => parseDtcgTokens(buildChain(MAX_DTCG_DEPTH + 1))).toThrow(RangeError);
+    expect(() => parseDtcgTokens(buildChain(33))).toThrow(RangeError);
 
     expect(() =>
       parseDtcgTokens({

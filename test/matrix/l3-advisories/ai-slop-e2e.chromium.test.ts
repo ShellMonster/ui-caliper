@@ -172,9 +172,10 @@ describe('L3 ai-slop — Real Chromium E2E Matrix (clears 6 RealChr=0 gaps + 4 H
           h1 { margin: 0 0 16px; font-size: 46px; line-height: 1.1; text-align: left; }
           p { margin: 0 0 20px; line-height: 1.65; text-align: left; color: #404040; }
           .btn-solid { display: inline-block; padding: 12px 24px; background: #171717; color: #faf8f5; border: none; border-radius: 4px; font-size: 15px; }
-          /* Concentric nested cards: outer 20px = inner 8px + padding 12px (error = 0px) */
-          .outer-c { padding: 12px; border-radius: 20px; border: 1px solid #d6d3d1; background: #ffffff; margin-bottom: 16px; }
-          .inner-c { padding: 12px; border-radius: 8px; border: 1px solid #e7e5e4; background: #f5f5f4; }
+          /* Concentric nested cards inside [10,16]px mushy range: outer 16px = inner 10px + padding 6px (error = 0px) */
+          .outer-c { padding: 6px; border-radius: 16px; border: 1px solid #d6d3d1; background: #ffffff; margin-bottom: 16px; }
+          .inner-c { min-height: 84px; padding: 14px; border-radius: 10px; border: 1px solid #e7e5e4; background: #f5f5f4; }
+          .note-card { min-height: 76px; padding: 14px; border-radius: 12px; border: 1px solid #d6d3d1; background: #ffffff; margin-top: 14px; }
         </style></head>
         <body>
           <main>
@@ -182,6 +183,8 @@ describe('L3 ai-slop — Real Chromium E2E Matrix (clears 6 RealChr=0 gaps + 4 H
               <h1>Swiss Editorial Grid Journal</h1>
               <p>Carefully proportioned asymmetric columns with generous whitespace, clear typographic hierarchy, and zero gimmicks.</p>
               <button class="btn-solid">Read Issue 14</button>
+              <div class="note-card">Editorial Note Card A</div>
+              <div class="note-card">Editorial Note Card B</div>
             </section>
             <aside>
               <div class="outer-c"><div class="inner-c">Concentric Frame A</div></div>
@@ -199,6 +202,11 @@ describe('L3 ai-slop — Real Chromium E2E Matrix (clears 6 RealChr=0 gaps + 4 H
           returnJsonString: true as const,
         }),
       );
+      // Unconditional precondition: real Chromium extracted >=2 concentric nested pairs (error<=1px) AND >=3 mushy radii
+      expect(edExtract.styles!.concentricPairs.length).toBeGreaterThanOrEqual(2);
+      expect(edExtract.styles!.concentricPairs.every((p) => p.errorPx <= 1)).toBe(true);
+      expect(edExtract.styles!.radiusSamples.length).toBeGreaterThanOrEqual(3);
+
       const edAdv = analyzeAdvisories({
         mode: 'ai-slop',
         surface: 'marketing-landing',
@@ -208,7 +216,7 @@ describe('L3 ai-slop — Real Chromium E2E Matrix (clears 6 RealChr=0 gaps + 4 H
       expect(edAdv?.state).toBe('measured');
       expect(edAdv!.coverage.evaluated).toBeGreaterThanOrEqual(8);
       expect(edAdv!.items).toEqual([]);
-      // Concentric cards must NOT trigger S10
+      // Concentric cards MUST NOT trigger S10 even with mushyRatio >= 0.85 (kills G3-EXEMPT-S10-ERR & G3-EXEMPT-S10-GATE)
       expect(evaluateTypographySignals(edExtract.styles!, 'marketing-landing').signals.some((s) => s.id === 'S10')).toBe(false);
 
       // 2. Ops console with real single live status indicator dot -> 0 FP for S6
@@ -244,18 +252,31 @@ describe('L3 ai-slop — Real Chromium E2E Matrix (clears 6 RealChr=0 gaps + 4 H
       );
       expect(evaluateStructureSignals(opsExtract.styles!, 'app-workspace').signals.some((s) => s.id === 'S6')).toBe(false);
 
-      // 4. Brand page with L2 brandColors + borderRadius passedProofs -> excludedBySpec records exclusions & 0 FP
+      // 4. Brand page with real extracted cards + typography: fires WITHOUT passedProofs, suppressed to 0 WITH passedProofs
       await page.setContent(`<!doctype html>
         <html lang="en">
         <head><style>
-          body { margin: 0; font-family: sans-serif; font-size: 16px; background: #1e1b4b; color: #fff; padding: 40px; }
-          .brand-hero { padding: 24px; border-radius: 12px; background: linear-gradient(135deg, #6366f1, #4f46e5); }
-          .brand-cta { margin-top: 16px; padding: 10px 20px; border-radius: 12px; border: none; background: linear-gradient(90deg, #6366f1, #4f46e5); color: #fff; }
+          * { box-sizing: border-box; }
+          body { margin: 0; font-family: sans-serif; font-size: 16px; background: #1e1b4b; color: #fff; padding: 36px; }
+          .brand-hero { padding: 24px; border-radius: 12px; background: linear-gradient(135deg, #6366f1, #4f46e5); margin-bottom: 20px; }
+          .brand-title { font-size: 24px; margin: 0 0 12px; }
+          .brand-cta { padding: 10px 20px; border-radius: 12px; border: none; background: linear-gradient(90deg, #6366f1, #4f46e5); color: #fff; font-size: 16px; }
+          .brand-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 20px; }
+          .brand-card {
+            min-height: 92px; padding: 16px; border-radius: 12px; border: 1px solid #4f46e5;
+            background: #262262; box-shadow: 0 0 28px 6px rgba(99, 102, 241, 0.55); font-size: 16px;
+          }
         </style></head>
         <body>
           <section id="brand-hero" data-testid="brand-hero" class="brand-hero">
-            <h1 style="font-size: 40px; margin: 0;">Violet Brand Studio</h1>
+            <h1 class="brand-title">Violet Brand Studio</h1>
+            <p style="font-size: 16px; margin: 0 0 14px;">Official indigo palette governed by design tokens.</p>
             <button id="brand-cta" data-testid="brand-cta" class="brand-cta">Explore</button>
+          </section>
+          <section class="brand-cards">
+            <article id="bc-1" class="brand-card">Brand Surface Alpha</article>
+            <article id="bc-2" class="brand-card">Brand Surface Beta</article>
+            <article id="bc-3" class="brand-card">Brand Surface Gamma</article>
           </section>
         </body></html>`);
       await settlePage(page);
@@ -269,6 +290,24 @@ describe('L3 ai-slop — Real Chromium E2E Matrix (clears 6 RealChr=0 gaps + 4 H
         }),
       );
       const brandPng = decodePng(await page.screenshot({ type: 'png' }));
+      // Unconditional preconditions: Chromium extracted real radiusSamples (>=3), restingGlowAtomIds (>=2), typographySamples
+      expect(brandExtract.styles!.radiusSamples.length).toBeGreaterThanOrEqual(3);
+      expect(brandExtract.styles!.restingGlowAtomIds.length).toBeGreaterThanOrEqual(2);
+      expect(brandExtract.typographySamples?.length ?? 0).toBeGreaterThanOrEqual(2);
+
+      // Baseline WITHOUT L2 passedProofs MUST cross co-occurrence gate (S1 + S3 + S9 -> 1 advisory item)
+      const brandUnproved = analyzeAdvisories({
+        mode: 'ai-slop',
+        surface: 'marketing-landing',
+        styles: brandExtract.styles,
+        workspace: brandExtract.workspace,
+        pixels: brandPng,
+        viewKey: 'brand-view',
+        scopeId: 'all',
+      });
+      expect(brandUnproved?.state).toBe('measured');
+      expect(brandUnproved!.items).toHaveLength(1);
+
       const brandSpec: LayoutSpec = {
         version: 2,
         rules: [],
@@ -279,8 +318,8 @@ describe('L3 ai-slop — Real Chromium E2E Matrix (clears 6 RealChr=0 gaps + 4 H
             scope: 'all',
             unit: 'px',
             tolerance: 1,
-            values: { borderRadius: [12], fontSize: [16, 40] },
-            brandColors: ['#6366f1', '#4f46e5', '#1e1b4b'],
+            values: { borderRadius: [12], fontSize: [16, 24] },
+            brandColors: ['#6366f1', '#4f46e5', '#1e1b4b', '#262262'],
           },
         ],
       };
@@ -291,17 +330,31 @@ describe('L3 ai-slop — Real Chromium E2E Matrix (clears 6 RealChr=0 gaps + 4 H
         viewportWidth: 1440,
         viewKey: 'brand-view',
         scopeId: 'all',
-        samples: brandExtract.styles!.radiusSamples.map((r) => ({
-          metric: 'borderRadius' as const,
-          value: r.radiusPx,
-          atomId: r.atomId,
-        })),
+        samples: [
+          ...brandExtract.styles!.radiusSamples.map((r) => ({
+            metric: 'borderRadius' as const,
+            value: r.radiusPx,
+            atomId: r.atomId,
+          })),
+          ...(brandExtract.typographySamples ?? []).map((t) => ({
+            metric: 'fontSize' as const,
+            value: t.fontSize,
+            atomId: t.atomId ?? t.sampleId,
+          })),
+        ],
         brandColorSamples: [
           { color: '#6366f1', atomId: 'brand-hero' },
           { color: '#4f46e5', atomId: 'brand-cta' },
+          ...brandExtract.styles!.restingGlowAtomIds.map((atomId, i) => ({
+            color: brandExtract.styles!.restingGlowColors[i] ?? '#6366f1',
+            atomId,
+          })),
         ],
       });
-      expect(tokRes.passedProofs.length).toBeGreaterThanOrEqual(2);
+      const proofFacts = new Set(tokRes.passedProofs.map((p) => p.fact));
+      expect(proofFacts.has('brandColor')).toBe(true);
+      expect(proofFacts.has('borderRadius')).toBe(true);
+      expect(proofFacts.has('fontSize')).toBe(true);
 
       const brandAdv = analyzeAdvisories({
         mode: 'ai-slop',
@@ -311,14 +364,14 @@ describe('L3 ai-slop — Real Chromium E2E Matrix (clears 6 RealChr=0 gaps + 4 H
         pixels: brandPng,
         viewKey: 'brand-view',
         scopeId: 'all',
-        passedProofs: [
-          ...tokRes.passedProofs.map((p) =>
-            p.fact === 'brandColor' ? { ...p, scopeKind: 'frame-backdrop' as const } : p,
-          ),
-        ],
+        passedProofs: tokRes.passedProofs.map((p) =>
+          p.fact === 'brandColor' ? { ...p, scopeKind: 'frame-backdrop' as const } : p,
+        ),
       });
       expect(brandAdv?.state).toBe('measured');
-      expect(brandAdv!.excludedBySpec.length).toBeGreaterThanOrEqual(1);
+      expect(brandAdv!.excludedBySpec.some((e) => e.id === 'S1' && e.count >= 1)).toBe(true);
+      expect(brandAdv!.excludedBySpec.some((e) => e.id === 'S3' && e.count >= 2)).toBe(true);
+      expect(brandAdv!.excludedBySpec.some((e) => e.id === 'S10' && e.count >= 3)).toBe(true);
       expect(brandAdv!.items).toEqual([]);
     } finally {
       await page.close();

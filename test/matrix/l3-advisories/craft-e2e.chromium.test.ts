@@ -271,6 +271,12 @@ describe('L3 craft — Real Chromium E2E Matrix (clears all 6 new craft RealChr=
             width: 44px; height: 44px; padding: 0; background: transparent; border: none;
             display: inline-flex; align-items: center; justify-content: center;
           }
+          /* Rounded colorful portrait/photo avatar with bright white highlight core >= 225sq px
+             but colorful border (borderBrightRatio < 0.72) and >=45% colorful/midtone pixels -> 0 FP */
+          .photo-avatar {
+            width: 56px; height: 56px; padding: 0; border: 0; border-radius: 12px; overflow: hidden;
+            background: #2563eb; display: inline-flex; align-items: center; justify-content: center;
+          }
         </style></head>
         <body>
           <main class="row">
@@ -279,6 +285,13 @@ describe('L3 craft — Real Chromium E2E Matrix (clears all 6 new craft RealChr=
             </button>
             <button id="clean-stroke" class="clean-linear" aria-label="Clean Linear Icon">
               <svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" stroke="#e2e8f0" stroke-width="2" fill="none"/></svg>
+            </button>
+            <button id="photo-avatar" class="photo-avatar" aria-label="User Photo Avatar">
+              <svg width="56" height="56" viewBox="0 0 56 56">
+                <rect x="0" y="0" width="56" height="56" fill="#2563eb"/>
+                <rect x="0" y="32" width="56" height="24" fill="#d97706"/>
+                <rect x="15" y="10" width="26" height="26" fill="#fcfcfc"/>
+              </svg>
             </button>
           </main>
         </body></html>`);
@@ -313,6 +326,7 @@ describe('L3 craft — Real Chromium E2E Matrix (clears all 6 new craft RealChr=
       });
       expectTierIsolation(base, withCraft, { requirePopulatedChannels: ['advisories'] });
       expect(withCraft.advisories?.state).toBe('measured');
+      expect(darkExtract.atoms.length).toBeGreaterThanOrEqual(3);
       const glareItem = withCraft.advisories!.items.find(
         (i) => 'id' in i && i.id === 'dark-icon-glare-patch',
       );

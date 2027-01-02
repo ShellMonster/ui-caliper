@@ -197,6 +197,7 @@ describe('L2 SiteConventionsSpec & passedProofs — Real Chromium E2E Matrix (cl
       );
       expect(extracted.atoms.length).toBeGreaterThanOrEqual(6);
       expect(extracted.typographySamples?.length ?? 0).toBeGreaterThanOrEqual(4);
+      expect(extracted.pageMeta?.separatorRects?.length ?? 0).toBeGreaterThanOrEqual(1);
 
       const spec: LayoutSpec = {
         version: 2,
@@ -222,6 +223,7 @@ describe('L2 SiteConventionsSpec & passedProofs — Real Chromium E2E Matrix (cl
         viewport: extracted.viewport,
         platform: 'web',
         unit: 'px',
+        pageMeta: extracted.pageMeta,
         typographySamples: extracted.typographySamples,
         workspaceFacts: extracted.workspace,
         styleFacts: extracted.styles,
@@ -231,6 +233,7 @@ describe('L2 SiteConventionsSpec & passedProofs — Real Chromium E2E Matrix (cl
         viewport: extracted.viewport,
         platform: 'web',
         unit: 'px',
+        pageMeta: extracted.pageMeta,
         typographySamples: extracted.typographySamples,
         workspaceFacts: extracted.workspace,
         styleFacts: extracted.styles,
@@ -246,8 +249,9 @@ describe('L2 SiteConventionsSpec & passedProofs — Real Chromium E2E Matrix (cl
       // #069 controlHeights catches #btn-tall (54px vs 36px) while #btn-std passes
       expect(byRule('e2e-ch').some((v) => v.metric === 'controlHeight' && v.measured === 54)).toBe(true);
 
-      // #070 siblingSpacing catches the 26px gap between f2 & f3 (vs allowed 16px)
+      // #070 siblingSpacing catches the 26px gap between f2 & f3 AND separatorClearance (<10px around <hr>)
       expect(byRule('e2e-sp').some((v) => v.metric === 'siblingSpacing')).toBe(true);
+      expect(byRule('e2e-sp').some((v) => v.metric === 'separatorClearance')).toBe(true);
 
       // #071 maxTextLines catches the unclamped >=3-line card title while clamped title passes
       const lineViols = byRule('e2e-lines');

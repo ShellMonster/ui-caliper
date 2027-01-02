@@ -386,6 +386,44 @@ describe('L3 #084-#086 S8/S9/S10 Typography Signals & applyCoOccurrenceGate', ()
     );
     expect(s10At.signals.find((s) => s.id === 'S10')).toMatchObject({ threshold: 0.85 });
 
+    // S10 concentric exemption (R_outer = R_inner + padding -> errorPx = 0) & knife-edge errorPx 5.9 (< 6) -> 0 FP
+    // Kills G3-EXEMPT-S10-ERR (errorPx >= 6 -> true) and G3-EXEMPT-S10-GATE (removing badConcentricPairs >= 2)
+    const concentricGoodPairs = [
+      { outerAtomId: 'm-0', innerAtomId: 'm-1', outerRadiusPx: 16, innerRadiusPx: 10, paddingPx: 6, errorPx: 0 },
+      { outerAtomId: 'm-2', innerAtomId: 'm-3', outerRadiusPx: 16, innerRadiusPx: 10, paddingPx: 6, errorPx: 0 },
+    ];
+    expect(
+      evaluateTypographySignals(
+        emptyStyles({ radiusSamples: makeRadii(18, 2), concentricPairs: concentricGoodPairs }),
+        'marketing-landing',
+      ).signals.some((s) => s.id === 'S10'),
+    ).toBe(false);
+
+    const concentricEdge59 = [
+      { outerAtomId: 'm-0', innerAtomId: 'm-1', outerRadiusPx: 12, innerRadiusPx: 12, paddingPx: 5.9, errorPx: 5.9 },
+      { outerAtomId: 'm-2', innerAtomId: 'm-3', outerRadiusPx: 12, innerRadiusPx: 12, paddingPx: 5.9, errorPx: 5.9 },
+    ];
+    expect(
+      evaluateTypographySignals(
+        emptyStyles({ radiusSamples: makeRadii(18, 2), concentricPairs: concentricEdge59 }),
+        'marketing-landing',
+      ).signals.some((s) => s.id === 'S10'),
+    ).toBe(false);
+
+    // 0 or 1 non-concentric pair (< 2) even with 100% mushy radii -> 0 FP
+    expect(
+      evaluateTypographySignals(
+        emptyStyles({ radiusSamples: makeRadii(10, 0), concentricPairs: [] }),
+        'marketing-landing',
+      ).signals.some((s) => s.id === 'S10'),
+    ).toBe(false);
+    expect(
+      evaluateTypographySignals(
+        emptyStyles({ radiusSamples: makeRadii(10, 0), concentricPairs: [badPairs[0]] }),
+        'marketing-landing',
+      ).signals.some((s) => s.id === 'S10'),
+    ).toBe(false);
+
     // Exempting a clean crisp sample (c-0) does NOT mask non-concentric defect pairs (m-0..m-3),
     // and exempting clean mushy samples records excludedBySpec
     const proofRes = evaluateTypographySignals(

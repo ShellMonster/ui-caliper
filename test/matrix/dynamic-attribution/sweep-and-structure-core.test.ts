@@ -67,8 +67,12 @@ function makeVisualAtom(id: string, rect: BoxRect, overrides: Partial<VisualAtom
 
 describe('Dynamic #107 responsive-sweep — width planning, sliding window, fractures & non-monotonic crush', () => {
   it('plans deduplicated descending widths merging @media ±1px up to MAX_SWEEP_WIDTHS (12) and caps SlidingSweepWindow at 3', () => {
+    // Independent literals (avoid R-07 self-referencing MAX_SWEEP_WIDTHS / MAX_ADJACENT_SWEEP_SUMMARIES)
+    expect(MAX_SWEEP_WIDTHS).toBe(12);
+    expect(MAX_ADJACENT_SWEEP_SUMMARIES).toBe(3);
+
     const widths = buildResponsiveSweepWidths([769, 768, 767, 900, 899, 640, 639, 500, 499]);
-    expect(widths.length).toBe(MAX_SWEEP_WIDTHS);
+    expect(widths).toHaveLength(12);
     expect([...widths].sort((a, b) => b - a)).toEqual(widths);
     expect(widths).toContain(1440);
     expect(widths).toContain(320);
@@ -77,7 +81,7 @@ describe('Dynamic #107 responsive-sweep — width planning, sliding window, frac
     for (const w of [1440, 1280, 1024, 768]) {
       win.push(makeSummary(w, []));
     }
-    expect(win.current()).toHaveLength(MAX_ADJACENT_SWEEP_SUMMARIES);
+    expect(win.current()).toHaveLength(3);
     expect(win.current().map((s) => s.width)).toEqual([1280, 1024, 768]);
   });
 
