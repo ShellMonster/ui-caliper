@@ -27,6 +27,7 @@ export interface AnalyzeTypographyInput {
   readonly unit: TypographyUnit;
   readonly lang: ReportLang;
   readonly viewportWidth?: number;
+  readonly viewportHeight?: number;
   readonly scopeId?: string;
   readonly probeVerdictsOut?: ProbeVerdict[];
 }
@@ -49,6 +50,7 @@ export function analyzeTypographyRules(input: AnalyzeTypographyInput): AnalyzeTy
     unit,
     lang,
     viewportWidth,
+    viewportHeight,
     scopeId = 'doc:0',
     probeVerdictsOut,
   } = input;
@@ -105,6 +107,7 @@ export function analyzeTypographyRules(input: AnalyzeTypographyInput): AnalyzeTy
         ? evaluateColumnControlHeightInconsistent({
             retainedAtoms,
             containerWidth: viewportWidth,
+            viewportHeight,
             unit,
             lang,
             scopeId,
@@ -171,6 +174,7 @@ export function analyzeTypographyRules(input: AnalyzeTypographyInput): AnalyzeTy
       ? evaluateColumnControlHeightInconsistent({
           retainedAtoms,
           containerWidth: viewportWidth,
+          viewportHeight,
           unit,
           lang,
           scopeId,

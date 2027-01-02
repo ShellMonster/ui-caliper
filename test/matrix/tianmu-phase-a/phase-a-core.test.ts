@@ -20,6 +20,7 @@ import { evaluateTokensV2 } from '../../../src/core/tokens/v2/evaluate.js';
 import type { VisualAtom } from '../../../src/core/types/atom.js';
 import type { BoxRect } from '../../../src/core/types/bounds.js';
 import type { LayoutSpec } from '../../../src/core/types/l2/spec.js';
+import type { ProbeVerdict } from '../../../src/core/types/l0/extensions.js';
 import {
   classifyTypographyRole,
   isSecondaryTableCellStackEntry,
@@ -31,22 +32,10 @@ function box(left: number, top: number, width: number, height: number): BoxRect 
 
 function makeAtom(id: string, rect: BoxRect, overrides: Partial<VisualAtom> = {}): VisualAtom {
   return {
-    id,
-    kind: 'control',
-    subKind: 'button',
-    tag: 'button',
-    controlTag: 'button',
-    label: `button "${id}"`,
-    text: id,
-    selector: `#${id}`,
-    regionId: 'main',
-    directParentId: 'form-1',
-    ancestorAtomIds: [],
-    hasDistinctSurface: true,
-    fontSizePx: 14,
-    fontWeight: 400,
-    rect,
-    ...overrides,
+    id, kind: 'control', subKind: 'button', tag: 'button', controlTag: 'button',
+    label: `button "${id}"`, text: id, selector: `#${id}`, regionId: 'main',
+    directParentId: 'form-1', ancestorAtomIds: [], hasDistinctSurface: true,
+    fontSizePx: 14, fontWeight: 400, rect, ...overrides,
   };
 }
 
@@ -117,60 +106,19 @@ function blendRgb(
 describe('Tianmu Phase A SSOT Root-Cause Fixes (#1, #2, #3, #11, #15) — Pure Node', () => {
   describe('#1 Table cell vertical primary/secondary stack typography SSOT', () => {
     it('demotes vertically stacked secondary cell lines to caption-meta while keeping inline peers as field-value', () => {
-      const primary = {
-        rect: box(394, 428.27, 154, 26.89),
-        fontSize: 14,
-        fontWeight: 500,
-        textColorRgb: [31, 41, 55] as const,
-      };
-      const stackedSubSmaller = {
-        rect: box(398, 451.16, 154, 15),
-        fontSize: 12,
-        fontWeight: 400,
-        textColorRgb: [140, 140, 140] as const,
-      };
-      const stackedSubLighter = {
-        rect: box(398, 455, 120, 18),
-        fontSize: 14,
-        fontWeight: 400,
-        textColorRgb: [31, 41, 55] as const,
-      };
-      const stackedSubMutedGray = {
-        rect: box(398, 455, 120, 18),
-        fontSize: 14,
-        fontWeight: 500,
-        textColorRgb: [140, 140, 140] as const,
-      };
-      const sameLineHorizontalPeer = {
-        rect: box(552, 430, 60, 20),
-        fontSize: 12.5,
-        fontWeight: 400,
-        textColorRgb: [31, 41, 55] as const,
-      };
+      const primary = { rect: box(394, 428.27, 154, 26.89), fontSize: 14, fontWeight: 500, textColorRgb: [31, 41, 55] as const };
+      const stackedSubSmaller = { rect: box(398, 451.16, 154, 15), fontSize: 12, fontWeight: 400, textColorRgb: [140, 140, 140] as const };
+      const stackedSubLighter = { rect: box(398, 455, 120, 18), fontSize: 14, fontWeight: 400, textColorRgb: [31, 41, 55] as const };
+      const stackedSubMutedGray = { rect: box(398, 455, 120, 18), fontSize: 14, fontWeight: 500, textColorRgb: [140, 140, 140] as const };
+      const sameLineHorizontalPeer = { rect: box(552, 430, 60, 20), fontSize: 12.5, fontWeight: 400, textColorRgb: [31, 41, 55] as const };
 
       expect(isSecondaryTableCellStackEntry(primary, stackedSubSmaller)).toBe(true);
       expect(isSecondaryTableCellStackEntry(primary, stackedSubLighter)).toBe(true);
       expect(isSecondaryTableCellStackEntry(primary, stackedSubMutedGray)).toBe(true);
       expect(isSecondaryTableCellStackEntry(primary, sameLineHorizontalPeer)).toBe(false);
 
-      expect(
-        classifyTypographyRole({
-          tag: 'span',
-          text: 'ID: ssp-e2e-1635',
-          inTableCell: true,
-          tableCellPrimaryFontSize: 14,
-          fontSize: 12,
-        }),
-      ).toBe('caption-meta');
-      expect(
-        classifyTypographyRole({
-          tag: 'span',
-          text: 'SSP E2E',
-          inTableCell: true,
-          tableCellPrimaryFontSize: 14,
-          fontSize: 14,
-        }),
-      ).toBe('field-value');
+      expect(classifyTypographyRole({ tag: 'span', text: 'ID: ssp-e2e-1635', inTableCell: true, tableCellPrimaryFontSize: 14, fontSize: 12 })).toBe('caption-meta');
+      expect(classifyTypographyRole({ tag: 'span', text: 'SSP E2E', inTableCell: true, tableCellPrimaryFontSize: 14, fontSize: 14 })).toBe('field-value');
     });
   });
 
@@ -225,6 +173,57 @@ describe('Tianmu Phase A SSOT Root-Cause Fixes (#1, #2, #3, #11, #15) — Pure N
       expect(failRes.specViolations?.map((v) => `${v.ruleId}:${v.atomIds[0]}:${v.measured}`)).toEqual([
         'sel-min:f3-short:26',
       ]);
+    });
+
+    it('skips native accessibility-tree edge-clipped controls without visualRect while catching unclipped or explicit-visualRect short controls', () => {
+      const mkAx = (id: string, top: number, h: number, extra: Partial<VisualAtom> = {}) =>
+        makeAtom(id, box(20, top, 300, h), {
+          subKind: 'field',
+          tag: 'input',
+          controlTag: 'input',
+          boundsEvidence: { layout: 'accessibility-tree' },
+          ...extra,
+        });
+      const base4 = [mkAx('n1', 480, 32), mkAx('n2', 550, 32), mkAx('n3', 620, 32), mkAx('n4', 690, 32)];
+
+      // Positive 1: AX-tree atom touching viewport bottom edge (top: 790, bottom: 800, vh: 800) -> 0 FP + unverified:edge-clipped
+      const vpVerdicts: ProbeVerdict[] = [];
+      const vpRes = analyzeAtomsAndOptical({
+        atoms: [...base4, mkAx('ax-vp-edge', 790, 10)],
+        viewport: { width: 1280, height: 800 },
+        probeVerdictsOut: vpVerdicts,
+      });
+      expect(vpRes.findings.filter((f) => f.rule === 'column-control-height-inconsistent')).toEqual([]);
+      expect(
+        vpVerdicts.find((v) => v.subject.atomId === 'ax-vp-edge' && v.rule === 'column-control-height-inconsistent'),
+      ).toMatchObject({ state: 'unverified', reason: 'edge-clipped' });
+
+      // Positive 2: Native AX scroll-clipped boundary (visible: accessibility-tree, visibleRect height 10) -> 0 FP
+      const scrollRes = analyzeAtomsAndOptical({
+        atoms: [
+          ...base4,
+          mkAx('ax-scroll', 760, 10, {
+            boundsEvidence: { layout: 'accessibility-tree', visible: 'accessibility-tree' },
+            visibleRect: box(20, 760, 300, 10),
+          }),
+        ],
+        viewport: { width: 1280, height: 800 },
+      });
+      expect(scrollRes.findings.filter((f) => f.rule === 'column-control-height-inconsistent')).toEqual([]);
+
+      // Negative 1: Mid-screen short AX-tree control (top: 700, bottom: 710, 90px above viewport bottom) -> MUST fire
+      const midShortRes = analyzeAtomsAndOptical({
+        atoms: [mkAx('m1', 420, 32), mkAx('m2', 490, 32), mkAx('m3', 560, 32), mkAx('m4', 630, 32), mkAx('ax-mid-short', 700, 10)],
+        viewport: { width: 1280, height: 800 },
+      });
+      expect(midShortRes.findings.filter((f) => f.rule === 'column-control-height-inconsistent').map((f) => f.subject.id)).toEqual(['ax-mid-short']);
+
+      // Negative 2: Edge-touching control WITH explicit visualRect (height: 10) -> MUST fire
+      const explicitVisRes = analyzeAtomsAndOptical({
+        atoms: [...base4, mkAx('ax-vis-short', 790, 10, { visualRect: box(20, 790, 300, 10) })],
+        viewport: { width: 1280, height: 800 },
+      });
+      expect(explicitVisRes.findings.filter((f) => f.rule === 'column-control-height-inconsistent').map((f) => f.subject.id)).toEqual(['ax-vis-short']);
     });
   });
 
@@ -480,47 +479,17 @@ describe('Tianmu Phase A SSOT Root-Cause Fixes (#1, #2, #3, #11, #15) — Pure N
     it('strictly validates optional action witness colorRgb and cssBgRgb in decodeCoverage', () => {
       const basePayload = {
         frameId: 'frame:0',
-        scopes: [
-          {
-            id: 'doc:0',
-            kind: 'document',
-            compareGroup: 'main',
-            transform: [1, 0, 0, 1, 0, 0],
-            clip: box(0, 0, 1280, 800),
-          },
-        ],
-        witnesses: [
-          {
-            kind: 'action',
-            frameId: 'frame:0',
-            subject: {
-              id: 'W-action-1',
-              scope: 'doc:0',
-              container: 'td',
-              selector: 'button',
-              rect: box(10, 10, 40, 22),
-              label: '删除',
-            },
-            lines: [box(10, 12, 36, 18)],
-            size: 14,
-            weight: 400,
-            wall: false,
-            enabled: true,
-            colorRgb: [207, 19, 34],
-            cssBgRgb: [255, 255, 255],
-          },
-        ],
-        buttonCorners: [],
-        recallFacts: [],
+        scopes: [{ id: 'doc:0', kind: 'document', compareGroup: 'main', transform: [1, 0, 0, 1, 0, 0], clip: box(0, 0, 1280, 800) }],
+        witnesses: [{
+          kind: 'action', frameId: 'frame:0',
+          subject: { id: 'W-action-1', scope: 'doc:0', container: 'td', selector: 'button', rect: box(10, 10, 40, 22), label: '删除' },
+          lines: [box(10, 12, 36, 18)], size: 14, weight: 400, wall: false, enabled: true,
+          colorRgb: [207, 19, 34], cssBgRgb: [255, 255, 255],
+        }],
+        buttonCorners: [], recallFacts: [],
         modalScope: { scopedToModal: false, modalKind: 'none', hasBackdrop: false },
         frameSkips: [],
-        budgets: {
-          coverCandidates: 0,
-          coverRays: 0,
-          tokenRangeProbes: 0,
-          truncated: false,
-          truncatedChannels: [],
-        },
+        budgets: { coverCandidates: 0, coverRays: 0, tokenRangeProbes: 0, truncated: false, truncatedChannels: [] },
       };
 
       const decoded = decodeCoverage(JSON.stringify(basePayload));
@@ -531,11 +500,9 @@ describe('Tianmu Phase A SSOT Root-Cause Fixes (#1, #2, #3, #11, #15) — Pure N
       const badRange = structuredClone(basePayload);
       badRange.witnesses[0].colorRgb = [256, 0, 0];
       expect(() => decodeCoverage(JSON.stringify(badRange))).toThrow(TypeError);
-
       const badFloat = structuredClone(basePayload);
       badFloat.witnesses[0].cssBgRgb = [12.5, 0, 0];
       expect(() => decodeCoverage(JSON.stringify(badFloat))).toThrow(TypeError);
-
       const badLen = structuredClone(basePayload);
       badLen.witnesses[0].colorRgb = [207, 19];
       expect(() => decodeCoverage(JSON.stringify(badLen))).toThrow(RangeError);

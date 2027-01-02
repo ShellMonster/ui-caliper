@@ -404,4 +404,47 @@ describe('Tianmu Phase A Real Chromium E2E Regressions (#1, #2, #3, #11, #15)', 
       await page.close();
     }
   }, 45_000);
+
+  it('#3 classifies 0.03-alpha & rounded white-on-white corner buttons as ghost (0 button-solid FP) while catching solid 48px buttons (1x & 2x)', async () => {
+    const html = `<!doctype html><html><head><meta charset="utf-8" /><style>
+      body { margin: 0; padding: 24px; background: #fff; font-family: -apple-system, BlinkMacSystemFont, sans-serif; }
+      .card { background:#fff; border:1px solid #e5e7eb; border-radius:12px; width:280px; height:140px; position:relative; margin-bottom:20px; padding:16px; }
+      #alpha03 { height:48px; padding:0 12px; border:0; border-radius:6px; background:rgba(22,119,255,0.03); font-size:14px; color:#1f2937; }
+      #white-corner { position:absolute; right:0; top:0; height:48px; width:120px; padding:0 12px; border:0; border-radius:12px; background:#fff; font-size:14px; color:#1f2937; }
+      #real-solid-48 { height:48px; padding:0 16px; border:1px solid #1677ff; border-radius:6px; background:#1677ff; font-size:14px; color:#fff; }
+    </style></head><body>
+      <div class="card"><button id="alpha03">筛选条件</button></div>
+      <div class="card"><button id="white-corner">筛选条件</button></div>
+      <div class="card"><button id="real-solid-48">确认提交</button></div>
+    </body></html>`;
+    const spec: LayoutSpec = {
+      version: 2,
+      rules: [],
+      conventions: {
+        controlHeights: [{ id: 'btn-solid-max-40', role: 'button-solid', maxVisualHeight: 40, tolerance: 0.5 }],
+      },
+    };
+    for (const dpr of [1, 2]) {
+      const page = await openOfflinePage(browser, { width: 1280, height: 800 }, dpr);
+      try {
+        await page.setContent(html);
+        const { extracted, analysis } = await runPageScan(page, dpr, {
+          layoutSpec: spec,
+          extendedChecks: false,
+        });
+        const alpha03 = extracted.atoms.find((a) => a.selector === '#alpha03')!;
+        const whiteCorner = extracted.atoms.find((a) => a.selector === '#white-corner')!;
+        const realSolid = extracted.atoms.find((a) => a.selector === '#real-solid-48')!;
+        expect(alpha03.hasDistinctSurface).toBe(false);
+        expect(whiteCorner.hasDistinctSurface).toBe(false);
+        expect(realSolid.hasDistinctSurface).toBe(true);
+        const violAtomIds = (analysis.specViolations ?? [])
+          .filter((v) => v.ruleId === 'btn-solid-max-40')
+          .flatMap((v) => v.atomIds);
+        expect(violAtomIds).toEqual([realSolid.id]);
+      } finally {
+        await page.close();
+      }
+    }
+  }, 45_000);
 });

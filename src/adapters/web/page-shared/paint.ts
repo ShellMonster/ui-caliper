@@ -144,21 +144,54 @@ export function resolveEffectiveOpaqueBg(
   return [255, 255, 255];
 }
 
+function hasPerceptibleBgImage(bgImg: string | null | undefined): boolean {
+  if (!bgImg || bgImg === 'none') return false;
+  if (/^(\s*none\s*)(,\s*none\s*)*$/i.test(bgImg)) return false;
+  if (bgImg.includes('url(')) return true;
+  if (bgImg.includes('gradient(')) {
+    const colorMatches = bgImg.match(/rgba?\([^)]+\)/gi);
+    if (!colorMatches || colorMatches.length === 0) return true;
+    return colorMatches.some((c) => {
+      const rgba = parseCssRgba(c);
+      return rgba !== null && rgba[3] >= 0.05;
+    });
+  }
+  return true;
+}
+
 export function hasPerceptibleControlSurface(
   el: Element,
   style: CSSStyleDeclaration,
   getStyle: (node: Element) => CSSStyleDeclaration = (node) => window.getComputedStyle(node),
+  options?: {
+    readonly ignoreBackgroundImage?: boolean;
+    readonly requireTopAndBottomBorders?: boolean;
+  },
 ): boolean {
-  if (
-    hasPaintedBorderSide(style.borderTopWidth, style.borderTopStyle, style.borderTopColor, 0.05) ||
+  const hasTop = hasPaintedBorderSide(
+    style.borderTopWidth,
+    style.borderTopStyle,
+    style.borderTopColor,
+    0.05,
+  );
+  const hasBottom = hasPaintedBorderSide(
+    style.borderBottomWidth,
+    style.borderBottomStyle,
+    style.borderBottomColor,
+    0.05,
+  );
+  if (options?.requireTopAndBottomBorders) {
+    if (hasTop && hasBottom) return true;
+  } else if (
+    hasTop ||
+    hasBottom ||
     hasPaintedBorderSide(style.borderRightWidth, style.borderRightStyle, style.borderRightColor, 0.05) ||
-    hasPaintedBorderSide(style.borderBottomWidth, style.borderBottomStyle, style.borderBottomColor, 0.05) ||
     hasPaintedBorderSide(style.borderLeftWidth, style.borderLeftStyle, style.borderLeftColor, 0.05)
   ) {
     return true;
   }
   if (hasOpaqueBoxShadow(style.boxShadow)) return true;
-  if (style.backgroundImage && style.backgroundImage !== 'none') return true;
+  if (!options?.ignoreBackgroundImage && hasPerceptibleBgImage(style.backgroundImage)) return true;
   const bg = parseCssRgba(style.backgroundColor);
   if (bg && bg[3] >= 0.05) {
     const parent = getComposedParent(el);

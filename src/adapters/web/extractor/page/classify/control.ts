@@ -1,10 +1,14 @@
 import type { BoxRect } from '../../../../../core/types/bounds.js';
 import { getComposedClosest, getComposedParent } from '../../../page-shared/composed.js';
-import { isTransparentBg, parseCssRgba } from '../../../page-shared/paint.js';
+import {
+  hasPerceptibleControlSurface,
+  isTransparentBg,
+  parseCssRgba,
+} from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import { MIN_VISIBLE_OPACITY, SKIP_TAGS, type CandidateElement, type ExtractorContext } from '../context.js';
 import { readButtonContent } from '../read/button.js';
-import { buttonBackgroundIcon, hasVisibleBgImage, matchesSolidBackdrop } from '../read/icon.js';
+import { buttonBackgroundIcon } from '../read/icon.js';
 import type { SvgReader } from '../read/svg.js';
 import type { TextReader } from '../read/text.js';
 import { tryClassifyWrappedOrPill } from './action.js';
@@ -322,22 +326,21 @@ export function classifyAndRecordElement(state: ClassifyState, el: HTMLElement):
     : '';
   const btnText = isInputButton ? inputBtnText : (buttonContent?.text ?? '');
   const ctrlStyle = ctx.getStyle(visualEl);
-  const hasSideBorder = (side: 'Top' | 'Bottom' | 'Left' | 'Right'): boolean =>
-    Number.parseFloat(ctrlStyle[`border${side}Width`]) >= 0.5 &&
-    ctrlStyle[`border${side}Style`] !== 'none' &&
-    (!isButton ||
-      ctrlStyle.borderImageSource !== 'none' ||
-      !isTransparentBg(ctrlStyle[`border${side}Color`]));
-  const ctrlHasBorder = isButton
-    ? (['Top', 'Bottom', 'Left', 'Right'] as const).some(hasSideBorder)
-    : hasSideBorder('Top') && hasSideBorder('Bottom');
   const backgroundIcon = isButton ? buttonBackgroundIcon(ctrlStyle, visualRect) : undefined;
-  const ctrlHasBg =
-    (!isTransparentBg(ctrlStyle.backgroundColor) &&
-      !matchesSolidBackdrop(ctx, visualEl, visualRect, ctrlStyle.backgroundColor)) ||
-    (hasVisibleBgImage(ctrlStyle.backgroundImage) && !backgroundIcon);
-  const ctrlHasShadow = ctrlStyle.boxShadow !== 'none' && ctrlStyle.boxShadow.length > 4;
-  const ctrlHasVisibleChrome = ctrlHasBorder || ctrlHasBg || ctrlHasShadow;
+  const ctrlHasBorderImage =
+    isButton &&
+    ctrlStyle.borderImageSource !== 'none' &&
+    (['Top', 'Bottom', 'Left', 'Right'] as const).some(
+      (side) =>
+        Number.parseFloat(ctrlStyle[`border${side}Width`]) >= 0.5 &&
+        ctrlStyle[`border${side}Style`] !== 'none',
+    );
+  const ctrlHasVisibleChrome =
+    ctrlHasBorderImage ||
+    hasPerceptibleControlSurface(visualEl, ctrlStyle, ctx.getStyle, {
+      ignoreBackgroundImage: Boolean(backgroundIcon),
+      requireTopAndBottomBorders: !isButton,
+    });
 
   const isNativeOverlayControl =
     el.tagName === 'SELECT' || (el.tagName === 'INPUT' && inputType === 'file');
