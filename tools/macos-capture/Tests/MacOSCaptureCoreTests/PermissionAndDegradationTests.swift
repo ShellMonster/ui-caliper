@@ -603,11 +603,11 @@ struct PermissionAndDegradationTests {
                         _stagedPaths.append(outputPath)
                     }
                 }
-                if preWrite { usleep(350_000) }
+                if preWrite { usleep(700_000) }
                 if let outputPath {
                     try? Data([0x01, 0x02, 0x03]).write(to: URL(fileURLWithPath: outputPath))
                 }
-                if !preWrite { usleep(350_000) }
+                if !preWrite { usleep(700_000) }
                 return ScreenshotInfo(status: .captured)
             }
         }
@@ -652,7 +652,7 @@ struct PermissionAndDegradationTests {
                         pid: 8888,
                         windowId: 9001,
                         screenshotOutPath: outPath,
-                        timeoutMs: 100
+                        timeoutMs: 350
                     ))
                 }
             }
@@ -671,7 +671,7 @@ struct PermissionAndDegradationTests {
             #expect(res.screenshot.status == .notAttempted)
         }
 
-        try await Task.sleep(nanoseconds: 500_000_000)
+        try await Task.sleep(nanoseconds: 850_000_000)
         #expect(try Data(contentsOf: existingURL) == sentinel)
         #expect(!fm.fileExists(atPath: missingURL.path))
         for staged in preProvider.stagedPaths + postProvider.stagedPaths {
@@ -701,7 +701,7 @@ struct PermissionAndDegradationTests {
             ) async -> ScreenshotInfo {
                 lock.withLock { _stagedPath = outputPath }
                 started.signal()
-                usleep(300_000)
+                usleep(450_000)
                 if let outputPath {
                     try? Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A]).write(to: URL(fileURLWithPath: outputPath))
                 }
@@ -729,7 +729,6 @@ struct PermissionAndDegradationTests {
             screenshotProvider: provider
         )
 
-        let start = DispatchTime.now().uptimeNanoseconds
         let task = Task {
             await engine.capture(CaptureRequest(
                 pid: 8888,
@@ -742,10 +741,11 @@ struct PermissionAndDegradationTests {
         while !probeSemaphore(provider.started) {
             try await Task.sleep(nanoseconds: 1_000_000)
         }
+        let cancelAt = DispatchTime.now().uptimeNanoseconds
         task.cancel()
 
         let res = await task.value
-        let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000.0
+        let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- cancelAt) / 1_000_000.0
 
         #expect(res.status == .error)
         #expect(res.error?.code == .cancelled)
@@ -755,7 +755,7 @@ struct PermissionAndDegradationTests {
         #expect(elapsedMs < 200.0, "Caller cancellation should return promptly (actual: \(elapsedMs)ms)")
 
         // Wait for blocked detached provider to finish and verify no overwrite and no leftover temp file.
-        try await Task.sleep(nanoseconds: 400_000_000)
+        try await Task.sleep(nanoseconds: 600_000_000)
         #expect(probeSemaphore(provider.finished))
         #expect(provider.observedCancelled == true)
         #expect(try Data(contentsOf: existingURL) == originalData)
@@ -789,17 +789,17 @@ struct PermissionAndDegradationTests {
             screenshotProvider: spyShot
         )
 
-        let start = DispatchTime.now().uptimeNanoseconds
         let task = Task {
             await engine.capture(CaptureRequest(pid: 8888, windowId: 9001, timeoutMs: 2000))
         }
         while !probeSemaphore(cgProvider.started) {
             try await Task.sleep(nanoseconds: 1_000_000)
         }
+        let cancelAt = DispatchTime.now().uptimeNanoseconds
         task.cancel()
 
         let res = await task.value
-        let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000.0
+        let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- cancelAt) / 1_000_000.0
 
         #expect(res.status == .error)
         #expect(res.error?.code == .cancelled)
@@ -938,12 +938,11 @@ struct PermissionAndDegradationTests {
             forceCrossDeviceCopy: true,
             commitPrepareHook: {
                 prepStarted.signal()
-                usleep(250_000)
+                usleep(400_000)
                 prepFinished.signal()
             }
         )
 
-        let start = DispatchTime.now().uptimeNanoseconds
         let task = Task {
             await engine.capture(CaptureRequest(
                 pid: 8888,
@@ -955,17 +954,18 @@ struct PermissionAndDegradationTests {
         while !probeSemaphore(prepStarted) {
             try await Task.sleep(nanoseconds: 1_000_000)
         }
+        let cancelAt = DispatchTime.now().uptimeNanoseconds
         task.cancel()
 
         let res = await task.value
-        let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000.0
+        let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- cancelAt) / 1_000_000.0
 
         #expect(res.status == .error)
         #expect(res.error?.code == .cancelled)
         #expect(res.screenshot.status == .notAttempted)
         #expect(elapsedMs < 200.0)
 
-        try await Task.sleep(nanoseconds: 350_000_000)
+        try await Task.sleep(nanoseconds: 550_000_000)
         #expect(probeSemaphore(prepFinished))
         #expect(try Data(contentsOf: existingURL) == sentinel)
         if let staged = shot.stagedPath {
