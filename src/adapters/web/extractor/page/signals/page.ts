@@ -5,6 +5,7 @@ import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import { MAX_CONTAINER_OVERFLOWS } from '../../wire/limits.js';
 import { SKIP_TAGS, type ExtractorContext } from '../context.js';
 import type { SampleResult } from '../sample.js';
+import type { ResolvedScopeIndex } from '../scopes.js';
 import type { VisibilityResult } from '../visibility/cull.js';
 import { collectSilentClips } from './clipped.js';
 import { collectImageSignals } from './media.js';
@@ -24,6 +25,7 @@ export function collectPageSignals(
   sample: SampleResult,
   visibility: VisibilityResult,
   atoms: readonly VisualAtom[],
+  scopeIndex?: ResolvedScopeIndex,
 ): PageSignalsResult {
   const { vw, vh, hasExplicitRoot, scopedToModal, getRect, getStyle, buildSelector, buildLabel } = ctx;
   const { select, signalNodes, separatorRects } = sample;
@@ -151,9 +153,16 @@ export function collectPageSignals(
     recordOverflow,
   );
 
-  if (containerOverflows.length > 0 || separatorRects.length > 0 || scopedToModal) {
+  const resolvedScopes = scopeIndex?.resolvedScopes;
+  if (
+    containerOverflows.length > 0 ||
+    separatorRects.length > 0 ||
+    scopedToModal ||
+    (resolvedScopes && resolvedScopes.length > 0)
+  ) {
     pageMeta = {
       ...pageMeta,
+      ...(resolvedScopes && resolvedScopes.length > 0 ? { resolvedScopes } : {}),
       ...(containerOverflows.length > 0 ? { containerOverflows } : {}),
       ...(separatorRects.length > 0 ? { separatorRects } : {}),
       ...(scopedToModal ? { scopedToModal: true } : {}),

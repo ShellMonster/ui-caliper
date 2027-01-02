@@ -7,11 +7,15 @@ import {
   assertSpecPlatform,
   assertSpecScope,
   assertSpecWidthRange,
+  canonicalizeScope,
   isPlainObject,
+  matchesCanonicalScopeToken,
   MAX_SPEC_RULES,
   readOwnArrayItem,
   readOwnDataProp,
+  scopesCanOverlap,
   validateLayoutSpecRules,
+  type CanonicalScope,
 } from '../../spec-validation.js';
 import type { CoordUnit, PlatformKind } from '../../types/base.js';
 import type { LayoutScope, LayoutSpec } from '../../types/l2/spec.js';
@@ -39,7 +43,15 @@ import {
   validateSiblingSpacingConvention,
 } from './validate-conventions.js';
 
-export { assertRecordKeys, isPlainObject, MAX_SPEC_RULES };
+export {
+  assertRecordKeys,
+  canonicalizeScope,
+  isPlainObject,
+  matchesCanonicalScopeToken,
+  MAX_SPEC_RULES,
+  scopesCanOverlap,
+  type CanonicalScope,
+};
 export const MAX_TOKEN_SETS = 256;
 export const MAX_VALUES_PER_METRIC = 256;
 export const MAX_TOTAL_TOKEN_NUMBERS = 8_192;
@@ -87,65 +99,6 @@ export function normalizeHexColor(raw: unknown, path = 'color'): string {
   throw new RangeError(
     `${path} must be a valid #rgb, #rgba, #rrggbb, or #rrggbbaa hex color, got "${raw}"`,
   );
-}
-
-export interface CanonicalScope {
-  readonly kind: 'all' | 'typed' | 'bare';
-  readonly key: string;
-  readonly prefix?: 'testId' | 'regionId' | 'selector';
-  readonly value: string;
-}
-
-const TYPED_SCOPE_PREFIX_RE = /^(testId|regionId|selector):(.+)$/;
-
-/**
- * Single shared canonicalizer for `LayoutScope` used identically by `validate.ts` and `evaluate.ts`
- * so equivalent string and object forms (e.g. `"testId:foo"` and `{ testId: "foo" }`) ALWAYS
- * resolve to the exact same canonical scope key.
- */
-export function canonicalizeScope(scope: LayoutScope): CanonicalScope {
-  if (typeof scope === 'string') {
-    if (scope === '*' || scope === 'page' || scope === 'document') {
-      return { kind: 'all', key: '*', value: '*' };
-    }
-    const typedMatch = TYPED_SCOPE_PREFIX_RE.exec(scope);
-    if (typedMatch) {
-      const prefix = typedMatch[1] as 'testId' | 'regionId' | 'selector';
-      const val = typedMatch[2];
-      return { kind: 'typed', key: `${prefix}:${val}`, prefix, value: val };
-    }
-    return { kind: 'bare', key: `bare:${scope}`, value: scope };
-  }
-  const [[k, v]] = Object.entries(scope);
-  const prefix = k as 'testId' | 'regionId' | 'selector';
-  return { kind: 'typed', key: `${prefix}:${v}`, prefix, value: v };
-}
-
-export function scopesCanOverlap(a: CanonicalScope, b: CanonicalScope): boolean {
-  if (a.kind === 'all' || b.kind === 'all') return true;
-  if (a.key === b.key) return true;
-  // A bare string scope (e.g. "foo") matches any typed scope with exact value `foo` (e.g. "testId:foo"),
-  // NEVER loose suffix matching on values containing colons (e.g. `{ testId: "bar:foo" }`).
-  if (a.kind === 'bare' && b.kind === 'typed' && a.value === b.value) return true;
-  if (b.kind === 'bare' && a.kind === 'typed' && a.value === b.value) return true;
-  return false;
-}
-
-/**
- * Exact runtime scope-token matcher sharing the exact canonicalization semantics of `scopesCanOverlap`:
- * guarantees static conflict detection in `validate.ts` and runtime matching in `evaluate.ts` NEVER disagree.
- */
-export function matchesCanonicalScopeToken(
-  specScope: CanonicalScope,
-  runtimeToken: string,
-): boolean {
-  if (specScope.kind === 'all') return true;
-  const tok = canonicalizeScope(runtimeToken);
-  if (specScope.key === tok.key) return true;
-  if (specScope.kind === 'bare' && tok.kind === 'typed' && specScope.value === tok.value) {
-    return true;
-  }
-  return false;
 }
 
 interface TokenCoverageEntry {
@@ -363,11 +316,14 @@ function validateFormLabelsConvention(
   raw: unknown,
   path: string,
 ): asserts raw is FormLabelsConventionRule {
-  assertRecordKeys(raw, path, ['id', 'platform', 'scope', 'width', 'layout', 'colon']);
+  assertRecordKeys(raw, path, ['id', 'platform', 'scope', 'width', 'layout', 'colon', 'includeFilterBars']);
   if (raw.id !== undefined) assertSpecName(raw.id, `${path}.id`);
   if (raw.platform !== undefined) assertSpecPlatform(raw.platform, `${path}.platform`);
   if (raw.scope !== undefined) assertSpecScope(raw.scope, `${path}.scope`);
   if (raw.width !== undefined) assertSpecWidthRange(raw.width, `${path}.width`);
+  if (raw.includeFilterBars !== undefined && typeof raw.includeFilterBars !== 'boolean') {
+    throw new TypeError(`${path}.includeFilterBars must be a boolean`);
+  }
 
   let hasExpectation = false;
   if (raw.layout !== undefined) {

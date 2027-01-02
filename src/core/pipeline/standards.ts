@@ -30,6 +30,7 @@ function atomScopeTokens(atom: VisualAtom): string[] {
   const tokens: string[] = [atom.id, `selector:${atom.selector}`];
   if (atom.testId) tokens.push(`testId:${atom.testId}`);
   if (atom.regionId) tokens.push(`regionId:${atom.regionId}`);
+  if (atom.scopeTokens) tokens.push(...atom.scopeTokens);
   return tokens;
 }
 
@@ -153,8 +154,13 @@ function collectRealTokenSamples(
       value: ts.fontSize,
       atomId: id,
       scopeTokens: matchedAtom
-        ? atomScopeTokens(matchedAtom)
-        : [id, `selector:${ts.selector}`, ...(ts.regionId ? [`regionId:${ts.regionId}`] : [])],
+        ? [...atomScopeTokens(matchedAtom), ...(ts.scopeTokens ?? [])]
+        : [
+            id,
+            `selector:${ts.selector}`,
+            ...(ts.regionId ? [`regionId:${ts.regionId}`] : []),
+            ...(ts.scopeTokens ?? []),
+          ],
     });
   }
 
@@ -386,16 +392,17 @@ export function runStandardsStage(
     ...(b.gapPx !== undefined ? { gapPx: b.gapPx } : {}),
     ...(b.isSplitBetween !== undefined ? { isSplitBetween: b.isSplitBetween } : {}),
     atomIds: b.atomIds,
-    scopeTokens: [b.containerId, `selector:${b.containerId}`],
+    scopeTokens: [b.containerId, `selector:${b.containerId}`, ...(b.scopeTokens ?? [])],
   }));
   const formLabels: FormLabelObservation[] = (input.workspaceFacts?.formLabelGroups ?? []).map(
     (g) => ({
       containerId: g.containerId,
+      ...(g.archetype ? { archetype: g.archetype } : {}),
       layout: g.layout,
       colonRatio: g.colonRatio,
       pairCount: g.pairCount,
       atomIds: g.atomIds,
-      scopeTokens: [g.containerId, `selector:${g.containerId}`],
+      scopeTokens: [g.containerId, `selector:${g.containerId}`, ...(g.scopeTokens ?? [])],
     }),
   );
 

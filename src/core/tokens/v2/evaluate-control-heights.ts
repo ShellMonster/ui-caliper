@@ -115,6 +115,8 @@ export function evaluateControlHeightsRule(
         `selector:${s.selector}`,
         ...(s.regionId ? [`regionId:${s.regionId}`] : []),
         ...(matchedAtom?.testId ? [`testId:${matchedAtom.testId}`] : []),
+        ...(s.scopeTokens ?? []),
+        ...(matchedAtom?.scopeTokens ?? []),
       ];
       if (!matchesScope(rule.scope, scopeTokens, input.scopeId)) continue;
       seenIds.add(id);
@@ -130,6 +132,7 @@ export function evaluateControlHeightsRule(
         `selector:${atom.selector}`,
         ...(atom.testId ? [`testId:${atom.testId}`] : []),
         ...(atom.regionId ? [`regionId:${atom.regionId}`] : []),
+        ...(atom.scopeTokens ?? []),
       ];
       if (!matchesScope(rule.scope, scopeTokens, input.scopeId)) continue;
       seenIds.add(atom.id);

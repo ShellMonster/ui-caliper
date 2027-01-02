@@ -7,11 +7,11 @@ import { round2 } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
 import { WORKSPACE_MAX_NODES } from '../../wire/limits.js';
 import {
-  collectFormLabelGroups,
   extractActionBarsFromContainer,
   isVisibleBox,
   type ExtractedActionBarWireFact,
 } from './action-bars.js';
+import { collectFormLabelGroups } from './form-labels.js';
 import {
   collectBoundedTree,
   createFastSelectorBuilder,
@@ -128,6 +128,7 @@ export function collectWorkspaceFacts(
     readonly snapshot?: BoundedTreeSnapshot;
     readonly getSelector?: (el: Element) => string;
     readonly scanBudget?: ScanBudget;
+    readonly getScopeTokens?: (el: Element) => readonly string[] | undefined;
   } = {},
 ): StandardsWorkspaceWireFacts {
   const maxNodes = options.maxNodes ?? DEFAULT_MAX_NODES;
@@ -159,6 +160,7 @@ export function collectWorkspaceFacts(
   const elements = snapshot.elements;
 
   const navContainers: Element[] = [];
+  const tableContainers: Element[] = [];
   const tableRows: Element[] = [];
   const formControls: Element[] = [];
   const filterControls: Element[] = [];
@@ -173,6 +175,7 @@ export function collectWorkspaceFacts(
     if (!tag) continue;
     if (!firstH1 && tag === 'H1') firstH1 = el;
     if (safeElementMatches(el, NAV_SEL)) navContainers.push(el);
+    if (safeElementMatches(el, 'table, [role="table"], [role="grid"]')) tableContainers.push(el);
     if (safeElementMatches(el, 'tbody tr, [role="row"]')) tableRows.push(el);
     if (safeElementMatches(el, FORM_CTRL_SEL)) formControls.push(el);
     if (safeElementMatches(el, FILTER_CTRL_SEL)) filterControls.push(el);
@@ -468,6 +471,7 @@ export function collectWorkspaceFacts(
       descendantsByDialog.get(dlg) ?? [],
       cache,
       getSelector,
+      options.getScopeTokens,
     );
     if (bar) {
       if (actionBars.length >= WIRE_CAP_LIST) {
@@ -501,6 +505,7 @@ export function collectWorkspaceFacts(
       descendantsByForm.get(form) ?? [],
       cache,
       getSelector,
+      options.getScopeTokens,
     );
     if (bar) {
       if (actionBars.length >= WIRE_CAP_LIST) {
@@ -511,7 +516,11 @@ export function collectWorkspaceFacts(
     }
   }
 
-  const formLabelsRes = collectFormLabelGroups(formContainers, descendantsByForm, cache, getSelector);
+  const formLabelsRes = collectFormLabelGroups(formContainers, descendantsByForm, cache, getSelector, {
+    tables: tableContainers,
+    visibleDialogs,
+    getScopeTokens: options.getScopeTokens,
+  });
   if (formLabelsRes.truncated || formLabelsRes.groups.length > WIRE_CAP_LIST) {
     truncated = true;
   }

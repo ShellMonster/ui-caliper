@@ -17,6 +17,7 @@ import {
 import type { ExtractorContext } from '../context.js';
 import { parseStrictAriaHeadingLevel } from '../classify/heading.js';
 import type { SampleResult } from '../sample.js';
+import type { ResolvedScopeIndex } from '../scopes.js';
 import type { VisibilityResult } from '../visibility/cull.js';
 import {
   checkMixedFontSizes,
@@ -36,6 +37,7 @@ import {
   NON_ATOM_TEXT_TAGS,
   parseLineHeightPx,
   parseRgb,
+  promoteSoleMainH2PageTitleSamples,
   resolveRegion,
 } from './typography-helpers.js';
 
@@ -53,6 +55,7 @@ export function collectTypographySamples(
   sample: SampleResult,
   visibility: VisibilityResult,
   atoms: readonly VisualAtom[],
+  scopeIndex?: ResolvedScopeIndex,
 ): TypographyCollectResult {
   const { getRect, getStyle, clipVisibleBox, vw, vh } = ctx;
   const typographySamples: TypographySample[] = [];
@@ -116,10 +119,24 @@ export function collectTypographySamples(
 
   const atomByEl = new WeakMap<Element, VisualAtom>();
   const sampledEls = new WeakSet<Element>();
+  const subCardSampleIndices = new Set<number>();
   const len = Math.min(visibility.candidateElements.length, atoms.length);
   for (let i = 0; i < len; i++) {
     atomByEl.set(visibility.candidateElements[i].el, atoms[i]);
   }
+  const isInsideSubCard = (el: Element): boolean => {
+    let cur = getComposedParent(el);
+    let hops = 0;
+    while (cur && hops < 24) {
+      hops++;
+      if (ctx.detectedCardSet.has(cur as HTMLElement)) {
+        const cardAtom = atomByEl.get(cur);
+        if (!cardAtom?.isMainWorkspaceCanvas) return true;
+      }
+      cur = getComposedParent(cur);
+    }
+    return false;
+  };
 
   const resolveTypographyGroupContainer = (el: Element): Element | null => {
     let cur = getComposedParent(el);
@@ -269,7 +286,12 @@ export function collectTypographySamples(
     const cand = visibility.candidateElements[i];
     const atom = atoms[i];
     if (atom.kind === 'card' || atom.kind === 'table') continue;
-    const textEl = cand.primaryControlEl ?? cand.el;
+    const rawPrimarySt = cand.primaryControlEl ? getStyle(cand.primaryControlEl) : undefined;
+    const isProxyCombobox =
+      atom.controlTag === 'combobox' &&
+      rawPrimarySt !== undefined &&
+      Number.parseFloat(rawPrimarySt.opacity) < 0.05;
+    const textEl = isProxyCombobox ? cand.el : (cand.primaryControlEl ?? cand.el);
     const rawText = (atom.text ?? '').trim();
     if (!rawText && atom.subKind !== 'field') continue;
     const st = getStyle(textEl);
@@ -323,7 +345,13 @@ export function collectTypographySamples(
       typeof atom.headingLevel === 'number' && atom.headingLevel >= 1 && atom.headingLevel <= 6
         ? (atom.headingLevel as 1 | 2 | 3 | 4 | 5 | 6)
         : undefined;
-    const ariaRole = (cand.el.getAttribute('role') ?? '').trim().toLowerCase();
+    const ariaRole = (
+      cand.primaryControlEl?.getAttribute('role') ??
+      cand.el.getAttribute('role') ??
+      ''
+    )
+      .trim()
+      .toLowerCase();
     const inCard = Boolean(atom.ancestorAtomIds.length > 0 && cand.el.closest('article, [role="article"], [role="region"]'));
     const inOverlay = Boolean(atom.fixedOverlayGroupId);
     const groupEl = resolveTypographyGroupContainer(cand.el);
@@ -376,6 +404,7 @@ export function collectTypographySamples(
       (isUpperAscii(labelText) || atom.isPillCandidate === true);
 
     const containerWidth = resolveSampleContainerWidth(cand.el, rect);
+    const scopeTokens = atom.scopeTokens ?? scopeIndex?.getScopeTokensForElement(cand.el);
     const sampleIdx = typographySamples.length;
     if (
       pushSample({
@@ -402,6 +431,7 @@ export function collectTypographySamples(
         selector: truncate(atom.selector, MAX_TYPOGRAPHY_SELECTOR_LEN),
         label: labelText,
         regionId: headingLevel !== undefined ? resolveRegion(cand.el) : atom.regionId,
+        ...(scopeTokens && scopeTokens.length > 0 ? { scopeTokens } : {}),
         ...(atom.fixedOverlayGroupId ? { fixedOverlayGroupId: atom.fixedOverlayGroupId } : {}),
         ...(groupContainerId ? { groupContainerId: truncate(groupContainerId, 256) } : {}),
         ...(containerWidth !== undefined ? { containerWidth } : {}),
@@ -425,6 +455,7 @@ export function collectTypographySamples(
         textEl.tagName === 'INPUT' ||
         textEl.tagName === 'SELECT' ||
         textEl.tagName === 'TEXTAREA';
+      if (headingLevel === 2 && isInsideSubCard(cand.el)) subCardSampleIndices.add(sampleIdx);
       registerCellSample(cand.el, sampleIdx, textEl.tagName, role, isFormField);
     }
   }
@@ -530,6 +561,7 @@ export function collectTypographySamples(
       isUpperAscii(labelText);
 
     const containerWidth = resolveSampleContainerWidth(el, rect);
+    const scopeTokens = scopeIndex?.getScopeTokensForElement(el);
     const sampleIdx = typographySamples.length;
     if (
       pushSample({
@@ -554,6 +586,7 @@ export function collectTypographySamples(
         selector: truncate(buildFastSelector(el), MAX_TYPOGRAPHY_SELECTOR_LEN),
         label: labelText,
         regionId: resolveRegion(el),
+        ...(scopeTokens && scopeTokens.length > 0 ? { scopeTokens } : {}),
         ...(overlayEl ? { fixedOverlayGroupId: visibility.getFixedOverlayGroupId(overlayEl) } : {}),
         ...(groupContainerId ? { groupContainerId } : {}),
         ...(containerWidth !== undefined ? { containerWidth } : {}),
@@ -569,6 +602,7 @@ export function collectTypographySamples(
       })
     ) {
       const isFormField = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+      if (headingLevel === 2 && isInsideSubCard(el)) subCardSampleIndices.add(sampleIdx);
       registerCellSample(el, sampleIdx, tag, role, isFormField);
     }
   }
@@ -616,6 +650,8 @@ export function collectTypographySamples(
       }
     }
   }
+
+  promoteSoleMainH2PageTitleSamples(typographySamples, subCardSampleIndices, vh);
 
   return { typographySamples, typographyTruncated };
 }

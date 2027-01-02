@@ -13,6 +13,20 @@ import { array, boolean, box, count, finite, oneOf, record, side, string } from 
 export const pageSignalsCheck = record(
   {},
   {
+    resolvedScopes: array(
+      record(
+        {
+          token: string,
+          state: oneOf('matched', 'ambiguous', 'not-found', 'invalid'),
+        },
+        {
+          rect: box,
+          direction: oneOf('ltr', 'rtl'),
+          selector: string,
+        },
+      ),
+      64,
+    ),
     horizontalOverflowPx: finite,
     horizontalOverflowSelector: string,
     horizontalOverflowLabel: string,

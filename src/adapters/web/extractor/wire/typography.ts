@@ -107,6 +107,7 @@ export const typographySampleCheck = record(
     visualRect: box,
     visibleRect: box,
     regionId: nonEmptyTypographyString(128),
+    scopeTokens: array(boundedTypographyString(MAX_TYPOGRAPHY_SELECTOR_LEN), 16),
     fixedOverlayGroupId: nonEmptyTypographyString(128),
     groupContainerId: nonEmptyTypographyString(256),
     containerWidth: (value, path) => {

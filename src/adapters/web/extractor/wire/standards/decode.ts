@@ -124,6 +124,11 @@ const VALID_PRIMARY_LOGICAL: ReadonlySet<string> = new Set([
   'multi-or-none',
 ]);
 
+const VALID_FORM_ARCHETYPES: ReadonlySet<string> = new Set([
+  'entry-form',
+  'inline-filter-bar',
+]);
+
 const VALID_FORM_LAYOUTS: ReadonlySet<string> = new Set([
   'horizontal-start',
   'horizontal-end',
@@ -313,7 +318,7 @@ function decodeStyles(raw: unknown): StandardsStyleFacts {
       atomId: asString(entry.atomId, `${p}.atomId`),
       radiusPx: asNonNegNum(entry.radiusPx, `${p}.radiusPx`, 4096),
       ...(rawScopeTokens !== undefined
-        ? { scopeTokens: asStringList(rawScopeTokens, `${p}.scopeTokens`, 8) }
+        ? { scopeTokens: asStringList(rawScopeTokens, `${p}.scopeTokens`, 16) }
         : {}),
     };
   });
@@ -568,6 +573,7 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
       'isSplitBetween',
       'buttonCount',
       'atomIds',
+      'scopeTokens',
     ]);
     if (
       entry.containerKind !== 'drawer' &&
@@ -628,6 +634,7 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
     }
     const rawGapPx = readOwnDataProp<unknown>(entry, 'gapPx');
     const rawIsSplitBetween = readOwnDataProp<unknown>(entry, 'isSplitBetween');
+    const rawScopeTokens = readOwnDataProp<unknown>(entry, 'scopeTokens');
     return {
       containerId: asString(entry.containerId, `${p}.containerId`),
       containerKind: entry.containerKind,
@@ -643,6 +650,9 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
         : {}),
       buttonCount: asNonNegInt(entry.buttonCount, `${p}.buttonCount`, STANDARDS_MAX_ACTION_BAR_BUTTONS),
       atomIds: asStringList(entry.atomIds, `${p}.atomIds`, STANDARDS_MAX_ACTION_BAR_BUTTONS),
+      ...(rawScopeTokens !== undefined
+        ? { scopeTokens: asStringList(rawScopeTokens, `${p}.scopeTokens`, 16) }
+        : {}),
     };
   });
 
@@ -653,16 +663,38 @@ function decodeWorkspace(raw: unknown): StandardsWorkspaceFacts {
   );
   const formLabelGroups: ExtractedFormLabelFact[] = rawForms.map((entry, i) => {
     const p = `standards.workspace.formLabelGroups[${i}]`;
-    assertPlainRecord(entry, p, ['containerId', 'layout', 'colonRatio', 'pairCount', 'atomIds']);
+    assertPlainRecord(entry, p, [
+      'containerId',
+      'archetype',
+      'layout',
+      'colonRatio',
+      'pairCount',
+      'atomIds',
+      'scopeTokens',
+    ]);
+    const rawArchetype = readOwnDataProp<unknown>(entry, 'archetype');
+    if (
+      rawArchetype !== undefined &&
+      (typeof rawArchetype !== 'string' || !VALID_FORM_ARCHETYPES.has(rawArchetype))
+    ) {
+      throw new RangeError(`${p}.archetype is invalid: ${describeValueSafe(rawArchetype)}`);
+    }
     if (typeof entry.layout !== 'string' || !VALID_FORM_LAYOUTS.has(entry.layout)) {
       throw new RangeError(`${p}.layout is invalid: ${describeValueSafe(entry.layout)}`);
     }
+    const rawScopeTokens = readOwnDataProp<unknown>(entry, 'scopeTokens');
     return {
       containerId: asString(entry.containerId, `${p}.containerId`),
+      ...(rawArchetype !== undefined
+        ? { archetype: rawArchetype as ExtractedFormLabelFact['archetype'] }
+        : {}),
       layout: entry.layout as ExtractedFormLabelFact['layout'],
       colonRatio: asNonNegNum(entry.colonRatio, `${p}.colonRatio`, 1),
       pairCount: asNonNegInt(entry.pairCount, `${p}.pairCount`, STANDARDS_MAX_FORM_PAIRS),
       atomIds: asStringList(entry.atomIds, `${p}.atomIds`, STANDARDS_MAX_ATOM_IDS),
+      ...(rawScopeTokens !== undefined
+        ? { scopeTokens: asStringList(rawScopeTokens, `${p}.scopeTokens`, 16) }
+        : {}),
     };
   });
 

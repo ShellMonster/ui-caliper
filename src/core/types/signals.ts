@@ -83,6 +83,14 @@ export interface TransientChromeOcclusion {
 export interface PageDomMeta {
   readonly direction?: LayoutDirection;
   readonly contentPane?: BoxRect;
+  /** Bounded pre-resolved declared `LayoutSpec` container scopes (transparent shells, `#id`, `[data-testid]`). */
+  readonly resolvedScopes?: readonly {
+    readonly token: string;
+    readonly state: 'matched' | 'ambiguous' | 'not-found' | 'invalid';
+    readonly rect?: BoxRect;
+    readonly direction?: LayoutDirection;
+    readonly selector?: string;
+  }[];
   /** Excess horizontal scroll width (`documentElement.scrollWidth - window.innerWidth`) when > 0. */
   readonly horizontalOverflowPx?: number;
   /** Offending element selector that protrudes furthest past `window.innerWidth`, when identified. */

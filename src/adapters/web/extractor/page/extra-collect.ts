@@ -20,6 +20,7 @@ import type {
   WireCoverageExtras,
 } from '../wire/types.js';
 import type { ExtractorContext } from './context.js';
+import type { ResolvedScopeIndex } from './scopes.js';
 import type { FrameSkipRecord } from './coverage/frames.js';
 import {
   buildRootScope,
@@ -299,8 +300,9 @@ export function attachExtendedChannelsFromUnifiedWalk(params: {
       readonly regionId?: string;
     }
   >;
+  readonly scopeIndex?: ResolvedScopeIndex;
 }): DomExtractResult {
-  const { ctx, options, result, collector, budget, modalScope, atomByElement } = params;
+  const { ctx, options, result, collector, budget, modalScope, atomByElement, scopeIndex } = params;
   if (ctx.frameIdTruncated) {
     budget.stringTruncated = true;
   }
@@ -360,6 +362,7 @@ export function attachExtendedChannelsFromUnifiedWalk(params: {
       maxNodes: maxWorkspaceNodes,
       cache,
       snapshot: sharedSnapshot,
+      getScopeTokens: scopeIndex?.getScopeTokensForElement,
     });
   }
 
@@ -370,6 +373,7 @@ export function attachExtendedChannelsFromUnifiedWalk(params: {
       cache,
       snapshot: sharedSnapshot,
       atomByElement,
+      getScopeTokens: scopeIndex?.getScopeTokensForElement,
     });
   }
 

@@ -14,6 +14,7 @@ import { createSvgReader } from './read/svg.js';
 import { createTextReader } from './read/text.js';
 import { resolveExtractionRoot } from './root.js';
 import { sampleDom } from './sample.js';
+import { resolveDeclaredScopes } from './scopes.js';
 import { collectPageSignals } from './signals/page.js';
 import { collectWebTargets } from './targets.js';
 import { resolveVisibility } from './visibility/cull.js';
@@ -49,22 +50,25 @@ export function extractVisualAtomsInBrowser(
         )
       : undefined;
 
+  const scopeIndex = resolveDeclaredScopes(ctx);
   const svg = createSvgReader(ctx);
   const textReader = createTextReader(ctx);
   const sample = sampleDom(ctx, svg, textReader, extraCollector);
   const visibility = resolveVisibility(ctx, sample);
-  const atoms = projectAtoms(ctx, sample, visibility, textReader);
+  const atoms = projectAtoms(ctx, sample, visibility, textReader, scopeIndex);
   const { typographySamples, typographyTruncated } = collectTypographySamples(
     ctx,
     sample,
     visibility,
     atoms,
+    scopeIndex,
   );
   const { pageMeta, textNodesScanned, clipScanned } = collectPageSignals(
     ctx,
     sample,
     visibility,
     atoms,
+    scopeIndex,
   );
   const { webTargets, webTargetsTruncated, webTargetBudget } = options.includeWebTargets
     ? collectWebTargets(ctx, sample, visibility)
@@ -133,6 +137,7 @@ export function extractVisualAtomsInBrowser(
       budget: coverageBudget,
       modalScope,
       atomByElement,
+      scopeIndex,
     }),
   );
 }

@@ -28,6 +28,7 @@ export function atomScopeTokens(atom: VisualAtom): string[] {
   if (atom.testId) tokens.push(`testId:${atom.testId}`);
   if (atom.regionId) tokens.push(`regionId:${atom.regionId}`);
   if (atom.directParentId) tokens.push(`parent:${atom.directParentId}`);
+  if (atom.scopeTokens) tokens.push(...atom.scopeTokens);
   return tokens;
 }
 
@@ -357,6 +358,7 @@ export function evaluateMaxTextLinesRules(
         id,
         `selector:${s.selector}`,
         ...(s.regionId ? [`regionId:${s.regionId}`] : []),
+        ...(s.scopeTokens ?? []),
       ];
       if (!matchesScope(rule.scope, tokens, input.scopeId)) continue;
       seen.add(id);

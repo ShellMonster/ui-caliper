@@ -166,6 +166,7 @@ export interface ActionBarObservation {
 
 export interface FormLabelObservation {
   readonly containerId: string;
+  readonly archetype?: 'entry-form' | 'inline-filter-bar';
   readonly layout: FormLabelLayoutKind | 'mixed' | 'unknown';
   readonly colonRatio: number;
   readonly pairCount: number;

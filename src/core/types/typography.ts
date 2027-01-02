@@ -46,6 +46,8 @@ export interface TypographySample {
   readonly selector: string;
   readonly label: string;
   readonly regionId?: string;
+  /** Canonical ancestor/self scope tokens resolved from declared `LayoutSpec` scopes. */
+  readonly scopeTokens?: readonly string[];
   readonly fixedOverlayGroupId?: string;
   readonly groupContainerId?: string;
   readonly containerWidth?: number;

@@ -49,6 +49,8 @@ export interface DomExtractOptions {
   readonly includeDynamicStyles?: boolean;
   /** Ephemeral per-sweep session key enabling persistent WeakMap<Element, string> `domNodeId` across resizes. */
   readonly sweepSessionId?: string;
+  /** Bounded canonical `LayoutSpec` scopes (`selector:...` / `testId:...`, cap 64) pre-resolved in a single read-only pass. */
+  readonly declaredScopes?: readonly string[];
 }
 
 export interface SamplingEvidence {

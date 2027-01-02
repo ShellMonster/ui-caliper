@@ -3,6 +3,152 @@ import type { PlatformKind } from './types/base.js';
 
 export const PAGE_MARGIN_BOUNDS = ['startMin', 'startMax', 'endMin', 'endMax'] as const;
 export const MAX_SPEC_RULES = 256;
+export const MAX_DECLARED_SCOPES = 64;
+export const MAX_SCOPE_SELECTOR_LEN = 1024;
+
+export type ScopeInput =
+  | string
+  | { readonly testId: string }
+  | { readonly regionId: string }
+  | { readonly selector: string };
+
+export interface CanonicalScope {
+  readonly kind: 'all' | 'typed' | 'bare';
+  readonly key: string;
+  readonly prefix?: 'testId' | 'regionId' | 'selector';
+  readonly value: string;
+}
+
+const TYPED_SCOPE_PREFIX_RE = /^(testId|regionId|selector):(.+)$/;
+
+/**
+ * Single tier-neutral SSOT canonicalizer for `LayoutScope` shared across `guidelines.ts`,
+ * `tokens/v2/validate.ts`, `tokens/v2/evaluate.ts`, and browser scope resolution.
+ */
+export function canonicalizeScope(scope: ScopeInput): CanonicalScope {
+  if (typeof scope === 'string') {
+    if (scope === '*' || scope === 'page' || scope === 'document') {
+      return { kind: 'all', key: '*', value: '*' };
+    }
+    const typedMatch = TYPED_SCOPE_PREFIX_RE.exec(scope);
+    if (typedMatch) {
+      const prefix = typedMatch[1] as 'testId' | 'regionId' | 'selector';
+      const val = typedMatch[2];
+      return { kind: 'typed', key: `${prefix}:${val}`, prefix, value: val };
+    }
+    return { kind: 'bare', key: `bare:${scope}`, value: scope };
+  }
+  const entries = Object.entries(scope);
+  if (entries.length !== 1) {
+    return { kind: 'bare', key: 'bare:', value: '' };
+  }
+  const [k, v] = entries[0];
+  const prefix = k as 'testId' | 'regionId' | 'selector';
+  return { kind: 'typed', key: `${prefix}:${v}`, prefix, value: String(v) };
+}
+
+export function scopesCanOverlap(a: CanonicalScope, b: CanonicalScope): boolean {
+  if (a.kind === 'all' || b.kind === 'all') return true;
+  if (a.key === b.key) return true;
+  // A bare string scope (e.g. "foo") matches any typed scope with exact value `foo` (e.g. "testId:foo"),
+  // NEVER loose suffix matching on values containing colons (e.g. `{ testId: "bar:foo" }`).
+  if (a.kind === 'bare' && b.kind === 'typed' && a.value === b.value) return true;
+  if (b.kind === 'bare' && a.kind === 'typed' && a.value === b.value) return true;
+  return false;
+}
+
+/**
+ * Exact runtime scope-token matcher sharing the exact canonicalization semantics of `scopesCanOverlap`.
+ */
+export function matchesCanonicalScopeToken(
+  specScope: CanonicalScope,
+  runtimeToken: string,
+): boolean {
+  if (specScope.kind === 'all') return true;
+  const tok = canonicalizeScope(runtimeToken);
+  if (specScope.key === tok.key) return true;
+  if (specScope.kind === 'bare' && tok.kind === 'typed' && specScope.value === tok.value) {
+    return true;
+  }
+  return false;
+}
+
+const SKIP_BARE_DECLARED_SCOPES: ReadonlySet<string> = new Set([
+  'main',
+  'page',
+  'document',
+  '*',
+  'all',
+  'global',
+  'drawer',
+  'modal',
+  'form',
+  'doc:0',
+]);
+
+/**
+ * Extracts up to `MAX_DECLARED_SCOPES` (64) unique non-wildcard browser-resolvable canonical scope
+ * tokens (`selector:...` / `testId:...`) from a `LayoutSpec`-shaped object.
+ */
+export function extractDeclaredScopesFromSpec(spec: unknown): readonly string[] {
+  if (!isPlainObject(spec)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const addScope = (raw: unknown): void => {
+    if (out.length >= MAX_DECLARED_SCOPES || raw === undefined) return;
+    if (typeof raw !== 'string' && !isPlainObject(raw)) return;
+    const c = canonicalizeScope(raw as ScopeInput);
+    if (c.kind === 'all') return;
+    if (c.prefix === 'regionId') return;
+    if (c.kind === 'typed' && (c.prefix === 'selector' || c.prefix === 'testId')) {
+      if (!c.value.trim() || c.value.length > MAX_SCOPE_SELECTOR_LEN) return;
+      if (!seen.has(c.key)) {
+        seen.add(c.key);
+        out.push(c.key);
+      }
+      return;
+    }
+    if (
+      c.kind === 'bare' &&
+      c.value.trim().length > 0 &&
+      c.value.length <= MAX_SCOPE_SELECTOR_LEN &&
+      !SKIP_BARE_DECLARED_SCOPES.has(c.value)
+    ) {
+      const testIdKey = `testId:${c.value}`;
+      if (!seen.has(testIdKey)) {
+        seen.add(testIdKey);
+        out.push(testIdKey);
+      }
+    }
+  };
+  const visitList = (list: unknown): void => {
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      if (isPlainObject(item) && 'scope' in item) addScope(item.scope);
+    }
+  };
+  visitList(spec.rules);
+  visitList(spec.designTokens);
+  if (isPlainObject(spec.conventions)) {
+    const conv = spec.conventions;
+    for (const single of ['drawerActions', 'modalActions', 'formLabels'] as const) {
+      const entry = conv[single];
+      if (isPlainObject(entry) && 'scope' in entry) addScope(entry.scope);
+    }
+    for (const arrKey of [
+      'typographyRoles',
+      'controlHeights',
+      'siblingSpacing',
+      'maxTextLines',
+      'edgeToEdgeSurfaces',
+      'darkSurfaceSlots',
+      'equalWidthGroups',
+    ] as const) {
+      visitList(conv[arrKey]);
+    }
+  }
+  return out;
+}
 
 const PLATFORMS: ReadonlySet<string> = new Set(['web', 'android', 'ios', 'macos']);
 export const SCOPE_KEYS = ['testId', 'regionId', 'selector'] as const;

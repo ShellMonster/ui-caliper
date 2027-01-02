@@ -633,3 +633,47 @@ export function isFootnoteElement(el: Element): boolean {
   if (el.tagName === 'SMALL') return true;
   return Boolean(getComposedClosest(el, 'footer, [role="contentinfo"]'));
 }
+
+/**
+ * Mirror of `core/typography-roles.ts#promoteSoleMainH2PageTitle` for browser-linked typography
+ * extraction. Excludes headings nested inside non-workspace sub-cards (`subCardIndices`).
+ */
+export function promoteSoleMainH2PageTitleSamples(
+  samples: Array<{
+    readonly headingLevel?: number;
+    readonly role: TypographySemanticRole;
+    readonly isDisabled?: boolean;
+    readonly fixedOverlayGroupId?: string;
+    readonly regionId?: string;
+    readonly fontSize: number;
+    readonly rect: BoxRect;
+  }>,
+  subCardIndices: ReadonlySet<number>,
+  viewportHeight: number,
+): void {
+  const mainH2Indices: number[] = [];
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    if (s.isDisabled || s.fixedOverlayGroupId) continue;
+    if ((s.regionId ?? 'main') !== 'main') continue;
+    if (s.headingLevel === 1) return;
+    if (s.headingLevel === 2 && s.role === 'section-heading' && !subCardIndices.has(i)) {
+      mainH2Indices.push(i);
+    }
+  }
+  if (mainH2Indices.length === 0) return;
+  let maxFs = 0;
+  for (const idx of mainH2Indices) {
+    if (samples[idx].fontSize > maxFs) maxFs = samples[idx].fontSize;
+  }
+  if (maxFs < 15) return;
+  const topSize = mainH2Indices.filter((idx) => Math.abs(samples[idx].fontSize - maxFs) < 0.5);
+  if (topSize.length !== 1) return;
+  const winnerIdx = topSize[0];
+  const winner = samples[winnerIdx];
+  if (winner.rect.top >= viewportHeight * 0.65) return;
+  if (mainH2Indices.some((idx) => idx !== winnerIdx && samples[idx].rect.top < winner.rect.top - 4)) {
+    return;
+  }
+  samples[winnerIdx] = { ...winner, role: 'page-title' };
+}

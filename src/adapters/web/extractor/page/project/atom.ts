@@ -14,6 +14,7 @@ import type { ExtractorContext } from '../context.js';
 import { parseStrictAriaHeadingLevel } from '../classify/heading.js';
 import type { TextReader } from '../read/text.js';
 import type { CandidateElement, SampleResult } from '../sample.js';
+import type { ResolvedScopeIndex } from '../scopes.js';
 import type { VisibilityResult } from '../visibility/cull.js';
 import { hasRenderedIconGraphic, resolveAccessibleNameState } from './accname.js';
 import {
@@ -246,6 +247,7 @@ export function projectAtoms(
   sample: SampleResult,
   visibility: VisibilityResult,
   textReader: TextReader,
+  scopeIndex?: ResolvedScopeIndex,
 ): VisualAtom[] {
   const { getRect, getStyle, clipVisibleBox, buildSelector, buildLabel, defaultHeaderSelector } = ctx;
   const { navItemSelector } = sample;
@@ -293,26 +295,37 @@ export function projectAtoms(
     const hoistedFieldName = item.primaryControlEl
       ? readHoistedFieldName(item.el, item.primaryControlEl)
       : undefined;
+    const shellFallbackText =
+      !item.primaryControlEl || item.controlTag === 'combobox'
+        ? (item.el.textContent ?? '').replace(/\s+/g, ' ').trim()
+        : '';
     const rawText = (
       item.inputBtnText ??
       item.buttonContent?.text ??
       hoistedFieldName?.rawText ??
-      (item.primaryControlEl ? '' : (item.el.textContent ?? '').replace(/\s+/g, ' ').trim())
+      shellFallbackText
     ).slice(0, 48);
     const st = getStyle(item.el);
     const primaryStyle = item.primaryControlEl ? getStyle(item.primaryControlEl) : st;
+    const primaryOpacity = Number.parseFloat(primaryStyle.opacity);
+    const useShellStyle =
+      item.controlTag === 'combobox' &&
+      Boolean(item.primaryControlEl) &&
+      Number.isFinite(primaryOpacity) &&
+      primaryOpacity < 0.05;
+    const effectiveTextStyle = useShellStyle ? st : primaryStyle;
     const uniformTextStyle = resolveAtomUniformOpaqueTextStyle(item, st, rawText, getStyle);
-    const elFontSizeNum = Number.parseFloat(primaryStyle.fontSize);
+    const elFontSizeNum = Number.parseFloat(effectiveTextStyle.fontSize);
     const fontSizeNum = item.primaryControlEl
       ? elFontSizeNum
       : uniformTextStyle.textFontSizePx !== undefined
         ? uniformTextStyle.textFontSizePx
         : elFontSizeNum;
-    const elFontWeightNum = Number.parseInt(primaryStyle.fontWeight, 10);
+    const elFontWeightNum = Number.parseInt(effectiveTextStyle.fontWeight, 10);
     const fontWeightNum = item.primaryControlEl
       ? elFontWeightNum
       : uniformTextStyle.textFontWeight ?? elFontWeightNum;
-    const rawLineHeight = primaryStyle.lineHeight;
+    const rawLineHeight = effectiveTextStyle.lineHeight;
     const lineHeightNum =
       rawLineHeight && rawLineHeight !== 'normal' ? Number.parseFloat(rawLineHeight) : Number.NaN;
     const checkWrap =
@@ -408,7 +421,10 @@ export function projectAtoms(
     );
     const isFloatingTool = isCornerDismissButton ? undefined : floatingAndEdge.isFloatingTool;
     const isEdgeHandle = floatingAndEdge.isEdgeHandle;
-    const rawRole = item.el.getAttribute('role')?.trim().toLowerCase() || undefined;
+    const rawRole =
+      item.primaryControlEl?.getAttribute('role')?.trim().toLowerCase() ||
+      item.el.getAttribute('role')?.trim().toLowerCase() ||
+      undefined;
     let headingLevel: number | undefined;
     const tagHeadingMatch = /^H([1-6])$/.exec(item.el.tagName);
     if (tagHeadingMatch) {
@@ -507,6 +523,7 @@ export function projectAtoms(
             ? item.el.tagName.toLowerCase()
             : buildLabel(item.el, item.buttonContent);
 
+    const scopeTokens = scopeIndex?.getScopeTokensForElement(item.el);
     return {
       id: `A-${idx + 1}`,
       kind: item.kind,
@@ -516,6 +533,7 @@ export function projectAtoms(
       text: rawText || undefined,
       selector: buildSelector(item.el),
       testId: item.el.getAttribute('data-testid') ?? undefined,
+      ...(scopeTokens && scopeTokens.length > 0 ? { scopeTokens } : {}),
       ...(ctx.options.sweepSessionId ? { domNodeId: resolveSweepDomNodeId(item.el) } : {}),
       role: rawRole,
       regionId: relations.getRegionId(item.el),
