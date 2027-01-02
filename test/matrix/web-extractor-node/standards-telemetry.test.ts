@@ -1,8 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import {
-  WIRE_CAP_COLOR_SAMPLES,
-  WIRE_CAP_RADIUS_SAMPLES,
-} from '../../../src/adapters/web/extractor/page/standards/bounds.js';
 import { collectStyleTelemetry } from '../../../src/adapters/web/extractor/page/standards/telemetry.js';
 import { makeRect, makeStyle, MockDocument, withMockDom } from './_helpers.js';
 
@@ -202,14 +198,14 @@ describe('standards/telemetry: S1-S10 AI-slop style facts, concentric corners, n
       return withMockDom(doc, () => collectStyleTelemetry(doc.body as unknown as Element, { maxNodes: 600 }));
     };
 
-    const atCap = buildWithCards(WIRE_CAP_RADIUS_SAMPLES);
-    expect(atCap.radiusSamples).toHaveLength(WIRE_CAP_RADIUS_SAMPLES);
-    expect(atCap.colorSamples).toHaveLength(WIRE_CAP_COLOR_SAMPLES);
+    const atCap = buildWithCards(256);
+    expect(atCap.radiusSamples).toHaveLength(256);
+    expect(atCap.colorSamples).toHaveLength(256);
     expect(atCap.truncated).toBe(false);
 
-    const overCap = buildWithCards(WIRE_CAP_RADIUS_SAMPLES + 1);
-    expect(overCap.radiusSamples).toHaveLength(WIRE_CAP_RADIUS_SAMPLES);
-    expect(overCap.colorSamples).toHaveLength(WIRE_CAP_COLOR_SAMPLES);
+    const overCap = buildWithCards(257);
+    expect(overCap.radiusSamples).toHaveLength(256);
+    expect(overCap.colorSamples).toHaveLength(256);
     expect(overCap.truncated).toBe(true);
 
     // Null root returns zeroed non-truncated telemetry

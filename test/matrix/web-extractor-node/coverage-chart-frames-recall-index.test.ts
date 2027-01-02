@@ -7,8 +7,6 @@ import {
   composeAffine,
   discoverReadableFrames,
   mapRectWithAffine,
-  MAX_FRAME_DEPTH,
-  MAX_VISIBLE_FRAMES,
 } from '../../../src/adapters/web/extractor/page/coverage/frames.js';
 import {
   buildRootScope,
@@ -145,7 +143,7 @@ describe('coverage/frames: affine composition, 4-tier stable frame identity, dep
       const cache = doc.makeCache();
       const domIndex = buildScopeDomIndex(doc.body as unknown as Element, doc as unknown as Document, budget);
       const res = discoverReadableFrames({
-        parentScope, vw: 1280, vh: 800, cache, domIndex, budget, depth: 0, maxDepth: MAX_FRAME_DEPTH, maxFrames: MAX_VISIBLE_FRAMES,
+        parentScope, vw: 1280, vh: 800, cache, domIndex, budget, depth: 0, maxDepth: 2, maxFrames: 4,
       });
       expect(res.frames).toHaveLength(3);
       expect(res.frames[0].scope.id).toBe('root/frame:tid-embed-a');
@@ -154,10 +152,10 @@ describe('coverage/frames: affine composition, 4-tier stable frame identity, dep
       expect(res.frames[2].scope.id).toBe(`${res.frames[1].scope.id}~2`);
       expect(res.skips.map((s) => s.reason)).toEqual(['cross-origin', 'rotated-or-perspective', 'hidden']);
 
-      // At depth === MAX_FRAME_DEPTH (2), further frames are skipped as 'depth-limit'
+      // At depth === 2 (MAX_FRAME_DEPTH), further frames are skipped as 'depth-limit'
       const budgetDeep = createSharedCoverageBudget();
       const deepRes = discoverReadableFrames({
-        parentScope, vw: 1280, vh: 800, cache, domIndex, budget: budgetDeep, depth: MAX_FRAME_DEPTH,
+        parentScope, vw: 1280, vh: 800, cache, domIndex, budget: budgetDeep, depth: 2,
       });
       expect(deepRes.frames).toHaveLength(0);
       expect(deepRes.truncated).toBe(true);

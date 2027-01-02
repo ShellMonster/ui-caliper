@@ -7,8 +7,6 @@ import {
   createSafeElementReadCache,
   createScanBudget,
   isElementInViewport,
-  WIRE_CAP_FORM_PAIRS,
-  WIRE_MAX_STRING_LEN,
 } from '../../../src/adapters/web/extractor/page/standards/bounds.js';
 import {
   classifyFormArchetype,
@@ -116,7 +114,7 @@ describe('standards/form-labels: Item 687 Phase C #4 inline-filter-bar vs entry-
 
     // 257 pairs in a single form -> caps at WIRE_CAP_FORM_PAIRS (256) with truncated=true!
     const hugeForm = doc.el('form', { id: 'huge-form', rect: makeRect(20, 20, 800, 600) });
-    for (let i = 0; i < WIRE_CAP_FORM_PAIRS + 1; i++) {
+    for (let i = 0; i < 257; i++) {
       const y = 20 + (i % 10) * 40;
       hugeForm.append(
         doc.el('label', { id: `hl-${i}`, text: `F${i}`, attrs: { for: `hi-${i}` }, rect: makeRect(20, y, 60, 20) }),
@@ -133,7 +131,7 @@ describe('standards/form-labels: Item 687 Phase C #4 inline-filter-bar vs entry-
         (el) => `#${el.id}`,
       );
       expect(res.truncated).toBe(true);
-      expect(res.groups[0].pairCount).toBe(WIRE_CAP_FORM_PAIRS);
+      expect(res.groups[0].pairCount).toBe(256);
     });
   });
 });
@@ -176,7 +174,7 @@ describe('standards/bounds: bounded tree traversal, scan budget, read cache caps
     const dup2 = doc.el('button', { id: 'dup-btn' });
     const tid1 = doc.el('button', { attrs: { 'data-testid': 'same-tid' } });
     const tid2 = doc.el('button', { attrs: { 'data-testid': 'same-tid' } });
-    const hugeId = doc.el('div', { id: 'x'.repeat(WIRE_MAX_STRING_LEN + 20) });
+    const hugeId = doc.el('div', { id: 'x'.repeat(532) });
     doc.body.append(dup1, dup2, tid1, tid2, hugeId);
 
     withMockDom(doc, () => {
@@ -189,7 +187,7 @@ describe('standards/bounds: bounded tree traversal, scan budget, read cache caps
       const t2 = build(tid2 as unknown as Element);
       expect(t1).not.toBe(t2);
       const hugeSel = build(hugeId as unknown as Element);
-      expect(hugeSel.length).toBeLessThanOrEqual(WIRE_MAX_STRING_LEN);
+      expect(hugeSel.length).toBeLessThanOrEqual(512);
       expect(build.wasTruncated()).toBe(true);
     });
   });

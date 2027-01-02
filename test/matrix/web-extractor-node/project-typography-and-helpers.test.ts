@@ -26,7 +26,6 @@ import {
 } from '../../../src/adapters/web/extractor/page/project/typography-helpers.js';
 import type { SampleResult } from '../../../src/adapters/web/extractor/page/sample.js';
 import type { VisibilityResult } from '../../../src/adapters/web/extractor/page/visibility/cull.js';
-import { MAX_TYPOGRAPHY_LABEL_LEN, MAX_TYPOGRAPHY_SAMPLES } from '../../../src/adapters/web/extractor/wire/limits.js';
 import { makeRect, makeStyle, MockDocument, MockText, withMockDom } from './_helpers.js';
 
 function makeMinimalSampleAndVis(
@@ -266,8 +265,8 @@ describe('project/typography: collectTypographySamples full pass, table cell sta
     const doc = new MockDocument({ vw: 1280, vh: 800 });
     const container = doc.el('section', { rect: makeRect(0, 0, 1200, 760) });
     const nodes: HTMLElement[] = [];
-    const longLabel = 'L'.repeat(MAX_TYPOGRAPHY_LABEL_LEN + 40);
-    for (let i = 0; i < MAX_TYPOGRAPHY_SAMPLES + 5; i++) {
+    const longLabel = 'L'.repeat(168);
+    for (let i = 0; i < 517; i++) {
       const p = doc.el('p', {
         text: i === 0 ? longLabel : `Item ${i}`,
         rect: makeRect(10, 10 + (i % 30) * 20, 200, 18),
@@ -284,8 +283,8 @@ describe('project/typography: collectTypographySamples full pass, table cell sta
       const res = collectTypographySamples(ctx, sample, visibility, []);
 
       expect(res.typographyTruncated).toBe(true);
-      expect(res.typographySamples).toHaveLength(MAX_TYPOGRAPHY_SAMPLES);
-      expect(res.typographySamples[0].label).toHaveLength(MAX_TYPOGRAPHY_LABEL_LEN);
+      expect(res.typographySamples).toHaveLength(512);
+      expect(res.typographySamples[0].label).toHaveLength(128);
     });
   });
 
