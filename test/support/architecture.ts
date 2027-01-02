@@ -18,25 +18,17 @@ const FORBIDDEN_LOADERS = new Set(['require', 'createRequire', 'eval', 'getBuilt
  * Never add new entries here; all other `test/**\/*.test.ts` files must stay <= 800 lines.
  */
 const LEGACY_LONG_TEST_FILES = new Set<string>([
-  'test/android-control-states.test.ts',
   'test/architecture-ssot.test.ts',
-  'test/browser.integration.test.ts',
-  'test/capture-evidence.test.ts',
   'test/cross-platform-evaluation.test.ts',
   'test/interface-coverage.test.ts',
   'test/ios-control-states.test.ts',
   'test/layers.test.ts',
   'test/macos-adapter.test.ts',
   'test/macos-interfaces.test.ts',
-  'test/mobile-and-optical.test.ts',
   'test/native-bounds-evidence.test.ts',
-  'test/native-layer-evidence.test.ts',
-  'test/native-state-matrix.test.ts',
   'test/report-capture-coverage.test.ts',
-  'test/spacing-and-mobile-rules.test.ts',
   'test/step-p2-spatial-bounds.test.ts',
   'test/track3/integration/standards-chromium.test.ts',
-  'test/wave5-root-cause-regressions.test.ts',
 ])
 
 const SSOT_OWNERS = {
