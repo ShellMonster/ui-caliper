@@ -121,6 +121,10 @@ export function buildHN01CalendarGrid(options: LookalikeOptions = {}): Lookalike
     faultMeta: {
       targetId: 'cal-day-10',
       expectedRuleFamily: 'rail-alignment',
+      expectedFaultRules: ['x-rail-left-drift', 'x-rail-right-drift', 'y-rail-row-misalign'],
+      expectedFaultAxes: ['x', 'y'],
+      expectedFaultSubjectIds: ['cal-day-10'],
+      expectedFaultAnchorIds: ['cal-day-17', 'cal-day-12'],
       signedDeltaPx: faultDelta,
       description: 'Shifts calendar day 10 cell off both column X-rail and row Y-rail.',
     },
@@ -207,6 +211,10 @@ export function buildHN02CompoundInputShell(options: LookalikeOptions = {}): Loo
     faultMeta: {
       targetId: 'field-secondary',
       expectedRuleFamily: 'rail-alignment',
+      expectedFaultRules: ['x-rail-left-drift', 'x-rail-right-drift'],
+      expectedFaultAxes: ['x'],
+      expectedFaultSubjectIds: ['field-secondary'],
+      expectedFaultAnchorIds: ['compound-search'],
       signedDeltaPx: faultDelta,
       description: 'Shifts secondary input left edge off the compound shell left X-rail.',
     },
@@ -295,6 +303,10 @@ export function buildHN03SegmentedVsButtons(options: LookalikeOptions = {}): Loo
     faultMeta: {
       targetId: 'btn-group-2',
       expectedRuleFamily: 'row-height-and-baseline',
+      expectedFaultRules: ['row-height-inconsistent'],
+      expectedFaultAxes: ['size'],
+      expectedFaultSubjectIds: ['btn-group-2'],
+      expectedFaultAnchorIds: ['btn-group-1', 'btn-group-3'],
       signedDeltaPx: faultDelta,
       description: 'Perturbs middle toolbar button Y-offset and height relative to peer buttons.',
     },
@@ -383,6 +395,10 @@ export function buildHN04CardCornerDismiss(options: LookalikeOptions = {}): Look
     faultMeta: {
       targetId: 'corner-dismiss-btn',
       expectedRuleFamily: 'element-overlap',
+      expectedFaultRules: ['element-overlap'],
+      expectedFaultAxes: ['spacing'],
+      expectedFaultSubjectIds: ['corner-dismiss-btn'],
+      expectedFaultAnchorIds: ['card-title'],
       signedDeltaPx: -faultDelta,
       description: 'Moves corner dismiss button directly over card heading text ink.',
     },

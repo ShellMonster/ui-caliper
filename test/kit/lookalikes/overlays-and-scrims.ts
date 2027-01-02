@@ -5,7 +5,7 @@ import { resolveBaseOpts, type LookalikeOptions, type LookalikePair } from './ty
  * HN-05: Hero image bottom darkening gradient scrim + pointer-events: none watermark.
  */
 export function buildHN05HeroScrimWatermark(options: LookalikeOptions = {}): LookalikePair {
-  const { btnH, safeTop, safeArea, ox, oy, faultDelta, scaleFactor, vw, vh, dir } =
+  const { platform, btnH, safeTop, safeArea, ox, oy, faultDelta, scaleFactor, vw, vh, dir } =
     resolveBaseOpts(options);
   const heroX = 24 + ox;
   const heroY = Math.max(24, safeTop + 12) + oy;
@@ -129,6 +129,13 @@ export function buildHN05HeroScrimWatermark(options: LookalikeOptions = {}): Loo
     faultMeta: {
       targetId: 'hero-cta',
       expectedRuleFamily: 'contrast-and-alignment',
+      expectedFaultRules:
+        platform === 'web'
+          ? ['low-contrast-text', 'x-rail-left-drift', 'x-rail-right-drift']
+          : ['x-rail-left-drift', 'x-rail-right-drift'],
+      expectedFaultAxes: platform === 'web' ? ['optical', 'x'] : ['x'],
+      expectedFaultSubjectIds: platform === 'web' ? ['hero-cta', 'hero-secondary-cta'] : ['hero-secondary-cta'],
+      expectedFaultAnchorIds: platform === 'web' ? ['hero-cta', 'hero-secondary-cta'] : ['hero-cta'],
       signedDeltaPx: faultDelta,
       description: 'Removes dark scrim, places white text on pale yellow fill, and offsets hero CTA off peer button X-rail.',
     },
@@ -213,6 +220,10 @@ export function buildHN10ShadowDomSlot(options: LookalikeOptions = {}): Lookalik
     faultMeta: {
       targetId: 'shadow-btn-2',
       expectedRuleFamily: 'rail-alignment',
+      expectedFaultRules: ['y-rail-row-misalign'],
+      expectedFaultAxes: ['y'],
+      expectedFaultSubjectIds: ['shadow-btn-2'],
+      expectedFaultAnchorIds: ['shadow-btn-1'],
       signedDeltaPx: faultDelta,
       description: 'Shifts inner shadow button off shared horizontal row Y-rail with peer shadow and slotted buttons.',
     },
@@ -224,7 +235,7 @@ export function buildHN10ShadowDomSlot(options: LookalikeOptions = {}): Lookalik
  * HN-11: Four-platform modal / anchored popover stack with viewport-edge upward flip.
  */
 export function buildHN11OverlayFlipStack(options: LookalikeOptions = {}): LookalikePair {
-  const { btnH, safeArea, ox, oy, faultDelta, scaleFactor, vw, vh, dir } =
+  const { platform, btnH, safeArea, ox, oy, faultDelta, scaleFactor, vw, vh, dir } =
     resolveBaseOpts(options);
   const triggerX = 48 + ox;
   const triggerY = Math.max(240, vh - btnH - 48) + oy;
@@ -308,6 +319,12 @@ export function buildHN11OverlayFlipStack(options: LookalikeOptions = {}): Looka
     faultMeta: {
       targetId: 'popover-menu-layer',
       expectedRuleFamily: 'popover-viewport-overflow',
+      expectedFaultRules:
+        platform === 'macos' ? ['content-clipped-or-overflow'] : ['popover-viewport-overflow'],
+      expectedFaultAxes: ['spacing'],
+      expectedFaultSubjectIds:
+        platform === 'macos' ? ['popover-menu-layer'] : ['[data-layer="layer-1"]'],
+      expectedFaultAnchorIds: platform === 'macos' ? ['window-1001'] : ['viewport'],
       signedDeltaPx: faultDelta,
       description: 'Fails to flip upward near viewport bottom, overflowing bottom edge and drifting menu anchor/items.',
     },
@@ -319,7 +336,7 @@ export function buildHN11OverlayFlipStack(options: LookalikeOptions = {}): Looka
  * HN-12: Borderless ghost buttons in nav & sidebar/main stratified cards.
  */
 export function buildHN12GhostAndStratifiedCards(options: LookalikeOptions = {}): LookalikePair {
-  const { isMobile, btnH, safeTop, safeArea, ox, oy, faultDelta, scaleFactor, vw, vh, dir } =
+  const { platform, isMobile, btnH, safeTop, safeArea, ox, oy, faultDelta, scaleFactor, vw, vh, dir } =
     resolveBaseOpts(options);
   const cardW = 180;
   const baseX = (isMobile ? Math.floor((vw - (cardW * 2 + 16)) / 2) : 16) + ox;
@@ -476,6 +493,10 @@ export function buildHN12GhostAndStratifiedCards(options: LookalikeOptions = {})
     faultMeta: {
       targetId: 'main-card-2-btn',
       expectedRuleFamily: 'card-padding-inconsistent',
+      expectedFaultRules: ['card-padding-inconsistent'],
+      expectedFaultAxes: ['spacing'],
+      expectedFaultSubjectIds: ['main-card-2'],
+      expectedFaultAnchorIds: platform === 'macos' || platform === 'web' ? ['main-card-1'] : ['sidebar-card'],
       signedDeltaPx: faultDelta * 2,
       description: 'Perturbs left padding of peer main card button while leaving sidebar stratum untouched.',
     },

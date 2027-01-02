@@ -3,11 +3,13 @@ import type { JSHandle, Page } from 'playwright';
 import { encodePng } from '../../../src/core/png-codec.js';
 import type { ViewportPreset } from '../../../src/core/types/base.js';
 import type { VisualAtom } from '../../../src/core/types/atom.js';
-import type { BoxRect } from '../../../src/core/types/bounds.js';
-import type { ScanView, ViewProvenance } from '../../../src/core/types/scan.js';
+import type { ScanView } from '../../../src/core/types/scan.js';
 import type { DomExtractResult } from '../../../src/adapters/web/extractor/wire/types.js';
 import { createEmptyAnalysis } from '../../../src/adapters/web/scan/measure.js';
 import { newTimings } from '../../../src/adapters/web/scan/budget.js';
+import { makeAtom } from '../../kit/primitives/atom.js';
+import { makeProvenance } from '../../kit/primitives/provenance.js';
+import { box } from '../../kit/primitives/rect.js';
 
 export const TEST_VIEWPORT: ViewportPreset = {
   id: 'desktop-1280',
@@ -16,9 +18,7 @@ export const TEST_VIEWPORT: ViewportPreset = {
   height: 800,
 };
 
-export function makeBox(left: number, top: number, width: number, height: number): BoxRect {
-  return { left, top, right: left + width, bottom: top + height, width, height, midX: left + width / 2, midY: top + height / 2 };
-}
+export const makeBox = box;
 
 export function makeSolidPng(
   width: number,
@@ -44,11 +44,13 @@ export function makeSolidPng(
 }
 
 export function makeVisualAtom(id: string, overrides: Partial<VisualAtom> = {}): VisualAtom {
-  return {
-    id, kind: 'control', subKind: 'button', tag: 'button', selector: `#${id}`, label: id,
-    rect: makeBox(32, 32, 120, 36), regionId: 'main', ancestorAtomIds: [], hasDistinctSurface: true,
+  return makeAtom({
+    id,
+    rect: makeBox(32, 32, 120, 36),
+    label: id,
+    hasDistinctSurface: true,
     ...overrides,
-  };
+  });
 }
 
 export function makeDomExtractResult(overrides: Partial<DomExtractResult> = {}): DomExtractResult {
@@ -100,25 +102,24 @@ export function makeScanViewWithProvenance(params: {
     },
     perf: { ...baseAnalysis.perf, ...(params.perfTruncation ? { truncation: params.perfTruncation } : {}) },
   };
-  const provenance: ViewProvenance = {
-    reportSchemaVersion: 2,
-    detectorVersion: '0.10.1',
-    configurationKey: '{"extendedChecks":false}',
-    urlFingerprint: `fp:${params.url}`,
-    sessionFingerprint: 'sess:test',
-    planKey: `web:${vp.id}:${vp.width}x${vp.height}:${scheme}:f1`,
-    planned: params.planned,
-    ordinal: params.ordinal,
-    complete: params.complete ?? true,
-    key: {
-      ordinal: params.ordinal, requested: params.url, effective: params.url, platform: 'web',
-      profile: vp.id, width: vp.width, height: vp.height, scheme, motion: 'no-preference',
-      step: 0, fold, scrollX: 0, scrollY: fold * 600, layerPath: ['base'],
+  const provenance = makeProvenance(
+    {
+      configurationKey: '{"extendedChecks":false}',
+      urlFingerprint: `fp:${params.url}`,
+      sessionFingerprint: 'sess:test',
+      planKey: `web:${vp.id}:${vp.width}x${vp.height}:${scheme}:f1`,
+      planned: params.planned,
+      ordinal: params.ordinal,
+      complete: params.complete ?? true,
+      effectiveConfig: {
+        extendedChecks: false, advisories: 'off', checkPillOptical: true, guidelines: 'off', exploreLayers: false,
+      },
     },
-    effectiveConfig: {
-      extendedChecks: false, advisories: 'off', checkPillOptical: true, guidelines: 'off', exploreLayers: false,
+    {
+      ordinal: params.ordinal, requested: params.url, effective: params.url,
+      profile: vp.id, width: vp.width, height: vp.height, scheme, fold, scrollY: fold * 600,
     },
-  };
+  );
   return {
     url: params.url, title: 'Test Page', platform: 'web', unit: 'px', viewport: vp,
     timings: newTimings(), analysis, scannedAt: '2026-01-01T00:00:00.000Z', provenance,
