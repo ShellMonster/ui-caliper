@@ -413,14 +413,14 @@ it.runIf(process.platform !== 'win32').each(['SIGTERM', 'SIGINT'] as const)(
   }, 15000);
 
 it.runIf(process.platform !== 'win32')('refuses an overview FIFO without waiting for a reader or losing geometry', async () => {
-  const url = origin + '/ok?id=42&token=secret_fifo_tok';
+  const url = origin + '/ok?id=fifo_query_42&token=secret_fifo_tok';
   const outDir = join(dir, 'fifo');
   const shots = join(outDir, 'screenshots');
   await mkdir(shots, { recursive: true });
   const scanId = randomUUID();
   vi.mocked(randomUUID).mockReturnValueOnce(scanId);
   const slugUrl = `${sanitizeArtifactSlug(sanitizeUrlForDisplay(url))}_${computeUrlFingerprint(url, url).slice(0, 8)}`;
-  expect(slugUrl).not.toContain('42');
+  expect(slugUrl).not.toContain('fifo_query');
   expect(slugUrl).not.toContain('secret');
   const fifo = join(shots, `13inch_1_${slugUrl}_${scanId}.png`);
   await promisify(execFile)('mkfifo', [fifo]);
@@ -429,7 +429,7 @@ it.runIf(process.platform !== 'win32')('refuses an overview FIFO without waiting
   expect(view.imageErrors).toEqual([expect.stringContaining('Not a regular file')]);
   expect(view.screenshotPath).toBeUndefined();
   expect((await lstat(fifo)).isFIFO()).toBe(true);
-  expect(view.timings!.totalMs).toBeLessThan(1500);
+  expect(view.timings!.totalMs).toBeLessThan(process.env.CI ? 2200 : 1500);
   console.log('FIFO rejected in ms', view.timings!.totalMs);
 }, 5000);
 

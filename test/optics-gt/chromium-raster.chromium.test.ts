@@ -105,7 +105,7 @@ describe('L-C Track C2 (Live Chromium): Real FreeType/CoreText rasterization vs 
         {
           id: 'halo-protective-live',
           html: `<div style="width:320px;height:220px;background:#f8fafc;display:flex;align-items:center;justify-content:center;">
-            <button id="halo-prot-btn" style="width:152px;height:40px;background:#f8fafc;color:#ffffff;border:1px solid #cbd5e1;border-radius:0;font-size:15px;line-height:15px;padding:19px 10px 6px 10px;display:block;text-align:center;text-shadow:-2px 0 0 #0f172a,2px 0 0 #0f172a,0 -2px 0 #0f172a,0 2px 0 #0f172a,-2px -2px 0 #0f172a,2px -2px 0 #0f172a,-2px 2px 0 #0f172a,2px 2px 0 #0f172a;">HE</button>
+            <button id="halo-prot-btn" style="width:152px;height:40px;background:#f8fafc;color:#ffffff;border:1px solid #cbd5e1;border-radius:0;font-family:'CaliperTestSans',sans-serif;font-size:15px;line-height:15px;padding:19px 10px 6px 10px;display:block;text-align:center;text-shadow:-2px 0 0 #0f172a,2px 0 0 #0f172a,0 -2px 0 #0f172a,0 2px 0 #0f172a,-2px -2px 0 #0f172a,2px -2px 0 #0f172a,-2px 2px 0 #0f172a,2px 2px 0 #0f172a;">HE</button>
           </div>`,
         },
         {

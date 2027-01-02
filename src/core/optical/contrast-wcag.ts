@@ -293,3 +293,41 @@ export function isThinStrokeCjkAaVerifiedPass(input: ThinStrokeCjkAaPassInput): 
   );
   return perpDist <= 28;
 }
+
+/**
+ * Verifies that at least 2/3 of horizontal bin peaks lie along the single-foreground
+ * anti-aliasing blend segment `bgRgb -> colorRgb` (`t in [0.05, 1.08]`, `perpDist <= 28`).
+ * Used on FreeType/Linux 1x DPR where 14px CJK vertical stems hit full CSS color while
+ * diagonal strokes anti-alias lighter, preserving the 2/3 single-foreground consensus
+ * invariant while rejecting multi-color or patchy-backdrop text.
+ */
+export function arePeaksOnCjkAaBlendRay(
+  peaks: ReadonlyArray<{ readonly rgb: Rgb }>,
+  bgRgb: Rgb,
+  colorRgb: Rgb | undefined,
+): boolean {
+  if (!colorRgb || peaks.length === 0) return false;
+  const vr = colorRgb[0] - bgRgb[0];
+  const vg = colorRgb[1] - bgRgb[1];
+  const vb = colorRgb[2] - bgRgb[2];
+  const vLenSq = vr * vr + vg * vg + vb * vb;
+  if (vLenSq < 400) return false;
+
+  let onRay = 0;
+  for (let i = 0; i < peaks.length; i++) {
+    const rgb = peaks[i].rgb;
+    const ur = rgb[0] - bgRgb[0];
+    const ug = rgb[1] - bgRgb[1];
+    const ub = rgb[2] - bgRgb[2];
+    const t = (ur * vr + ug * vg + ub * vb) / vLenSq;
+    if (t < 0.05 || t > 1.08) continue;
+    const tc = Math.max(0, Math.min(1, t));
+    const perpDist = Math.hypot(
+      rgb[0] - (bgRgb[0] + tc * vr),
+      rgb[1] - (bgRgb[1] + tc * vg),
+      rgb[2] - (bgRgb[2] + tc * vb),
+    );
+    if (perpDist <= 28) onRay++;
+  }
+  return onRay * 3 >= peaks.length * 2;
+}

@@ -18,6 +18,7 @@ import type { LayoutFinding, OpticalV2Metrics } from '../../types/l0/finding.js'
 import type { ExtractedPageContext } from '../../types/observation.js';
 import type { Witness } from '../../types/paint.js';
 import {
+  arePeaksOnCjkAaBlendRay,
   isThinStrokeCjkAaVerifiedPass,
   LARGE_TEXT_CONTRAST,
   measureLineBackdropUniformity,
@@ -413,8 +414,31 @@ function evaluateSingleActionLine(
 
   const measuredInkRect = makeBoxRect(inkMinX / s, inkMinY / s, inkMaxX / s, inkMaxY / s);
   const outcome = resolveBinnedContrastOutcome(peaks, bgRgb, minWcag);
-  const rawRatio = outcome?.ratio;
+  let rawRatio = outcome?.ratio;
   const fgRgb: Rgb = outcome?.fgRgb ?? medianRgb(peaks.map((p) => p.rgb));
+  const checkCjkAaPass = (): boolean =>
+    opts.cjkMeta !== undefined &&
+    isThinStrokeCjkAaVerifiedPass({
+      text: opts.cjkMeta.text,
+      labelTruncated: opts.cjkMeta.labelTruncated,
+      fontSizePx: opts.cjkMeta.fontSizePx,
+      fontWeight: opts.cjkMeta.fontWeight,
+      colorRgb: opts.cjkMeta.colorRgb,
+      cssBgRgb: opts.cjkMeta.cssBgRgb,
+      measuredFgRgb: fgRgb,
+      measuredBgRgb: bgRgb,
+      bgUniformSolid: backdrop.bgUniformSolid,
+      minWcag,
+    });
+
+  const cjkAaRayVerified =
+    rawRatio === undefined &&
+    opts.cjkMeta !== undefined &&
+    arePeaksOnCjkAaBlendRay(peaks, bgRgb, opts.cjkMeta.colorRgb) &&
+    checkCjkAaPass();
+  if (cjkAaRayVerified) {
+    rawRatio = wcagContrastRatio(fgRgb, bgRgb);
+  }
 
   if (rawRatio === undefined || rawRatio <= 1.05) {
     return {
@@ -435,21 +459,7 @@ function evaluateSingleActionLine(
 
   const reported = reportedContrastRatio(rawRatio);
   const rawPassed = rawRatio >= minWcag;
-  const cjkAaPassed =
-    !rawPassed &&
-    opts.cjkMeta !== undefined &&
-    isThinStrokeCjkAaVerifiedPass({
-      text: opts.cjkMeta.text,
-      labelTruncated: opts.cjkMeta.labelTruncated,
-      fontSizePx: opts.cjkMeta.fontSizePx,
-      fontWeight: opts.cjkMeta.fontWeight,
-      colorRgb: opts.cjkMeta.colorRgb,
-      cssBgRgb: opts.cjkMeta.cssBgRgb,
-      measuredFgRgb: fgRgb,
-      measuredBgRgb: bgRgb,
-      bgUniformSolid: backdrop.bgUniformSolid,
-      minWcag,
-    });
+  const cjkAaPassed = cjkAaRayVerified || (!rawPassed && checkCjkAaPass());
   const state: 'passed' | 'failed' = rawPassed || cjkAaPassed ? 'passed' : 'failed';
 
   return {

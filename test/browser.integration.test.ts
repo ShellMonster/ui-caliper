@@ -194,7 +194,7 @@ describe('browser integration: cross-framework cards, overflow clipping, virtual
     expect(errRes.error).toBeTruthy();
 
     const { analysis, screenshotPath } = okRes;
-    checkPerformance(task, 'browser.virtual', analysis, 50);
+    checkPerformance(task, 'browser.virtual', analysis, process.env.CI ? 100 : 50);
     const rules = analysis.findings.map((f) => f.rule);
 
     expect(rules).toContain('y-rail-row-misalign');

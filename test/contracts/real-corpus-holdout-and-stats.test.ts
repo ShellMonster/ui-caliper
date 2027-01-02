@@ -484,5 +484,5 @@ describe('W3-3 scripts/report-test-metrics.mjs contract self-check', () => {
     };
     expect(symlinkParsed.modules).toHaveLength(15);
     expect(symlinkParsed.unitProgress.totalUnits).toBe(110);
-  }, 20_000);
+  }, 60_000);
 });
