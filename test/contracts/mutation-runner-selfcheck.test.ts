@@ -486,7 +486,8 @@ assert.equal(evaluateAlignmentDelta(10, 10, false, 21).truncated, true);
     expect(misroutedChromium).toEqual([]);
     expect(relTargets).not.toContain('test/astra-a3-dom-extractor-ipc-budget.test.ts');
     expect(relTargets).not.toContain('test/browser.integration.test.ts');
-    expect(relTargets).not.toContain('test/track3/ipc/standards-browser-vm.test.ts');
+    expect(relTargets).not.toContain('test/track1/ipc/coverage-regressions-browser.test.ts');
+    expect(relTargets).toContain('test/track3/ipc/standards-browser-vm.test.ts');
     expect(relTargets).toContain('test/contracts/mutation-runner-selfcheck.test.ts');
   });
 
