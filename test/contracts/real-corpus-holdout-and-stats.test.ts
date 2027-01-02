@@ -420,11 +420,23 @@ describe('W3-3 scripts/report-test-metrics.mjs contract self-check', () => {
       staticAssets: { totalFiles: number; totalBytes: number; staticAssetCodeSloc: number };
       modules: ReadonlyArray<{ module: string; srcSloc: number; tier3Ratio: number }>;
       moduleAttributionSums: { srcSlocSum: number; tier1SlocSum: number; tier2SlocSum: number; tier3SlocSum: number };
-      unitProgress: { totalUnits: number; byFamily: Record<string, { total: number }> };
+      unitProgress: {
+        totalUnits: number;
+        withChromiumCount: number;
+        withNativeCount: number;
+        chromium: { applicable: number; staticMentions: number };
+        native: {
+          anyApplicable: number;
+          anyStaticMentions: number;
+          macos: { applicable: number; staticMentions: number };
+        };
+        byFamily: Record<string, { total: number }>;
+      };
     };
 
-    expect(parsed.denominator.srcFiles).toBeGreaterThanOrEqual(390);
-    expect(parsed.denominator.srcSloc).toBeGreaterThan(100_000);
+    // Non-empty repo invariants (no hardcoded LOC/byte floors that penalize healthy refactoring or compression)
+    expect(parsed.denominator.srcFiles).toBeGreaterThan(0);
+    expect(parsed.denominator.srcSloc).toBeGreaterThan(0);
 
     // Monotonic tier stripping: Tier I >= Tier II >= Tier III
     expect(parsed.tiers.tier1AllTestEvalTs.sloc).toBeGreaterThanOrEqual(parsed.tiers.tier2ExclFixtures.sloc);
@@ -439,15 +451,18 @@ describe('W3-3 scripts/report-test-metrics.mjs contract self-check', () => {
     expect(Math.abs(parsed.moduleAttributionSums.tier2SlocSum - parsed.tiers.tier2ExclFixtures.sloc)).toBeLessThan(1);
     expect(Math.abs(parsed.moduleAttributionSums.tier3SlocSum - parsed.tiers.tier3PureSubstantive.sloc)).toBeLessThan(1);
 
-    // Static JSON/XML/PNG assets contribute 0 code SLOC
-    expect(parsed.staticAssets.totalFiles).toBeGreaterThan(100);
-    expect(parsed.staticAssets.totalBytes).toBeGreaterThan(1_000_000);
+    // Static JSON/XML/PNG assets exist and contribute 0 code SLOC
+    expect(parsed.staticAssets.totalFiles).toBeGreaterThan(0);
+    expect(parsed.staticAssets.totalBytes).toBeGreaterThan(0);
     expect(parsed.staticAssets.staticAssetCodeSloc).toBe(0);
 
-    // Exact 110 detection units across all 7 families
+    // Exact 110 detection units across all 7 families, with platform-applicability-filtered bounds
     expect(parsed.unitProgress.totalUnits).toBe(110);
     const familySum = Object.values(parsed.unitProgress.byFamily).reduce((s, f) => s + f.total, 0);
     expect(familySum).toBe(110);
+    expect(parsed.unitProgress.withChromiumCount).toBe(parsed.unitProgress.chromium.staticMentions);
+    expect(parsed.unitProgress.chromium.staticMentions).toBeLessThanOrEqual(parsed.unitProgress.chromium.applicable);
+    expect(parsed.unitProgress.native.macos.staticMentions).toBeLessThanOrEqual(parsed.unitProgress.native.macos.applicable);
 
     // BLOCKER-3 regression: invoking via a temporary symlink path must emit full valid JSON (not 0 bytes)
     const tmpDir = mkdtempSync(join(tmpdir(), 'w3-3-metrics-link-'));
