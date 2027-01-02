@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hierarchy rotation="0">
+  <node class="android.widget.FrameLayout" package="com.acme.banking" bounds="[0,0][780,1688]">
+    <node class="com.google.android.material.card.MaterialCardView" resource-id="com.acme.banking:id/inline_alert" bounds="[32,96][748,240]">
+      <node class="android.widget.TextView" resource-id="com.acme.banking:id/alert_msg" text="International wire fees apply" bounds="[64,136][716,200]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.banking:id/detail_row_0" bounds="[32,288][748,384]">
+      <node class="android.widget.Button" resource-id="com.acme.banking:id/detail_0" text="Transfer Field 1" clickable="true" bounds="[32,288][508,384]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.banking:id/detail_val_0" text="$120.00" bounds="[540,312][748,360]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.banking:id/detail_row_1" bounds="[32,416][748,512]">
+      <node class="android.widget.Button" resource-id="com.acme.banking:id/detail_1" text="Transfer Field 2" clickable="true" bounds="[32,416][508,512]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.banking:id/detail_val_1" text="$240.00" bounds="[540,440][748,488]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.banking:id/detail_row_2" bounds="[32,544][748,640]">
+      <node class="android.widget.Button" resource-id="com.acme.banking:id/detail_2" text="Transfer Field 3" clickable="true" bounds="[32,544][508,640]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.banking:id/detail_val_2" text="$360.00" bounds="[540,568][748,616]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.banking:id/detail_row_3" bounds="[32,672][748,768]">
+      <node class="android.widget.Button" resource-id="com.acme.banking:id/detail_3" text="Transfer Field 4" clickable="true" bounds="[32,672][508,768]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.banking:id/detail_val_3" text="$480.00" bounds="[540,696][748,744]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.banking:id/detail_row_4" bounds="[32,800][748,896]">
+      <node class="android.widget.Button" resource-id="com.acme.banking:id/detail_4" text="Transfer Field 5" clickable="true" bounds="[32,800][508,896]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.banking:id/detail_val_4" text="$600.00" bounds="[540,824][748,872]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.banking:id/detail_row_5" bounds="[32,928][748,1024]">
+      <node class="android.widget.Button" resource-id="com.acme.banking:id/detail_5" text="Transfer Field 6" clickable="true" bounds="[32,928][508,1024]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.banking:id/detail_val_5" text="$720.00" bounds="[540,952][748,1000]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.banking:id/detail_row_6" bounds="[32,1056][748,1152]">
+      <node class="android.widget.Button" resource-id="com.acme.banking:id/detail_6" text="Transfer Field 7" clickable="true" bounds="[32,1056][508,1152]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.banking:id/detail_val_6" text="$840.00" bounds="[540,1080][748,1128]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.banking:id/detail_row_7" bounds="[32,1184][748,1280]">
+      <node class="android.widget.Button" resource-id="com.acme.banking:id/detail_7" text="Transfer Field 8" clickable="true" bounds="[32,1184][508,1280]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.banking:id/detail_val_7" text="$960.00" bounds="[540,1208][748,1256]"/>
+    </node>
+    <node class="android.widget.Button" resource-id="com.acme.banking:id/btn_cancel" text="Cancel" clickable="true" bounds="[32,1440][374,1536]"/>
+    <node class="android.widget.Button" resource-id="com.acme.banking:id/btn_confirm" text="Confirm Wire" clickable="true" bounds="[406,1440][748,1536]"/>
+  </node>
+</hierarchy>

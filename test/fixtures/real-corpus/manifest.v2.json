@@ -1,0 +1,4683 @@
+{
+  "manifestVersion": 2,
+  "corpusId": "ui-caliper-real-corpus-w2-3-v1",
+  "description": "Initial 24-cluster four-platform (12 Web, 4 iOS, 4 Android, 4 macOS) x 12 high-risk family (F01..F12) x A/N/B/A' four-state offline ground-truth replay corpus.",
+  "samples": [
+    {
+      "sampleId": "f01-web-calendar-studio",
+      "familyId": "F01",
+      "sourceClusterId": "cal-studio-web",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "web",
+      "viewport": {
+        "width": 1200,
+        "height": 760
+      },
+      "scaleFactor": 1,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "web-capture-json",
+      "snapshotPath": "samples/f01-web-calendar-studio.web.json",
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "agenda-card",
+          "layerId": "base",
+          "selectorPattern": "section.agenda-card",
+          "role": "card",
+          "expectedRect": {
+            "x": 592,
+            "y": 88,
+            "width": 576,
+            "height": 440
+          }
+        },
+        {
+          "bindingId": "day-today",
+          "layerId": "base",
+          "selectorPattern": "button.day-cell:nth-of-type(15)",
+          "role": "pill",
+          "labelFingerprint": "15",
+          "expectedRect": {
+            "x": 192,
+            "y": 248,
+            "width": 56,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "day-25",
+          "layerId": "base",
+          "selectorPattern": "button.day-cell:nth-of-type(25)",
+          "role": "button",
+          "labelFingerprint": "25",
+          "expectedRect": {
+            "x": 396,
+            "y": 308,
+            "width": 56,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "agenda-anchor-0",
+          "layerId": "base",
+          "selectorPattern": "li:nth-child(1) > button.event-row",
+          "role": "button",
+          "labelFingerprint": "09:00 Design Review",
+          "expectedRect": {
+            "x": 616,
+            "y": 120,
+            "width": 528,
+            "height": 40
+          }
+        },
+        {
+          "bindingId": "agenda-anchor-4",
+          "layerId": "base",
+          "selectorPattern": "li:nth-child(5) > button.event-row",
+          "role": "button",
+          "labelFingerprint": "14:30 Accessibility Lab",
+          "expectedRect": {
+            "x": 616,
+            "y": 328,
+            "width": 528,
+            "height": 40
+          }
+        },
+        {
+          "bindingId": "agenda-target-5",
+          "layerId": "base",
+          "selectorPattern": "li:nth-child(6) > button.event-row",
+          "role": "button",
+          "labelFingerprint": "16:00 Release Gate",
+          "expectedRect": {
+            "x": 616,
+            "y": 380,
+            "width": 528,
+            "height": 40
+          }
+        },
+        {
+          "bindingId": "swatch-0",
+          "layerId": "base",
+          "selectorPattern": "button.swatch-chip:nth-child(1)",
+          "role": "pill",
+          "labelFingerprint": "Slate",
+          "expectedRect": {
+            "x": 32,
+            "y": 560,
+            "width": 92,
+            "height": 32
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "day-today",
+        "day-25",
+        "agenda-anchor-0",
+        "agenda-target-5",
+        "swatch-0"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "day-today",
+          "rules": [
+            "x-rail-left-drift",
+            "element-crowded",
+            "row-height-inconsistent"
+          ],
+          "reason": "Today highlighted circular pill in 7x6 compact calendar grid is benign"
+        },
+        {
+          "bindingId": "day-25",
+          "rules": [
+            "element-crowded",
+            "x-rail-left-drift"
+          ],
+          "reason": "Regular 7x6 compact calendar matrix cell is benign"
+        },
+        {
+          "bindingId": "swatch-0",
+          "rules": [
+            "element-crowded",
+            "x-rail-left-drift"
+          ],
+          "reason": "Compact footer color swatch chip is benign"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Reverse atom order and apply sub-tolerance +0.4px shift to swatch chip",
+        "ops": [
+          {
+            "kind": "reorder-siblings"
+          },
+          {
+            "kind": "subtolerance-shift",
+            "bindingId": "swatch-0",
+            "nodeRef": "swatch-0",
+            "dx": 0.4,
+            "dy": 0
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Shift lower-half agenda row left edge +6px (keeping right edge pinned) to inject x-rail-left-drift",
+        "ops": [
+          {
+            "kind": "shift-rect",
+            "bindingId": "agenda-target-5",
+            "nodeRef": "agenda-item-5",
+            "dx": 6,
+            "dy": 0,
+            "dw": -6,
+            "dh": 0
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "agenda-item-5",
+            "expectedRect": {
+              "x": 622,
+              "y": 380,
+              "width": 522,
+              "height": 40
+            }
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f01-web-xdrift",
+            "layerId": "base",
+            "rule": "x-rail-left-drift",
+            "subjectBindingId": "agenda-target-5",
+            "anchorBindingId": "agenda-anchor-0",
+            "allowedAnchorBindingIds": [
+              "agenda-anchor-4"
+            ],
+            "axis": "x",
+            "signedDelta": 6,
+            "severity": "error"
+          }
+        ],
+        "expectedConcomitantDefects": [
+          {
+            "id": "C-f01-web-center",
+            "layerId": "base",
+            "rule": "container-center-drift",
+            "subjectBindingId": "agenda-target-5",
+            "anchorBindingId": "agenda-card",
+            "axis": "x",
+            "signedDelta": 3,
+            "severity": "warn"
+          }
+        ],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "day-today",
+          "day-25",
+          "swatch-0"
+        ]
+      }
+    },
+    {
+      "sampleId": "f01-ios-swatch-planner",
+      "familyId": "F01",
+      "sourceClusterId": "swatch-planner-ios",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "ios",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "scaleFactor": 3,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "ios-wda-json",
+      "snapshotPath": "samples/f01-ios-swatch-planner.ios.json",
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "cal-day-1",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "1",
+          "expectedRect": {
+            "x": 17,
+            "y": 116,
+            "width": 44,
+            "height": 44
+          }
+        },
+        {
+          "bindingId": "cal-day-8",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "8",
+          "expectedRect": {
+            "x": 17,
+            "y": 168,
+            "width": 44,
+            "height": 44
+          }
+        },
+        {
+          "bindingId": "cal-day-15",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "15",
+          "expectedRect": {
+            "x": 17,
+            "y": 220,
+            "width": 44,
+            "height": 44
+          }
+        },
+        {
+          "bindingId": "cal-day-22",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "22",
+          "expectedRect": {
+            "x": 17,
+            "y": 272,
+            "width": 44,
+            "height": 44
+          }
+        },
+        {
+          "bindingId": "swatch-0",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Color 1",
+          "expectedRect": {
+            "x": 17,
+            "y": 344,
+            "width": 48,
+            "height": 44
+          }
+        },
+        {
+          "bindingId": "swatch-1",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Color 2",
+          "expectedRect": {
+            "x": 77,
+            "y": 344,
+            "width": 48,
+            "height": 44
+          }
+        },
+        {
+          "bindingId": "agenda-0",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Morning Standup",
+          "expectedRect": {
+            "x": 17,
+            "y": 420,
+            "width": 356,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "agenda-3",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Release Check",
+          "expectedRect": {
+            "x": 17,
+            "y": 606,
+            "width": 356,
+            "height": 48
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "cal-day-15",
+        "swatch-0",
+        "swatch-1",
+        "agenda-0",
+        "agenda-3"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "cal-day-15",
+          "rules": [
+            "element-crowded",
+            "touch-target-too-small"
+          ],
+          "reason": "44x44pt iOS calendar day target is compliant"
+        },
+        {
+          "bindingId": "swatch-1",
+          "rules": [
+            "element-crowded",
+            "touch-target-too-small"
+          ],
+          "reason": "48x44pt swatch target is compliant"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Harmless JSON whitespace serialization tweak",
+        "ops": [
+          {
+            "kind": "harmless-metadata-tweak",
+            "note": "pretty-json"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Shift lower agenda row left edge +5pt (right edge pinned) to trigger x-rail-left-drift",
+        "ops": [
+          {
+            "kind": "shift-rect",
+            "bindingId": "agenda-3",
+            "nodeRef": "ios-agenda-3",
+            "dx": 5,
+            "dy": 0,
+            "dw": -5,
+            "dh": 0
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "ios-agenda-3",
+            "expectedRect": {
+              "x": 22,
+              "y": 606,
+              "width": 351,
+              "height": 48
+            }
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f01-ios-xdrift",
+            "layerId": "base",
+            "rule": "x-rail-left-drift",
+            "subjectBindingId": "agenda-3",
+            "anchorBindingId": "agenda-0",
+            "allowedAnchorBindingIds": [
+              "cal-day-1",
+              "cal-day-8",
+              "cal-day-15",
+              "cal-day-22",
+              "swatch-0"
+            ],
+            "axis": "x",
+            "signedDelta": 5,
+            "severity": "error"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "cal-day-15",
+          "swatch-1"
+        ]
+      }
+    },
+    {
+      "sampleId": "f02-macos-sheet-toolbar",
+      "familyId": "F02",
+      "sourceClusterId": "studio-sheet-macos",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "macos",
+      "viewport": {
+        "width": 800,
+        "height": 520
+      },
+      "scaleFactor": 1,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "macos-ax-json",
+      "snapshotPath": "samples/f02-macos-sheet-toolbar.macos.json",
+      "screenshotPath": "screenshots/f02-macos-sheet-toolbar.png",
+      "checkPillOptical": true,
+      "targetBindings": [
+        {
+          "bindingId": "tb-sync",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Sync",
+          "expectedRect": {
+            "x": 172,
+            "y": 36,
+            "width": 68,
+            "height": 28
+          }
+        },
+        {
+          "bindingId": "sheet-cancel",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Cancel",
+          "expectedRect": {
+            "x": 320,
+            "y": 260,
+            "width": 96,
+            "height": 32
+          }
+        },
+        {
+          "bindingId": "sheet-confirm",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Deploy",
+          "expectedRect": {
+            "x": 428,
+            "y": 260,
+            "width": 96,
+            "height": 32
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "tb-sync",
+        "sheet-cancel",
+        "sheet-confirm"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry",
+        "optical"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "tb-sync",
+          "rules": [
+            "element-overlap",
+            "low-contrast-text"
+          ],
+          "reason": "Toolbar button behind AXSheet overlay must not collide with sheet controls"
+        },
+        {
+          "bindingId": "sheet-cancel",
+          "rules": [
+            "low-contrast-text",
+            "element-overlap"
+          ],
+          "reason": "High-contrast sheet cancel button is benign"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Harmless JSON formatting perturbation",
+        "ops": [
+          {
+            "kind": "harmless-metadata-tweak",
+            "note": "pretty-json"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Recolor Deploy button ink inside AXSheet to low-contrast light blue (~2.45:1) to inject low-contrast-text",
+        "ops": [
+          {
+            "kind": "recolor-ink-box",
+            "bindingId": "sheet-confirm",
+            "boxRect": {
+              "x": 428,
+              "y": 260,
+              "width": 96,
+              "height": 32
+            },
+            "fromInkRgb": [
+              255,
+              255,
+              255
+            ],
+            "toInkRgb": [
+              110,
+              148,
+              238
+            ],
+            "bgRgb": [
+              29,
+              78,
+              216
+            ]
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "contrast-ratio-range",
+            "boxRect": {
+              "x": 428,
+              "y": 260,
+              "width": 96,
+              "height": 32
+            },
+            "bgRgb": [
+              29,
+              78,
+              216
+            ],
+            "minRatio": 2,
+            "maxRatio": 3.2
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f02-macos-contrast",
+            "layerId": "base",
+            "rule": "low-contrast-text",
+            "subjectBindingId": "sheet-confirm",
+            "anchorBindingId": "sheet-confirm",
+            "selfAnchor": true,
+            "axis": "optical",
+            "signedDelta": -2.05,
+            "deltaTolerance": 0.9,
+            "severity": "error"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "tb-sync",
+          "sheet-cancel"
+        ]
+      }
+    },
+    {
+      "sampleId": "f02-android-popup-menu",
+      "familyId": "F02",
+      "sourceClusterId": "commerce-popup-android",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "android",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "scaleFactor": 2,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "android-xml",
+      "snapshotPath": "samples/f02-android-popup-menu.android.xml",
+      "splitLayers": true,
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "base-order-0",
+          "layerId": "layer-0",
+          "role": "button",
+          "labelFingerprint": "Order #4100",
+          "expectedRect": {
+            "x": 16,
+            "y": 100,
+            "width": 358,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "base-more",
+          "layerId": "layer-0",
+          "role": "button",
+          "labelFingerprint": "More",
+          "expectedRect": {
+            "x": 310,
+            "y": 28,
+            "width": 64,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "popup-export",
+          "layerId": "layer-1",
+          "role": "button",
+          "labelFingerprint": "Export CSV",
+          "expectedRect": {
+            "x": 204,
+            "y": 92,
+            "width": 162,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "popup-archive",
+          "layerId": "layer-1",
+          "role": "button",
+          "labelFingerprint": "Archive",
+          "expectedRect": {
+            "x": 204,
+            "y": 260,
+            "width": 162,
+            "height": 48
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "base-order-0",
+        "base-more",
+        "popup-export",
+        "popup-archive"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "base-order-0",
+          "layerId": "layer-0",
+          "rules": [
+            "element-overlap"
+          ],
+          "reason": "Base list beneath PopupDecorView must be layer-isolated with 0 overlap FP"
+        },
+        {
+          "bindingId": "popup-export",
+          "layerId": "layer-1",
+          "rules": [
+            "element-overlap",
+            "popover-viewport-overflow"
+          ],
+          "reason": "In-bounds PopupDecorView menu item is benign"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Reorder XML attributes across all nodes",
+        "ops": [
+          {
+            "kind": "reorder-xml-attrs"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Shift popup Archive item left edge +6dp (right pinned) inside layer-1 to trigger x-rail-left-drift",
+        "ops": [
+          {
+            "kind": "shift-rect",
+            "bindingId": "popup-archive",
+            "nodeRef": "com.acme.commerce:id/menu_archive",
+            "dx": 6,
+            "dy": 0,
+            "dw": -6,
+            "dh": 0
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "com.acme.commerce:id/menu_archive",
+            "expectedRect": {
+              "x": 210,
+              "y": 260,
+              "width": 156,
+              "height": 48
+            }
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f02-and-popup-xdrift",
+            "layerId": "layer-1",
+            "rule": "x-rail-left-drift",
+            "subjectBindingId": "popup-archive",
+            "anchorBindingId": "popup-export",
+            "axis": "x",
+            "signedDelta": 6,
+            "severity": "error"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "base-order-0",
+          "popup-export"
+        ]
+      }
+    },
+    {
+      "sampleId": "f03-macos-toolbar-buttons",
+      "familyId": "F03",
+      "sourceClusterId": "editor-toolbar-macos",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "macos",
+      "viewport": {
+        "width": 820,
+        "height": 480
+      },
+      "scaleFactor": 1,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "macos-ax-json",
+      "snapshotPath": "samples/f03-macos-toolbar-buttons.macos.json",
+      "screenshotPath": "screenshots/f03-macos-toolbar-buttons.png",
+      "checkPillOptical": true,
+      "targetBindings": [
+        {
+          "bindingId": "btn-export",
+          "layerId": "base",
+          "selectorPattern": "AXButton[id=\"btn-export\"]",
+          "role": "button",
+          "expectedRect": {
+            "x": 24,
+            "y": 38,
+            "width": 108,
+            "height": 28
+          }
+        },
+        {
+          "bindingId": "btn-save",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Save",
+          "expectedRect": {
+            "x": 144,
+            "y": 38,
+            "width": 96,
+            "height": 28
+          }
+        },
+        {
+          "bindingId": "btn-run",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Run",
+          "expectedRect": {
+            "x": 252,
+            "y": 38,
+            "width": 96,
+            "height": 28
+          }
+        },
+        {
+          "bindingId": "icon-search",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Search",
+          "expectedRect": {
+            "x": 360,
+            "y": 38,
+            "width": 28,
+            "height": 28
+          }
+        },
+        {
+          "bindingId": "step-minus",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "-",
+          "expectedRect": {
+            "x": 440,
+            "y": 38,
+            "width": 28,
+            "height": 28
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "btn-export",
+        "btn-save",
+        "btn-run",
+        "icon-search",
+        "step-minus"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry",
+        "optical"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "icon-search",
+          "rules": [
+            "row-height-inconsistent",
+            "low-contrast-text"
+          ],
+          "reason": "Compact 28x28 pure icon button in toolbar is benign"
+        },
+        {
+          "bindingId": "step-minus",
+          "rules": [
+            "row-height-inconsistent",
+            "element-crowded"
+          ],
+          "reason": "Compact stepper trigger is benign"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Harmless JSON whitespace formatting perturbation",
+        "ops": [
+          {
+            "kind": "harmless-metadata-tweak",
+            "note": "pretty"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Dual injection: low-contrast ink on unnamed AXButton (AXImage+AXStaticText) and +8pt height mismatch on peer Run button",
+        "ops": [
+          {
+            "kind": "recolor-ink-box",
+            "bindingId": "btn-export",
+            "boxRect": {
+              "x": 24,
+              "y": 38,
+              "width": 108,
+              "height": 28
+            },
+            "fromInkRgb": [
+              15,
+              23,
+              42
+            ],
+            "toInkRgb": [
+              176,
+              184,
+              196
+            ],
+            "bgRgb": [
+              255,
+              255,
+              255
+            ]
+          },
+          {
+            "kind": "shift-rect",
+            "bindingId": "btn-run",
+            "nodeRef": "btn-run",
+            "dx": 0,
+            "dy": -4,
+            "dw": 0,
+            "dh": 8
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "contrast-ratio-range",
+            "boxRect": {
+              "x": 24,
+              "y": 38,
+              "width": 108,
+              "height": 28
+            },
+            "bgRgb": [
+              255,
+              255,
+              255
+            ],
+            "minRatio": 1.5,
+            "maxRatio": 2.6
+          },
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "btn-run",
+            "expectedRect": {
+              "x": 252,
+              "y": 34,
+              "width": 96,
+              "height": 36
+            }
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f03-mac-contrast",
+            "layerId": "base",
+            "rule": "low-contrast-text",
+            "subjectBindingId": "btn-export",
+            "anchorBindingId": "btn-export",
+            "selfAnchor": true,
+            "axis": "optical",
+            "signedDelta": -2.5,
+            "deltaTolerance": 1,
+            "severity": "error"
+          },
+          {
+            "id": "D-f03-mac-height",
+            "layerId": "base",
+            "rule": "row-height-inconsistent",
+            "subjectBindingId": "btn-run",
+            "anchorBindingId": "btn-save",
+            "allowedAnchorBindingIds": [
+              "btn-export"
+            ],
+            "symmetricPair": true,
+            "axis": "size",
+            "signedDelta": 8,
+            "severity": "warn"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "icon-search",
+          "step-minus"
+        ]
+      }
+    },
+    {
+      "sampleId": "f03-web-stepper-toolbar",
+      "familyId": "F03",
+      "sourceClusterId": "design-toolbar-web",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "web",
+      "viewport": {
+        "width": 960,
+        "height": 540
+      },
+      "scaleFactor": 1,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "web-capture-json",
+      "snapshotPath": "samples/f03-web-stepper-toolbar.web.json",
+      "screenshotPath": "screenshots/f03-web-stepper-toolbar.png",
+      "checkPillOptical": true,
+      "targetBindings": [
+        {
+          "bindingId": "tb-export",
+          "layerId": "base",
+          "selectorPattern": "div.action-group > button:nth-child(1)",
+          "role": "button",
+          "labelFingerprint": "Export",
+          "expectedRect": {
+            "x": 24,
+            "y": 16,
+            "width": 108,
+            "height": 32
+          }
+        },
+        {
+          "bindingId": "tb-publish",
+          "layerId": "base",
+          "selectorPattern": "div.action-group > button:nth-child(2)",
+          "role": "button",
+          "labelFingerprint": "Publish",
+          "expectedRect": {
+            "x": 144,
+            "y": 16,
+            "width": 108,
+            "height": 32
+          }
+        },
+        {
+          "bindingId": "tb-preview",
+          "layerId": "base",
+          "selectorPattern": "div.action-group > button:nth-child(3)",
+          "role": "button",
+          "labelFingerprint": "Preview",
+          "expectedRect": {
+            "x": 264,
+            "y": 16,
+            "width": 108,
+            "height": 32
+          }
+        },
+        {
+          "bindingId": "ic-zoom-out",
+          "layerId": "base",
+          "selectorPattern": "div.icon-tools > button:nth-child(1)",
+          "role": "icon-button",
+          "labelFingerprint": "Zoom Out",
+          "expectedRect": {
+            "x": 412,
+            "y": 16,
+            "width": 32,
+            "height": 32
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "tb-export",
+        "tb-publish",
+        "tb-preview",
+        "ic-zoom-out"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry",
+        "optical"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "ic-zoom-out",
+          "rules": [
+            "row-height-inconsistent",
+            "low-contrast-text"
+          ],
+          "reason": "Compact square icon button is exempt from wide button height comparison"
+        },
+        {
+          "bindingId": "tb-export",
+          "rules": [
+            "low-contrast-text"
+          ],
+          "reason": "High-contrast leading-icon toolbar button is benign"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Reverse Web atom array order",
+        "ops": [
+          {
+            "kind": "reorder-siblings"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Recolor Publish button text to low-contrast gray (~2.1:1) and grow Preview height +8px",
+        "ops": [
+          {
+            "kind": "recolor-ink-box",
+            "bindingId": "tb-publish",
+            "boxRect": {
+              "x": 144,
+              "y": 16,
+              "width": 108,
+              "height": 32
+            },
+            "fromInkRgb": [
+              15,
+              23,
+              42
+            ],
+            "toInkRgb": [
+              176,
+              184,
+              196
+            ],
+            "bgRgb": [
+              255,
+              255,
+              255
+            ]
+          },
+          {
+            "kind": "shift-rect",
+            "bindingId": "tb-preview",
+            "nodeRef": "tb-preview",
+            "dx": 0,
+            "dy": -4,
+            "dw": 0,
+            "dh": 8
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "contrast-ratio-range",
+            "boxRect": {
+              "x": 144,
+              "y": 16,
+              "width": 108,
+              "height": 32
+            },
+            "bgRgb": [
+              255,
+              255,
+              255
+            ],
+            "minRatio": 1.5,
+            "maxRatio": 2.6
+          },
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "tb-preview",
+            "expectedRect": {
+              "x": 264,
+              "y": 12,
+              "width": 108,
+              "height": 40
+            }
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f03-web-contrast",
+            "layerId": "base",
+            "rule": "low-contrast-text",
+            "subjectBindingId": "tb-publish",
+            "anchorBindingId": "tb-publish",
+            "selfAnchor": true,
+            "axis": "optical",
+            "signedDelta": -2.5,
+            "deltaTolerance": 1,
+            "severity": "error"
+          },
+          {
+            "id": "D-f03-web-height",
+            "layerId": "base",
+            "rule": "row-height-inconsistent",
+            "subjectBindingId": "tb-preview",
+            "anchorBindingId": "tb-export",
+            "allowedAnchorBindingIds": [
+              "tb-publish"
+            ],
+            "symmetricPair": true,
+            "axis": "size",
+            "signedDelta": 8,
+            "severity": "warn"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "tb-export",
+          "ic-zoom-out"
+        ]
+      }
+    },
+    {
+      "sampleId": "f04-web-joined-cards",
+      "familyId": "F04",
+      "sourceClusterId": "billing-cards-web",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "web",
+      "viewport": {
+        "width": 1064,
+        "height": 640
+      },
+      "scaleFactor": 1,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "web-capture-json",
+      "snapshotPath": "samples/f04-web-joined-cards.web.json",
+      "screenshotPath": "screenshots/f04-web-joined-cards.png",
+      "checkPillOptical": true,
+      "targetBindings": [
+        {
+          "bindingId": "joined-top",
+          "layerId": "base",
+          "selectorPattern": "div.joined-stack > article:nth-child(1)",
+          "role": "card",
+          "expectedRect": {
+            "x": 32,
+            "y": 32,
+            "width": 320,
+            "height": 120
+          }
+        },
+        {
+          "bindingId": "joined-bot",
+          "layerId": "base",
+          "selectorPattern": "div.joined-stack > article:nth-child(2)",
+          "role": "card",
+          "expectedRect": {
+            "x": 32,
+            "y": 152,
+            "width": 320,
+            "height": 120
+          }
+        },
+        {
+          "bindingId": "tier-starter",
+          "layerId": "base",
+          "selectorPattern": "article.tier-card:nth-child(1)",
+          "role": "card",
+          "expectedRect": {
+            "x": 384,
+            "y": 32,
+            "width": 312,
+            "height": 240
+          }
+        },
+        {
+          "bindingId": "tier-scale",
+          "layerId": "base",
+          "selectorPattern": "article.tier-card:nth-child(2)",
+          "role": "card",
+          "expectedRect": {
+            "x": 720,
+            "y": 32,
+            "width": 312,
+            "height": 240
+          }
+        },
+        {
+          "bindingId": "pill-0",
+          "layerId": "base",
+          "selectorPattern": "button.outlined-pill:nth-child(1)",
+          "role": "pill",
+          "labelFingerprint": "Monthly",
+          "expectedRect": {
+            "x": 32,
+            "y": 320,
+            "width": 110,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "footer-act-3",
+          "layerId": "base",
+          "selectorPattern": "footer.billing-foot > button:nth-child(4)",
+          "role": "button",
+          "labelFingerprint": "Policy 4",
+          "expectedRect": {
+            "x": 524,
+            "y": 412,
+            "width": 140,
+            "height": 36
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "joined-top",
+        "joined-bot",
+        "tier-starter",
+        "tier-scale",
+        "pill-0",
+        "footer-act-3"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry",
+        "optical"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "joined-top",
+          "rules": [
+            "block-gap-collapsed",
+            "element-overlap"
+          ],
+          "reason": "Complementary rounded flush-joined card stack is benign"
+        },
+        {
+          "bindingId": "pill-0",
+          "rules": [
+            "content-clipped-or-overflow",
+            "pill-text-horizontal-asymmetry"
+          ],
+          "reason": "Anti-aliased outlined capsule pill is benign"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Reverse atom order",
+        "ops": [
+          {
+            "kind": "reorder-siblings"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Shift Scale tier card top +4px (bottom pinned) and paint right-edge clipped ink on Policy 4 outlined button",
+        "ops": [
+          {
+            "kind": "shift-rect",
+            "bindingId": "tier-scale",
+            "nodeRef": "tier-scale",
+            "dx": 0,
+            "dy": 4,
+            "dw": 0,
+            "dh": -4
+          },
+          {
+            "kind": "paint-clipped-edge-ink",
+            "bindingId": "footer-act-3",
+            "boxRect": {
+              "x": 524,
+              "y": 412,
+              "width": 140,
+              "height": 36
+            },
+            "edge": "right",
+            "inkRgb": [
+              255,
+              255,
+              255
+            ],
+            "bgRgb": [
+              30,
+              64,
+              175
+            ],
+            "thicknessLogical": 34
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "tier-scale",
+            "expectedRect": {
+              "x": 720,
+              "y": 36,
+              "width": 312,
+              "height": 236
+            }
+          },
+          {
+            "kind": "clipped-edge-ink",
+            "boxRect": {
+              "x": 524,
+              "y": 412,
+              "width": 140,
+              "height": 36
+            },
+            "edge": "right",
+            "bgRgb": [
+              30,
+              64,
+              175
+            ],
+            "minInkPixels": 10
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f04-web-cardtop",
+            "layerId": "base",
+            "rule": "y-rail-card-top-drift",
+            "subjectBindingId": "tier-scale",
+            "anchorBindingId": "tier-starter",
+            "axis": "y",
+            "signedDelta": 4,
+            "severity": "error"
+          },
+          {
+            "id": "D-f04-web-clip",
+            "layerId": "base",
+            "rule": "content-clipped-or-overflow",
+            "subjectBindingId": "footer-act-3",
+            "anchorBindingId": "footer-act-3",
+            "selfAnchor": true,
+            "axis": "optical",
+            "signedDelta": 1,
+            "deltaTolerance": 0.5,
+            "severity": "warn"
+          }
+        ],
+        "expectedConcomitantDefects": [
+          {
+            "id": "C-f04-web-pad-asym",
+            "layerId": "base",
+            "rule": "card-padding-vertical-asymmetry",
+            "subjectBindingId": "tier-scale",
+            "anchorBindingId": "tier-scale",
+            "selfAnchor": true,
+            "axis": "spacing",
+            "signedDelta": -4,
+            "severity": "warn"
+          },
+          {
+            "id": "C-f04-web-pad-incons",
+            "layerId": "base",
+            "rule": "card-padding-inconsistent",
+            "subjectBindingId": "tier-scale",
+            "anchorBindingId": "tier-starter",
+            "allowedAnchorBindingIds": [
+              "joined-top",
+              "joined-bot"
+            ],
+            "axis": "spacing",
+            "signedDelta": -4,
+            "severity": "warn"
+          }
+        ],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "joined-top",
+          "pill-0"
+        ]
+      }
+    },
+    {
+      "sampleId": "f04-ios-grouped-cards",
+      "familyId": "F04",
+      "sourceClusterId": "wallet-cards-ios",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "ios",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "scaleFactor": 1,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "ios-wda-json",
+      "snapshotPath": "samples/f04-ios-grouped-cards.ios.json",
+      "screenshotPath": "screenshots/f04-ios-grouped-cards.png",
+      "checkPillOptical": true,
+      "targetBindings": [
+        {
+          "bindingId": "card-left",
+          "layerId": "base",
+          "role": "card",
+          "labelFingerprint": "Checking",
+          "expectedRect": {
+            "x": 16,
+            "y": 96,
+            "width": 172,
+            "height": 140
+          }
+        },
+        {
+          "bindingId": "card-right",
+          "layerId": "base",
+          "role": "card",
+          "labelFingerprint": "Savings",
+          "expectedRect": {
+            "x": 202,
+            "y": 96,
+            "width": 172,
+            "height": 140
+          }
+        },
+        {
+          "bindingId": "pill-send",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Send",
+          "expectedRect": {
+            "x": 16,
+            "y": 268,
+            "width": 108,
+            "height": 44
+          }
+        },
+        {
+          "bindingId": "pill-req",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Request",
+          "expectedRect": {
+            "x": 140,
+            "y": 268,
+            "width": 108,
+            "height": 44
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "card-left",
+        "card-right",
+        "pill-send",
+        "pill-req"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry",
+        "optical"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "pill-send",
+          "rules": [
+            "low-contrast-text",
+            "pill-text-vertical-asymmetry"
+          ],
+          "reason": "High-contrast centered iOS capsule pill is benign"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Harmless JSON whitespace formatting",
+        "ops": [
+          {
+            "kind": "harmless-metadata-tweak",
+            "note": "pretty"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Shift Savings card top +4pt (bottom pinned) and lower Request pill ink contrast to ~2.0:1",
+        "ops": [
+          {
+            "kind": "shift-rect",
+            "bindingId": "card-right",
+            "nodeRef": "wallet-card-right",
+            "dx": 0,
+            "dy": 4,
+            "dw": 0,
+            "dh": -4
+          },
+          {
+            "kind": "recolor-ink-box",
+            "bindingId": "pill-req",
+            "boxRect": {
+              "x": 140,
+              "y": 268,
+              "width": 108,
+              "height": 44
+            },
+            "fromInkRgb": [
+              15,
+              23,
+              42
+            ],
+            "toInkRgb": [
+              180,
+              186,
+              196
+            ],
+            "bgRgb": [
+              255,
+              255,
+              255
+            ]
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "wallet-card-right",
+            "expectedRect": {
+              "x": 202,
+              "y": 100,
+              "width": 172,
+              "height": 136
+            }
+          },
+          {
+            "kind": "contrast-ratio-range",
+            "boxRect": {
+              "x": 140,
+              "y": 268,
+              "width": 108,
+              "height": 44
+            },
+            "bgRgb": [
+              255,
+              255,
+              255
+            ],
+            "minRatio": 1.5,
+            "maxRatio": 2.5
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f04-ios-cardtop",
+            "layerId": "base",
+            "rule": "y-rail-card-top-drift",
+            "subjectBindingId": "card-right",
+            "anchorBindingId": "card-left",
+            "axis": "y",
+            "signedDelta": 4,
+            "severity": "error"
+          },
+          {
+            "id": "D-f04-ios-contrast",
+            "layerId": "base",
+            "rule": "low-contrast-text",
+            "subjectBindingId": "pill-req",
+            "anchorBindingId": "pill-req",
+            "selfAnchor": true,
+            "axis": "optical",
+            "signedDelta": -2.5,
+            "deltaTolerance": 1,
+            "severity": "error"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "pill-send"
+        ]
+      }
+    },
+    {
+      "sampleId": "f05-web-settings-form",
+      "familyId": "F05",
+      "sourceClusterId": "cloud-iam-form-web",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "web",
+      "viewport": {
+        "width": 1120,
+        "height": 700
+      },
+      "scaleFactor": 1,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "web-capture-json",
+      "snapshotPath": "samples/f05-web-settings-form.web.json",
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "pri-name-inp",
+          "layerId": "base",
+          "selectorPattern": "form.grp-primary > div.field-row:nth-of-type(1) > input",
+          "role": "field",
+          "labelFingerprint": "Full Name",
+          "expectedRect": {
+            "x": 192,
+            "y": 84,
+            "width": 324,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "pri-phone-lbl",
+          "layerId": "base",
+          "selectorPattern": "form.grp-primary > div.field-row:nth-of-type(3) > label",
+          "role": "label",
+          "labelFingerprint": "Phone",
+          "expectedRect": {
+            "x": 64,
+            "y": 220,
+            "width": 112,
+            "height": 20
+          }
+        },
+        {
+          "bindingId": "pri-phone-inp",
+          "layerId": "base",
+          "selectorPattern": "form.grp-primary > div.field-row:nth-of-type(3) > input",
+          "role": "field",
+          "labelFingerprint": "Phone",
+          "expectedRect": {
+            "x": 192,
+            "y": 212,
+            "width": 324,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "bil-name-inp",
+          "layerId": "base",
+          "selectorPattern": "form.grp-billing > div.field-row:nth-of-type(1) > input",
+          "role": "field",
+          "labelFingerprint": "Full Name",
+          "expectedRect": {
+            "x": 732,
+            "y": 84,
+            "width": 324,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "bil-region-lbl",
+          "layerId": "base",
+          "selectorPattern": "form.grp-billing > div.field-row:nth-of-type(5) > label",
+          "role": "label",
+          "labelFingerprint": "Region",
+          "expectedRect": {
+            "x": 604,
+            "y": 348,
+            "width": 112,
+            "height": 20
+          }
+        },
+        {
+          "bindingId": "bil-region-inp",
+          "layerId": "base",
+          "selectorPattern": "form.grp-billing > div.field-row:nth-of-type(5) > input",
+          "role": "field",
+          "labelFingerprint": "Region",
+          "expectedRect": {
+            "x": 732,
+            "y": 340,
+            "width": 324,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "bil-tz-inp",
+          "layerId": "base",
+          "selectorPattern": "form.grp-billing > div.field-row:nth-of-type(6) > input",
+          "role": "field",
+          "labelFingerprint": "Timezone",
+          "expectedRect": {
+            "x": 732,
+            "y": 404,
+            "width": 324,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "bil-phone-lbl",
+          "layerId": "base",
+          "selectorPattern": "form.grp-billing > div.field-row:nth-of-type(3) > label",
+          "role": "label",
+          "labelFingerprint": "Phone",
+          "expectedRect": {
+            "x": 604,
+            "y": 220,
+            "width": 112,
+            "height": 20
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "pri-name-inp",
+        "pri-phone-lbl",
+        "pri-phone-inp",
+        "bil-name-inp",
+        "bil-region-inp",
+        "bil-phone-lbl"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "bil-phone-lbl",
+          "rules": [
+            "form-label-control-misalign",
+            "x-rail-left-drift"
+          ],
+          "reason": "Same-named sibling form label in second group must remain isolated and benign"
+        },
+        {
+          "bindingId": "pri-name-inp",
+          "rules": [
+            "column-control-height-inconsistent"
+          ],
+          "reason": "Primary form inputs must remain isolated from Billing form height mutation"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Reverse atom ordering",
+        "ops": [
+          {
+            "kind": "reorder-siblings"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Shift Primary Phone label +8px vertically and inflate Billing Region input height +8px (with pre-declared geometric concomitants)",
+        "ops": [
+          {
+            "kind": "shift-rect",
+            "bindingId": "pri-phone-lbl",
+            "nodeRef": "grp-primary-label-2",
+            "dx": 0,
+            "dy": 8
+          },
+          {
+            "kind": "shift-rect",
+            "bindingId": "bil-region-inp",
+            "nodeRef": "grp-billing-input-4",
+            "dx": 0,
+            "dy": 0,
+            "dw": 0,
+            "dh": 8
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "grp-primary-label-2",
+            "expectedRect": {
+              "x": 64,
+              "y": 228,
+              "width": 112,
+              "height": 20
+            }
+          },
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "grp-billing-input-4",
+            "expectedRect": {
+              "x": 732,
+              "y": 340,
+              "width": 324,
+              "height": 44
+            }
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f05-web-label-misalign",
+            "layerId": "base",
+            "rule": "form-label-control-misalign",
+            "subjectBindingId": "pri-phone-lbl",
+            "anchorBindingId": "pri-phone-inp",
+            "axis": "y",
+            "signedDelta": 8,
+            "severity": "error"
+          },
+          {
+            "id": "D-f05-web-col-height",
+            "layerId": "base",
+            "rule": "column-control-height-inconsistent",
+            "subjectBindingId": "bil-region-inp",
+            "anchorBindingId": "bil-name-inp",
+            "axis": "size",
+            "signedDelta": 8,
+            "severity": "error"
+          }
+        ],
+        "expectedConcomitantDefects": [
+          {
+            "id": "C-f05-web-region-lbl",
+            "layerId": "base",
+            "rule": "form-label-control-misalign",
+            "subjectBindingId": "bil-region-lbl",
+            "anchorBindingId": "bil-region-inp",
+            "axis": "y",
+            "signedDelta": -4,
+            "severity": "warn"
+          },
+          {
+            "id": "C-f05-web-tz-gap",
+            "layerId": "base",
+            "rule": "sibling-gap-inconsistent",
+            "subjectBindingId": "bil-tz-inp",
+            "anchorBindingId": "bil-region-inp",
+            "symmetricPair": true,
+            "axis": "spacing",
+            "signedDelta": -8,
+            "severity": "error"
+          }
+        ],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "bil-phone-lbl",
+          "pri-name-inp"
+        ]
+      }
+    },
+    {
+      "sampleId": "f05-android-checkout-form",
+      "familyId": "F05",
+      "sourceClusterId": "checkout-form-android",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "android",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "scaleFactor": 2,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "android-xml",
+      "snapshotPath": "samples/f05-android-checkout-form.android.xml",
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "field-0",
+          "layerId": "base",
+          "role": "field",
+          "labelFingerprint": "Sample Cardholder",
+          "expectedRect": {
+            "x": 20,
+            "y": 122,
+            "width": 350,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "field-4",
+          "layerId": "base",
+          "role": "field",
+          "labelFingerprint": "Sample City",
+          "expectedRect": {
+            "x": 20,
+            "y": 466,
+            "width": 350,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "field-5",
+          "layerId": "base",
+          "role": "field",
+          "labelFingerprint": "Sample Postal Code",
+          "expectedRect": {
+            "x": 20,
+            "y": 552,
+            "width": 350,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "btn-pay",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Pay Now",
+          "expectedRect": {
+            "x": 205,
+            "y": 728,
+            "width": 165,
+            "height": 48
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "field-0",
+        "field-4",
+        "field-5",
+        "btn-pay"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "btn-pay",
+          "rules": [
+            "element-crowded",
+            "touch-target-too-small"
+          ],
+          "reason": "Well-spaced 165x48dp Android CTA button is benign"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Reorder XML attributes",
+        "ops": [
+          {
+            "kind": "reorder-xml-attrs"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Increase City EditText height by +10dp in vertical form column (shrinking gap to Postal Code by -10dp)",
+        "ops": [
+          {
+            "kind": "shift-rect",
+            "bindingId": "field-4",
+            "nodeRef": "com.acme.checkout:id/field_4",
+            "dx": 0,
+            "dy": 0,
+            "dw": 0,
+            "dh": 10
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "com.acme.checkout:id/field_4",
+            "expectedRect": {
+              "x": 20,
+              "y": 466,
+              "width": 350,
+              "height": 58
+            }
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f05-and-col-height",
+            "layerId": "base",
+            "rule": "column-control-height-inconsistent",
+            "subjectBindingId": "field-4",
+            "anchorBindingId": "field-0",
+            "axis": "size",
+            "signedDelta": 10,
+            "severity": "error"
+          }
+        ],
+        "expectedConcomitantDefects": [
+          {
+            "id": "C-f05-and-gap",
+            "layerId": "base",
+            "rule": "sibling-gap-inconsistent",
+            "subjectBindingId": "field-5",
+            "anchorBindingId": "field-4",
+            "symmetricPair": true,
+            "axis": "spacing",
+            "signedDelta": -10,
+            "severity": "error"
+          }
+        ],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "btn-pay"
+        ]
+      }
+    },
+    {
+      "sampleId": "f06-web-sticky-ledger",
+      "familyId": "F06",
+      "sourceClusterId": "ledger-grid-web",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "web",
+      "viewport": {
+        "width": 1200,
+        "height": 720
+      },
+      "scaleFactor": 1,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "web-capture-json",
+      "snapshotPath": "samples/f06-web-sticky-ledger.web.json",
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "pill-var-1",
+          "layerId": "base",
+          "selectorPattern": "tr:nth-child(2) > td:nth-child(3) > span.status-pill",
+          "role": "pill",
+          "labelFingerprint": "Pending Review",
+          "expectedRect": {
+            "x": 528,
+            "y": 206,
+            "width": 124,
+            "height": 28
+          }
+        },
+        {
+          "bindingId": "pill-var-2",
+          "layerId": "base",
+          "selectorPattern": "tr:nth-child(3) > td:nth-child(3) > span.status-pill",
+          "role": "pill",
+          "labelFingerprint": "OK",
+          "expectedRect": {
+            "x": 564,
+            "y": 262,
+            "width": 52,
+            "height": 28
+          }
+        },
+        {
+          "bindingId": "row4-view",
+          "layerId": "base",
+          "selectorPattern": "tr:nth-child(5) > td:nth-child(5) > button.act-view",
+          "role": "button",
+          "labelFingerprint": "View",
+          "expectedRect": {
+            "x": 960,
+            "y": 372,
+            "width": 72,
+            "height": 32
+          }
+        },
+        {
+          "bindingId": "row4-copy",
+          "layerId": "base",
+          "selectorPattern": "tr:nth-child(5) > td:nth-child(5) > button.act-copy",
+          "role": "button",
+          "labelFingerprint": "Copy",
+          "expectedRect": {
+            "x": 1048,
+            "y": 372,
+            "width": 72,
+            "height": 32
+          }
+        },
+        {
+          "bindingId": "th-amount",
+          "layerId": "base",
+          "selectorPattern": "table.ledger-grid th:nth-child(4)",
+          "role": "*",
+          "labelFingerprint": "Amount",
+          "expectedRect": {
+            "x": 740,
+            "y": 88,
+            "width": 180,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "td-amount",
+          "layerId": "base",
+          "selectorPattern": "table.ledger-grid td:nth-child(4)",
+          "role": "*",
+          "expectedRect": {
+            "x": 747,
+            "y": 148,
+            "width": 180,
+            "height": 36
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "pill-var-1",
+        "pill-var-2",
+        "row4-view",
+        "row4-copy"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "pill-var-1",
+          "rules": [
+            "x-rail-left-drift",
+            "x-rail-right-drift"
+          ],
+          "reason": "Centered variable-width status pill in table column is exempt from X-edge drift"
+        },
+        {
+          "bindingId": "pill-var-2",
+          "rules": [
+            "x-rail-left-drift",
+            "x-rail-right-drift"
+          ],
+          "reason": "Short centered status pill in table column is exempt"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Reverse atom ordering",
+        "ops": [
+          {
+            "kind": "reorder-siblings"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Inject +7px table header/cell misalignment on Amount column and 12px horizontal overlap in row 5 action cell",
+        "ops": [
+          {
+            "kind": "add-table-drift",
+            "tableSelector": "table.ledger-grid",
+            "tableLabel": "Settlement Ledger",
+            "columnIndex": 3,
+            "headerLabel": "Amount",
+            "headerRect": {
+              "x": 740,
+              "y": 88,
+              "width": 180,
+              "height": 36
+            },
+            "cellRect": {
+              "x": 747,
+              "y": 148,
+              "width": 180,
+              "height": 36
+            },
+            "leftDeltaPx": 7,
+            "rightDeltaPx": 7
+          },
+          {
+            "kind": "shift-rect",
+            "bindingId": "row4-copy",
+            "nodeRef": "row-copy-4",
+            "dx": -28,
+            "dy": 0
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "table-drift-present",
+            "tableSelector": "table.ledger-grid",
+            "columnIndex": 3,
+            "expectedLeftDeltaPx": 7
+          },
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "row-copy-4",
+            "expectedRect": {
+              "x": 1020,
+              "y": 372,
+              "width": 72,
+              "height": 32
+            }
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f06-web-th-drift",
+            "layerId": "base",
+            "rule": "table-header-cell-misalign",
+            "subjectBindingId": "td-amount",
+            "anchorBindingId": "th-amount",
+            "axis": "x",
+            "signedDelta": 7,
+            "severity": "error"
+          },
+          {
+            "id": "D-f06-web-overlap",
+            "layerId": "base",
+            "rule": "element-overlap",
+            "subjectBindingId": "row4-view",
+            "anchorBindingId": "row4-copy",
+            "symmetricPair": true,
+            "axis": "spacing",
+            "signedDelta": 12,
+            "deltaTolerance": 0.5,
+            "severity": "error"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "pill-var-1",
+          "pill-var-2"
+        ]
+      }
+    },
+    {
+      "sampleId": "f06-macos-outline-table",
+      "familyId": "F06",
+      "sourceClusterId": "finder-ledger-macos",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "macos",
+      "viewport": {
+        "width": 860,
+        "height": 520
+      },
+      "scaleFactor": 2,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "macos-ax-json",
+      "snapshotPath": "samples/f06-macos-outline-table.macos.json",
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "tb-refresh",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Refresh",
+          "expectedRect": {
+            "x": 24,
+            "y": 36,
+            "width": 80,
+            "height": 28
+          }
+        },
+        {
+          "bindingId": "row3-open",
+          "layerId": "base",
+          "selectorPattern": "AXButton[id=\"cell-open-3\"]",
+          "role": "button",
+          "labelFingerprint": "Open",
+          "expectedRect": {
+            "x": 620,
+            "y": 248,
+            "width": 80,
+            "height": 28
+          }
+        },
+        {
+          "bindingId": "row3-info",
+          "layerId": "base",
+          "selectorPattern": "AXButton[id=\"cell-info-3\"]",
+          "role": "button",
+          "labelFingerprint": "Info",
+          "expectedRect": {
+            "x": 716,
+            "y": 248,
+            "width": 80,
+            "height": 28
+          }
+        },
+        {
+          "bindingId": "row0-open",
+          "layerId": "base",
+          "selectorPattern": "AXButton[id=\"cell-open-0\"]",
+          "role": "button",
+          "labelFingerprint": "Open",
+          "expectedRect": {
+            "x": 620,
+            "y": 116,
+            "width": 80,
+            "height": 28
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "tb-refresh",
+        "row3-open",
+        "row3-info",
+        "row0-open"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "row0-open",
+          "rules": [
+            "element-overlap",
+            "x-rail-left-drift"
+          ],
+          "reason": "Clean macOS table row controls must have 0 FP"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Harmless JSON formatting",
+        "ops": [
+          {
+            "kind": "harmless-metadata-tweak",
+            "note": "pretty"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Shift row 4 Info button left -26pt onto Open button to trigger element-overlap",
+        "ops": [
+          {
+            "kind": "shift-rect",
+            "bindingId": "row3-info",
+            "nodeRef": "cell-info-3",
+            "dx": -26,
+            "dy": 0
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "cell-info-3",
+            "expectedRect": {
+              "x": 690,
+              "y": 248,
+              "width": 80,
+              "height": 28
+            }
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f06-mac-overlap",
+            "layerId": "base",
+            "rule": "element-overlap",
+            "subjectBindingId": "row3-open",
+            "anchorBindingId": "row3-info",
+            "symmetricPair": true,
+            "axis": "spacing",
+            "signedDelta": 10,
+            "deltaTolerance": 0.5,
+            "severity": "error"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "tb-refresh",
+          "row0-open"
+        ]
+      }
+    },
+    {
+      "sampleId": "f07-web-workbench",
+      "familyId": "F07",
+      "sourceClusterId": "ops-workbench-web",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "web",
+      "viewport": {
+        "width": 1240,
+        "height": 760
+      },
+      "scaleFactor": 1,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "web-capture-json",
+      "snapshotPath": "samples/f07-web-workbench.web.json",
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "nav-ghost-0",
+          "layerId": "base",
+          "selectorPattern": "button.ghost-btn:nth-child(1)",
+          "role": "button",
+          "labelFingerprint": "Overview",
+          "expectedRect": {
+            "x": 32,
+            "y": 16,
+            "width": 94,
+            "height": 32
+          }
+        },
+        {
+          "bindingId": "aside-card-0",
+          "layerId": "base",
+          "selectorPattern": "section.compact-card:nth-child(1)",
+          "role": "card",
+          "expectedRect": {
+            "x": 32,
+            "y": 88,
+            "width": 240,
+            "height": 144
+          }
+        },
+        {
+          "bindingId": "main-card-0",
+          "layerId": "base",
+          "selectorPattern": "article.biz-card:nth-child(1)",
+          "role": "card",
+          "expectedRect": {
+            "x": 304,
+            "y": 88,
+            "width": 424,
+            "height": 224
+          }
+        },
+        {
+          "bindingId": "main-card-3",
+          "layerId": "base",
+          "selectorPattern": "article.biz-card:nth-child(4)",
+          "role": "card",
+          "expectedRect": {
+            "x": 760,
+            "y": 344,
+            "width": 424,
+            "height": 224
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "nav-ghost-0",
+        "aside-card-0",
+        "main-card-0",
+        "main-card-3"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "nav-ghost-0",
+          "rules": [
+            "element-crowded"
+          ],
+          "reason": "Ghost toolbar nav buttons with tight gap are exempt from crowding"
+        },
+        {
+          "bindingId": "aside-card-0",
+          "rules": [
+            "card-padding-inconsistent"
+          ],
+          "reason": "Sidebar 12px compact card is stratified from main 24px business cards"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Reverse atom ordering",
+        "ops": [
+          {
+            "kind": "reorder-siblings"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Shrink main-card-3 padding from 24px to 12px uniformly to trigger card-padding-inconsistent",
+        "ops": [
+          {
+            "kind": "shift-content-bounds",
+            "bindingId": "main-card-3",
+            "nodeRef": "main-card-3",
+            "dLeft": -12,
+            "dTop": -12,
+            "dRight": 12,
+            "dBottom": 12
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "main-card-3",
+            "expectedRect": {
+              "x": 760,
+              "y": 344,
+              "width": 424,
+              "height": 224
+            }
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f07-web-pad-inconsistent",
+            "layerId": "base",
+            "rule": "card-padding-inconsistent",
+            "subjectBindingId": "main-card-3",
+            "anchorBindingId": "main-card-0",
+            "axis": "spacing",
+            "signedDelta": -12,
+            "deltaTolerance": 1.5,
+            "severity": "error"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "nav-ghost-0",
+          "aside-card-0"
+        ]
+      }
+    },
+    {
+      "sampleId": "f07-macos-split-workbench",
+      "familyId": "F07",
+      "sourceClusterId": "mail-workbench-macos",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "macos",
+      "viewport": {
+        "width": 920,
+        "height": 560
+      },
+      "scaleFactor": 2,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "macos-ax-json",
+      "snapshotPath": "samples/f07-macos-split-workbench.macos.json",
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "tb-compose",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Compose",
+          "expectedRect": {
+            "x": 20,
+            "y": 36,
+            "width": 84,
+            "height": 28
+          }
+        },
+        {
+          "bindingId": "side-row-0",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Inbox Folder 1",
+          "expectedRect": {
+            "x": 16,
+            "y": 92,
+            "width": 180,
+            "height": 28
+          }
+        },
+        {
+          "bindingId": "mac-card-0",
+          "layerId": "base",
+          "role": "card",
+          "labelFingerprint": "Summary 1",
+          "expectedRect": {
+            "x": 236,
+            "y": 96,
+            "width": 316,
+            "height": 180
+          }
+        },
+        {
+          "bindingId": "mac-card-3",
+          "layerId": "base",
+          "role": "card",
+          "labelFingerprint": "Summary 4",
+          "expectedRect": {
+            "x": 576,
+            "y": 296,
+            "width": 316,
+            "height": 180
+          }
+        },
+        {
+          "bindingId": "mc-btn-a-3",
+          "layerId": "base",
+          "selectorPattern": "AXButton[id=\"mc-btn-a-3\"]",
+          "role": "button",
+          "expectedRect": {
+            "x": 600,
+            "y": 320,
+            "width": 268,
+            "height": 32
+          }
+        },
+        {
+          "bindingId": "mc-btn-b-3",
+          "layerId": "base",
+          "selectorPattern": "AXButton[id=\"mc-btn-b-3\"]",
+          "role": "button",
+          "expectedRect": {
+            "x": 600,
+            "y": 420,
+            "width": 268,
+            "height": 32
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "tb-compose",
+        "side-row-0",
+        "mac-card-0",
+        "mac-card-3"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "side-row-0",
+          "rules": [
+            "viewport-edge-flush",
+            "x-rail-left-drift"
+          ],
+          "reason": "Docked sidebar outline rows are benign"
+        },
+        {
+          "bindingId": "tb-compose",
+          "rules": [
+            "element-crowded"
+          ],
+          "reason": "Toolbar buttons are benign"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Harmless JSON formatting",
+        "ops": [
+          {
+            "kind": "harmless-metadata-tweak",
+            "note": "pretty"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Widen mac-card-3 inner buttons by 24pt (-12pt left/right) to drop its horizontal padding to 12pt vs peer 24pt",
+        "ops": [
+          {
+            "kind": "shift-rect",
+            "bindingId": "mc-btn-a-3",
+            "nodeRef": "mc-btn-a-3",
+            "dx": -12,
+            "dy": 0,
+            "dw": 24,
+            "dh": 0
+          },
+          {
+            "kind": "shift-rect",
+            "bindingId": "mc-btn-b-3",
+            "nodeRef": "mc-btn-b-3",
+            "dx": -12,
+            "dy": 0,
+            "dw": 24,
+            "dh": 0
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "mc-btn-a-3",
+            "expectedRect": {
+              "x": 588,
+              "y": 320,
+              "width": 292,
+              "height": 32
+            }
+          },
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "mc-btn-b-3",
+            "expectedRect": {
+              "x": 588,
+              "y": 420,
+              "width": 292,
+              "height": 32
+            }
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f07-mac-pad-inconsistent",
+            "layerId": "base",
+            "rule": "card-padding-inconsistent",
+            "subjectBindingId": "mac-card-3",
+            "anchorBindingId": "mac-card-0",
+            "axis": "spacing",
+            "signedDelta": -12,
+            "deltaTolerance": 1.5,
+            "severity": "error"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "tb-compose",
+          "side-row-0"
+        ]
+      }
+    },
+    {
+      "sampleId": "f08-web-shadow-slot-drawer",
+      "familyId": "F08",
+      "sourceClusterId": "wc-design-system-web",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "web",
+      "viewport": {
+        "width": 1080,
+        "height": 640
+      },
+      "scaleFactor": 1,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "web-capture-json",
+      "snapshotPath": "samples/f08-web-shadow-slot-drawer.web.json",
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "vis-revert",
+          "layerId": "base",
+          "selectorPattern": "div.vis-restored > button:nth-child(1)",
+          "role": "button",
+          "labelFingerprint": "Revert",
+          "expectedRect": {
+            "x": 64,
+            "y": 480,
+            "width": 120,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "vis-diff",
+          "layerId": "base",
+          "selectorPattern": "div.vis-restored > button:nth-child(2)",
+          "role": "button",
+          "labelFingerprint": "Diff",
+          "expectedRect": {
+            "x": 200,
+            "y": 480,
+            "width": 120,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "vis-validate",
+          "layerId": "base",
+          "selectorPattern": "div.vis-restored > button:nth-child(3)",
+          "role": "button",
+          "labelFingerprint": "Validate",
+          "expectedRect": {
+            "x": 336,
+            "y": 480,
+            "width": 120,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "vis-export",
+          "layerId": "base",
+          "selectorPattern": "div.vis-restored > button:nth-child(5)",
+          "role": "button",
+          "labelFingerprint": "Export",
+          "expectedRect": {
+            "x": 608,
+            "y": 480,
+            "width": 120,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "slot-chip-0",
+          "layerId": "base",
+          "selectorPattern": "span.tag:nth-child(1)",
+          "role": "pill",
+          "labelFingerprint": "v1.0",
+          "expectedRect": {
+            "x": 64,
+            "y": 428,
+            "width": 76,
+            "height": 28
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "vis-revert",
+        "vis-diff",
+        "vis-validate",
+        "vis-export",
+        "slot-chip-0"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "slot-chip-0",
+          "rules": [
+            "element-crowded",
+            "control-unexpected-wrap"
+          ],
+          "reason": "Slotted single-line version chip is benign"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Reverse atom ordering",
+        "ops": [
+          {
+            "kind": "reorder-siblings"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Inject 2-line wrap on visibility-restored Export button and 1px crowded gap between Revert and Diff (with pre-declared sibling-gap concomitants)",
+        "ops": [
+          {
+            "kind": "mutate-typography",
+            "bindingId": "vis-export",
+            "nodeRef": "vis-btn-4",
+            "fromWrappedLineCount": 1,
+            "toWrappedLineCount": 2
+          },
+          {
+            "kind": "shift-rect",
+            "bindingId": "vis-diff",
+            "nodeRef": "vis-btn-1",
+            "dx": -15,
+            "dy": 0
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "typography-eq",
+            "nodeRef": "vis-btn-4",
+            "expectedWrappedLineCount": 2
+          },
+          {
+            "kind": "visible-gap-eq",
+            "nodeRefA": "vis-btn-0",
+            "nodeRefB": "vis-btn-1",
+            "axis": "horizontal",
+            "expectedGap": 1
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f08-slot-wrap",
+            "layerId": "base",
+            "rule": "control-unexpected-wrap",
+            "subjectBindingId": "vis-export",
+            "anchorBindingId": "vis-export",
+            "selfAnchor": true,
+            "axis": "size",
+            "signedDelta": 1,
+            "deltaTolerance": 0.1,
+            "severity": "error"
+          },
+          {
+            "id": "D-f08-slot-crowd",
+            "layerId": "base",
+            "rule": "element-crowded",
+            "subjectBindingId": "vis-revert",
+            "anchorBindingId": "vis-diff",
+            "symmetricPair": true,
+            "axis": "spacing",
+            "signedDelta": 1,
+            "deltaTolerance": 0.2,
+            "severity": "warn"
+          }
+        ],
+        "expectedConcomitantDefects": [
+          {
+            "id": "C-f08-slot-gap-left",
+            "layerId": "base",
+            "rule": "sibling-gap-inconsistent",
+            "subjectBindingId": "vis-diff",
+            "anchorBindingId": "vis-revert",
+            "symmetricPair": true,
+            "axis": "spacing",
+            "signedDelta": -15,
+            "severity": "error"
+          },
+          {
+            "id": "C-f08-slot-gap-right",
+            "layerId": "base",
+            "rule": "sibling-gap-inconsistent",
+            "subjectBindingId": "vis-validate",
+            "anchorBindingId": "vis-diff",
+            "symmetricPair": true,
+            "axis": "spacing",
+            "signedDelta": 15,
+            "severity": "error"
+          }
+        ],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "slot-chip-0"
+        ]
+      }
+    },
+    {
+      "sampleId": "f08-web-visibility-portal",
+      "familyId": "F08",
+      "sourceClusterId": "microfrontend-portal-web",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "web",
+      "viewport": {
+        "width": 1080,
+        "height": 640
+      },
+      "scaleFactor": 1,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "web-capture-json",
+      "snapshotPath": "samples/f08-web-visibility-portal.web.json",
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "pnav-0",
+          "layerId": "base",
+          "selectorPattern": "nav.portal-nav > button:nth-child(1)",
+          "role": "button",
+          "labelFingerprint": "Portal Module 1",
+          "expectedRect": {
+            "x": 40,
+            "y": 64,
+            "width": 220,
+            "height": 38
+          }
+        },
+        {
+          "bindingId": "pnav-4",
+          "layerId": "base",
+          "selectorPattern": "nav.portal-nav > button:nth-child(5)",
+          "role": "button",
+          "labelFingerprint": "Portal Module 5",
+          "expectedRect": {
+            "x": 45,
+            "y": 272,
+            "width": 215,
+            "height": 38
+          }
+        },
+        {
+          "bindingId": "pctrl-2",
+          "layerId": "base",
+          "selectorPattern": "div.visible-pane > button:nth-child(3)",
+          "role": "button",
+          "labelFingerprint": "Microfrontend Service 3",
+          "expectedRect": {
+            "x": 320,
+            "y": 216,
+            "width": 720,
+            "height": 44
+          }
+        },
+        {
+          "bindingId": "ptag-0",
+          "layerId": "base",
+          "selectorPattern": "span.node-pill:nth-child(1)",
+          "role": "pill",
+          "labelFingerprint": "Node 1",
+          "expectedRect": {
+            "x": 320,
+            "y": 532,
+            "width": 88,
+            "height": 28
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "pnav-0",
+        "pnav-4",
+        "pctrl-2",
+        "ptag-0"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry",
+        "typography"
+      ],
+      "baselineExpectedTP": [
+        {
+          "id": "EA-f08-portal-xdrift",
+          "layerId": "base",
+          "rule": "x-rail-left-drift",
+          "subjectBindingId": "pnav-4",
+          "anchorBindingId": "pnav-0",
+          "axis": "x",
+          "signedDelta": 5,
+          "severity": "error",
+          "notes": "Pre-existing adjudicated baseline drift on nav item 5"
+        }
+      ],
+      "forbiddenFP": [
+        {
+          "bindingId": "ptag-0",
+          "rules": [
+            "element-crowded",
+            "x-rail-left-drift"
+          ],
+          "reason": "Clean node tag chip is benign"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Reverse atom array order",
+        "ops": [
+          {
+            "kind": "reorder-siblings"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Eliminate baseline pnav-4 drift (R) while injecting cramped line-height 12px on 16px text and 2-line wrap on pctrl-2 (D)",
+        "ops": [
+          {
+            "kind": "shift-rect",
+            "bindingId": "pnav-4",
+            "nodeRef": "portal-nav-4",
+            "dx": -5,
+            "dy": 0,
+            "dw": 5,
+            "dh": 0
+          },
+          {
+            "kind": "mutate-typography",
+            "bindingId": "pctrl-2",
+            "nodeRef": "portal-ctrl-2",
+            "sampleId": "ts-portal-2",
+            "fromLineHeight": 22,
+            "toLineHeight": 12,
+            "fromWrappedLineCount": 1,
+            "toWrappedLineCount": 2
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "portal-nav-4",
+            "expectedRect": {
+              "x": 40,
+              "y": 272,
+              "width": 220,
+              "height": 38
+            }
+          },
+          {
+            "kind": "typography-eq",
+            "nodeRef": "portal-ctrl-2",
+            "sampleId": "ts-portal-2",
+            "expectedLineHeight": 12,
+            "expectedWrappedLineCount": 2
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f08-portal-cramped",
+            "layerId": "base",
+            "rule": "text-line-box-cramped",
+            "subjectBindingId": "pctrl-2",
+            "anchorBindingId": "pctrl-2",
+            "selfAnchor": true,
+            "axis": "size",
+            "signedDelta": -4.8,
+            "deltaTolerance": 1.5,
+            "severity": "error"
+          },
+          {
+            "id": "D-f08-portal-wrap",
+            "layerId": "base",
+            "rule": "control-unexpected-wrap",
+            "subjectBindingId": "pctrl-2",
+            "anchorBindingId": "pctrl-2",
+            "selfAnchor": true,
+            "axis": "size",
+            "signedDelta": 1,
+            "deltaTolerance": 0.1,
+            "severity": "error"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [
+          "EA-f08-portal-xdrift"
+        ],
+        "protectedBenignBindingIds": [
+          "pnav-0",
+          "ptag-0"
+        ]
+      }
+    },
+    {
+      "sampleId": "f09-web-alert-actionbar",
+      "familyId": "F09",
+      "sourceClusterId": "incident-console-web",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "web",
+      "viewport": {
+        "width": 1080,
+        "height": 740
+      },
+      "scaleFactor": 1,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "web-capture-json",
+      "snapshotPath": "samples/f09-web-alert-actionbar.web.json",
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "inline-alert",
+          "layerId": "base",
+          "selectorPattern": "div.inline-alert",
+          "role": "card",
+          "expectedRect": {
+            "x": 40,
+            "y": 36,
+            "width": 1000,
+            "height": 80
+          }
+        },
+        {
+          "bindingId": "alert-cta",
+          "layerId": "base",
+          "selectorPattern": "button.alert-cta",
+          "role": "button",
+          "labelFingerprint": "View Status",
+          "expectedRect": {
+            "x": 904,
+            "y": 58,
+            "width": 112,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "bar-cancel",
+          "layerId": "base",
+          "selectorPattern": "button.btn-secondary",
+          "role": "button",
+          "labelFingerprint": "Dismiss Draft",
+          "expectedRect": {
+            "x": 712,
+            "y": 600,
+            "width": 152,
+            "height": 40
+          }
+        },
+        {
+          "bindingId": "bar-confirm",
+          "layerId": "base",
+          "selectorPattern": "button.btn-primary",
+          "role": "button",
+          "labelFingerprint": "Acknowledge",
+          "expectedRect": {
+            "x": 880,
+            "y": 600,
+            "width": 160,
+            "height": 40
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "inline-alert",
+        "alert-cta",
+        "bar-cancel",
+        "bar-confirm"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "inline-alert",
+          "rules": [
+            "element-overlap",
+            "viewport-edge-flush"
+          ],
+          "reason": "Persistent inline alert card is benign"
+        },
+        {
+          "bindingId": "alert-cta",
+          "rules": [
+            "element-crowded"
+          ],
+          "reason": "Alert CTA inside inline alert is benign"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Reverse atom order",
+        "ops": [
+          {
+            "kind": "reorder-siblings"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Shift bottom Cancel button +15px right leaving 1px glued seam next to Acknowledge button",
+        "ops": [
+          {
+            "kind": "shift-rect",
+            "bindingId": "bar-cancel",
+            "nodeRef": "bar-cancel",
+            "dx": 15,
+            "dy": 0
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "visible-gap-eq",
+            "nodeRefA": "bar-cancel",
+            "nodeRefB": "bar-confirm",
+            "axis": "horizontal",
+            "expectedGap": 1
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f09-web-glued",
+            "layerId": "base",
+            "rule": "element-crowded",
+            "subjectBindingId": "bar-cancel",
+            "anchorBindingId": "bar-confirm",
+            "symmetricPair": true,
+            "axis": "spacing",
+            "signedDelta": 1,
+            "deltaTolerance": 0.2,
+            "severity": "warn"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "inline-alert",
+          "alert-cta"
+        ]
+      }
+    },
+    {
+      "sampleId": "f09-android-alert-bottombar",
+      "familyId": "F09",
+      "sourceClusterId": "banking-transfer-android",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "android",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "scaleFactor": 2,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "android-xml",
+      "snapshotPath": "samples/f09-android-alert-bottombar.android.xml",
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "detail-0",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Transfer Field 1",
+          "expectedRect": {
+            "x": 16,
+            "y": 144,
+            "width": 238,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "btn-cancel",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Cancel",
+          "expectedRect": {
+            "x": 16,
+            "y": 720,
+            "width": 171,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "btn-confirm",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Confirm Wire",
+          "expectedRect": {
+            "x": 203,
+            "y": 720,
+            "width": 171,
+            "height": 48
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "detail-0",
+        "btn-cancel",
+        "btn-confirm"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "detail-0",
+          "rules": [
+            "element-crowded",
+            "safe-area-violation"
+          ],
+          "reason": "Summary row below inline alert is benign"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Reorder XML attributes",
+        "ops": [
+          {
+            "kind": "reorder-xml-attrs"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Shift bottom Cancel button +15dp right leaving 1dp crowded gap before Confirm Wire",
+        "ops": [
+          {
+            "kind": "shift-rect",
+            "bindingId": "btn-cancel",
+            "nodeRef": "com.acme.banking:id/btn_cancel",
+            "dx": 15,
+            "dy": 0
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "visible-gap-eq",
+            "nodeRefA": "com.acme.banking:id/btn_cancel",
+            "nodeRefB": "com.acme.banking:id/btn_confirm",
+            "axis": "horizontal",
+            "expectedGap": 1
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f09-and-glued",
+            "layerId": "base",
+            "rule": "element-crowded",
+            "subjectBindingId": "btn-cancel",
+            "anchorBindingId": "btn-confirm",
+            "symmetricPair": true,
+            "axis": "spacing",
+            "signedDelta": 1,
+            "deltaTolerance": 0.4,
+            "severity": "warn"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "detail-0"
+        ]
+      }
+    },
+    {
+      "sampleId": "f10-web-dark-telemetry",
+      "familyId": "F10",
+      "sourceClusterId": "telemetry-dark-web",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "web",
+      "viewport": {
+        "width": 1040,
+        "height": 600
+      },
+      "scaleFactor": 1,
+      "direction": "ltr",
+      "theme": "dark",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "web-capture-json",
+      "snapshotPath": "samples/f10-web-dark-telemetry.web.json",
+      "screenshotPath": "screenshots/f10-web-dark-telemetry.png",
+      "checkPillOptical": true,
+      "targetBindings": [
+        {
+          "bindingId": "dark-avatar",
+          "layerId": "base",
+          "selectorPattern": "button.avatar-circle",
+          "role": "icon-button",
+          "labelFingerprint": "Operator Profile",
+          "expectedRect": {
+            "x": 976,
+            "y": 20,
+            "width": 36,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "dark-pill-0",
+          "layerId": "base",
+          "selectorPattern": "button.status-chip:nth-child(1)",
+          "role": "pill",
+          "labelFingerprint": "Healthy",
+          "expectedRect": {
+            "x": 32,
+            "y": 20,
+            "width": 110,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "dark-pill-2",
+          "layerId": "base",
+          "selectorPattern": "button.status-chip:nth-child(3)",
+          "role": "pill",
+          "labelFingerprint": "Errors",
+          "expectedRect": {
+            "x": 284,
+            "y": 20,
+            "width": 110,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "dark-card-1",
+          "layerId": "base",
+          "selectorPattern": "section.kpi-card:nth-child(2)",
+          "role": "card",
+          "expectedRect": {
+            "x": 536,
+            "y": 88,
+            "width": 472,
+            "height": 224
+          }
+        },
+        {
+          "bindingId": "dark-card-3",
+          "layerId": "base",
+          "selectorPattern": "section.kpi-card:nth-child(4)",
+          "role": "card",
+          "expectedRect": {
+            "x": 536,
+            "y": 340,
+            "width": 472,
+            "height": 224
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "dark-avatar",
+        "dark-pill-0",
+        "dark-pill-2",
+        "dark-card-1",
+        "dark-card-3"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry",
+        "optical"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "dark-avatar",
+          "rules": [
+            "low-contrast-text"
+          ],
+          "reason": "Circular dark-mode avatar is benign"
+        },
+        {
+          "bindingId": "dark-card-1",
+          "rules": [
+            "surface-boundary-invisible"
+          ],
+          "reason": "Elevated dark sparkline card with subtle border has distinct surface"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Reverse atom ordering",
+        "ops": [
+          {
+            "kind": "reorder-siblings"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Inject low-contrast text on Errors pill and melt Telemetry Panel 4 surface into dark canvas",
+        "ops": [
+          {
+            "kind": "recolor-ink-box",
+            "bindingId": "dark-pill-2",
+            "boxRect": {
+              "x": 284,
+              "y": 20,
+              "width": 110,
+              "height": 36
+            },
+            "fromInkRgb": [
+              241,
+              245,
+              249
+            ],
+            "toInkRgb": [
+              78,
+              92,
+              116
+            ],
+            "bgRgb": [
+              38,
+              52,
+              74
+            ]
+          },
+          {
+            "kind": "recolor-card-surface",
+            "bindingId": "dark-card-3",
+            "boxRect": {
+              "x": 536,
+              "y": 340,
+              "width": 472,
+              "height": 224
+            },
+            "fromSurfaceRgb": [
+              38,
+              52,
+              74
+            ],
+            "toSurfaceRgb": [
+              15,
+              23,
+              42
+            ],
+            "fromBorderRgb": [
+              100,
+              116,
+              139
+            ],
+            "toBorderRgb": [
+              15,
+              23,
+              42
+            ]
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "contrast-ratio-range",
+            "boxRect": {
+              "x": 284,
+              "y": 20,
+              "width": 110,
+              "height": 36
+            },
+            "bgRgb": [
+              38,
+              52,
+              74
+            ],
+            "minRatio": 1.4,
+            "maxRatio": 2.6
+          },
+          {
+            "kind": "surface-luminance-delta-max",
+            "boxRect": {
+              "x": 536,
+              "y": 340,
+              "width": 472,
+              "height": 224
+            },
+            "maxLuminanceDelta": 0.01
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f10-web-contrast",
+            "layerId": "base",
+            "rule": "low-contrast-text",
+            "subjectBindingId": "dark-pill-2",
+            "anchorBindingId": "dark-pill-2",
+            "selfAnchor": true,
+            "axis": "optical",
+            "signedDelta": -2.6,
+            "deltaTolerance": 1,
+            "severity": "error"
+          },
+          {
+            "id": "D-f10-web-blind-card",
+            "layerId": "base",
+            "rule": "surface-boundary-invisible",
+            "subjectBindingId": "dark-card-3",
+            "anchorBindingId": "dark-card-3",
+            "selfAnchor": true,
+            "axis": "optical",
+            "signedDelta": 0,
+            "deltaTolerance": 0.05,
+            "severity": "warn"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "dark-avatar",
+          "dark-pill-0",
+          "dark-card-1"
+        ]
+      }
+    },
+    {
+      "sampleId": "f10-ios-dark-dashboard",
+      "familyId": "F10",
+      "sourceClusterId": "health-dark-ios",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "ios",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "scaleFactor": 1,
+      "direction": "ltr",
+      "theme": "dark",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "ios-wda-json",
+      "snapshotPath": "samples/f10-ios-dark-dashboard.ios.json",
+      "screenshotPath": "screenshots/f10-ios-dark-dashboard.png",
+      "checkPillOptical": true,
+      "targetBindings": [
+        {
+          "bindingId": "pill-steps",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Steps",
+          "expectedRect": {
+            "x": 16,
+            "y": 72,
+            "width": 108,
+            "height": 44
+          }
+        },
+        {
+          "bindingId": "pill-heart",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Heart",
+          "expectedRect": {
+            "x": 264,
+            "y": 72,
+            "width": 108,
+            "height": 44
+          }
+        },
+        {
+          "bindingId": "card-0",
+          "layerId": "base",
+          "role": "card",
+          "labelFingerprint": "Health Card 1",
+          "expectedRect": {
+            "x": 16,
+            "y": 144,
+            "width": 358,
+            "height": 176
+          }
+        },
+        {
+          "bindingId": "card-2",
+          "layerId": "base",
+          "role": "card",
+          "labelFingerprint": "Health Card 3",
+          "expectedRect": {
+            "x": 16,
+            "y": 544,
+            "width": 358,
+            "height": 176
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "pill-steps",
+        "pill-heart",
+        "card-0",
+        "card-2"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry",
+        "optical"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "pill-steps",
+          "rules": [
+            "low-contrast-text"
+          ],
+          "reason": "High-contrast dark pill is benign"
+        },
+        {
+          "bindingId": "card-0",
+          "rules": [
+            "surface-boundary-invisible"
+          ],
+          "reason": "Elevated dark card has distinct border and fill"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Harmless JSON formatting",
+        "ops": [
+          {
+            "kind": "harmless-metadata-tweak",
+            "note": "pretty"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Lower Heart pill contrast to ~1.9:1 and melt Health Card 3 surface into dark canvas",
+        "ops": [
+          {
+            "kind": "recolor-ink-box",
+            "bindingId": "pill-heart",
+            "boxRect": {
+              "x": 264,
+              "y": 72,
+              "width": 108,
+              "height": 44
+            },
+            "fromInkRgb": [
+              244,
+              247,
+              250
+            ],
+            "toInkRgb": [
+              76,
+              90,
+              114
+            ],
+            "bgRgb": [
+              36,
+              48,
+              68
+            ]
+          },
+          {
+            "kind": "recolor-card-surface",
+            "bindingId": "card-2",
+            "boxRect": {
+              "x": 16,
+              "y": 544,
+              "width": 358,
+              "height": 176
+            },
+            "fromSurfaceRgb": [
+              36,
+              48,
+              68
+            ],
+            "toSurfaceRgb": [
+              12,
+              18,
+              30
+            ],
+            "fromBorderRgb": [
+              94,
+              112,
+              138
+            ],
+            "toBorderRgb": [
+              12,
+              18,
+              30
+            ]
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "contrast-ratio-range",
+            "boxRect": {
+              "x": 264,
+              "y": 72,
+              "width": 108,
+              "height": 44
+            },
+            "bgRgb": [
+              36,
+              48,
+              68
+            ],
+            "minRatio": 1.4,
+            "maxRatio": 2.6
+          },
+          {
+            "kind": "surface-luminance-delta-max",
+            "boxRect": {
+              "x": 16,
+              "y": 544,
+              "width": 358,
+              "height": 176
+            },
+            "maxLuminanceDelta": 0.01
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f10-ios-contrast",
+            "layerId": "base",
+            "rule": "low-contrast-text",
+            "subjectBindingId": "pill-heart",
+            "anchorBindingId": "pill-heart",
+            "selfAnchor": true,
+            "axis": "optical",
+            "signedDelta": -2.6,
+            "deltaTolerance": 1,
+            "severity": "error"
+          },
+          {
+            "id": "D-f10-ios-blind-card",
+            "layerId": "base",
+            "rule": "surface-boundary-invisible",
+            "subjectBindingId": "card-2",
+            "anchorBindingId": "card-2",
+            "selfAnchor": true,
+            "axis": "optical",
+            "signedDelta": 0,
+            "deltaTolerance": 0.05,
+            "severity": "warn"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "pill-steps",
+          "card-0"
+        ]
+      }
+    },
+    {
+      "sampleId": "f11-android-rtl-2625x",
+      "familyId": "F11",
+      "sourceClusterId": "intl-news-android",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "android",
+      "viewport": {
+        "width": 412,
+        "height": 1040
+      },
+      "scaleFactor": 2.625,
+      "direction": "rtl",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "android-xml",
+      "snapshotPath": "samples/f11-android-rtl-2625x.android.xml",
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "art-btn-0",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "اقرأ المزيد",
+          "expectedRect": {
+            "x": 260,
+            "y": 154,
+            "width": 132,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "art-btn-1",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "اقرأ المزيد",
+          "expectedRect": {
+            "x": 260,
+            "y": 266,
+            "width": 132,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "art-btn-2",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "اقرأ المزيد",
+          "expectedRect": {
+            "x": 260,
+            "y": 378,
+            "width": 132,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "art-btn-3",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "اقرأ المزيد",
+          "expectedRect": {
+            "x": 260,
+            "y": 490,
+            "width": 132,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "art-btn-4",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "اقرأ المزيد",
+          "expectedRect": {
+            "x": 260,
+            "y": 602,
+            "width": 132,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "art-btn-5",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "اقرأ المزيد",
+          "expectedRect": {
+            "x": 260,
+            "y": 714,
+            "width": 132,
+            "height": 48
+          }
+        },
+        {
+          "bindingId": "art-title-3",
+          "layerId": "base",
+          "role": "*",
+          "labelFingerprint": "Android",
+          "expectedRect": {
+            "x": 20,
+            "y": 440,
+            "width": 372,
+            "height": 42
+          }
+        },
+        {
+          "bindingId": "rtl-menu",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "القائمة",
+          "expectedRect": {
+            "x": 316,
+            "y": 32,
+            "width": 80,
+            "height": 48
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "art-btn-0",
+        "art-btn-5",
+        "rtl-menu"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry",
+        "typography"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "rtl-menu",
+          "rules": [
+            "safe-area-violation",
+            "touch-target-too-small"
+          ],
+          "reason": "Toolbar RTL menu button inside nav bar is benign"
+        },
+        {
+          "bindingId": "art-btn-0",
+          "rules": [
+            "x-rail-right-drift"
+          ],
+          "reason": "Right-aligned RTL button on 2.625x density is benign"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Reorder XML attributes across RTL Android dump",
+        "ops": [
+          {
+            "kind": "reorder-xml-attrs"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Shift RTL row button right edge -8dp and cramp Arabic/Latin headline line-height 24->12dp at 2.625x density",
+        "ops": [
+          {
+            "kind": "shift-rect",
+            "bindingId": "art-btn-5",
+            "nodeRef": "com.acme.intlnews:id/art_btn_5",
+            "dx": 0,
+            "dy": 0,
+            "dw": -8,
+            "dh": 0
+          },
+          {
+            "kind": "mutate-typography",
+            "bindingId": "art-title-3",
+            "nodeRef": "com.acme.intlnews:id/art_title_3",
+            "fromLineHeight": 24,
+            "toLineHeight": 12
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "com.acme.intlnews:id/art_btn_5",
+            "expectedRect": {
+              "x": 260,
+              "y": 714,
+              "width": 124,
+              "height": 48
+            }
+          },
+          {
+            "kind": "typography-eq",
+            "nodeRef": "com.acme.intlnews:id/art_title_3",
+            "expectedLineHeight": 12
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f11-and-rtl-rdrift",
+            "layerId": "base",
+            "rule": "x-rail-right-drift",
+            "subjectBindingId": "art-btn-5",
+            "anchorBindingId": "art-btn-0",
+            "allowedAnchorBindingIds": [
+              "art-btn-1",
+              "art-btn-2",
+              "art-btn-3",
+              "art-btn-4"
+            ],
+            "axis": "x",
+            "signedDelta": -8,
+            "severity": "error"
+          },
+          {
+            "id": "D-f11-and-rtl-cramped",
+            "layerId": "base",
+            "rule": "text-line-box-cramped",
+            "subjectBindingId": "art-title-3",
+            "anchorBindingId": "art-title-3",
+            "selfAnchor": true,
+            "axis": "size",
+            "signedDelta": -4.8,
+            "deltaTolerance": 1.8,
+            "severity": "error"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "art-btn-0",
+          "rtl-menu"
+        ]
+      }
+    },
+    {
+      "sampleId": "f11-ios-dynamic-type-rtl",
+      "familyId": "F11",
+      "sourceClusterId": "intl-reader-ios",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "ios",
+      "viewport": {
+        "width": 393,
+        "height": 852
+      },
+      "scaleFactor": 3,
+      "direction": "rtl",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "ios-wda-json",
+      "snapshotPath": "samples/f11-ios-dynamic-type-rtl.ios.json",
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "dt-btn-0",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "حفظ 1",
+          "expectedRect": {
+            "x": 253,
+            "y": 162,
+            "width": 120,
+            "height": 44
+          }
+        },
+        {
+          "bindingId": "dt-btn-4",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "حفظ 5",
+          "expectedRect": {
+            "x": 253,
+            "y": 554,
+            "width": 120,
+            "height": 44
+          }
+        },
+        {
+          "bindingId": "dt-para-2",
+          "layerId": "base",
+          "role": "*",
+          "labelFingerprint": "3 Dynamic Type",
+          "expectedRect": {
+            "x": 20,
+            "y": 312,
+            "width": 353,
+            "height": 40
+          }
+        },
+        {
+          "bindingId": "rtl-nav-font",
+          "layerId": "base",
+          "role": "button",
+          "labelFingerprint": "Aa",
+          "expectedRect": {
+            "x": 16,
+            "y": 54,
+            "width": 52,
+            "height": 44
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "dt-btn-0",
+        "dt-btn-4",
+        "rtl-nav-font"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry",
+        "typography"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "dt-btn-0",
+          "rules": [
+            "x-rail-right-drift",
+            "touch-target-too-small"
+          ],
+          "reason": "Dynamic Type 120x44pt RTL button is compliant"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Harmless JSON formatting",
+        "ops": [
+          {
+            "kind": "harmless-metadata-tweak",
+            "note": "pretty"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Cramp Dynamic Type paragraph line-height 30->15pt and drift RTL button left edge +6pt (right pinned)",
+        "ops": [
+          {
+            "kind": "mutate-typography",
+            "bindingId": "dt-para-2",
+            "nodeRef": "dt-para-2",
+            "fromLineHeight": 30,
+            "toLineHeight": 15
+          },
+          {
+            "kind": "shift-rect",
+            "bindingId": "dt-btn-4",
+            "nodeRef": "dt-btn-4",
+            "dx": 6,
+            "dy": 0,
+            "dw": -6,
+            "dh": 0
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "typography-eq",
+            "nodeRef": "dt-para-2",
+            "expectedLineHeight": 15
+          },
+          {
+            "kind": "unique-target-shift",
+            "nodeRef": "dt-btn-4",
+            "expectedRect": {
+              "x": 259,
+              "y": 554,
+              "width": 114,
+              "height": 44
+            }
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f11-ios-cramped",
+            "layerId": "base",
+            "rule": "text-line-box-cramped",
+            "subjectBindingId": "dt-para-2",
+            "anchorBindingId": "dt-para-2",
+            "selfAnchor": true,
+            "axis": "size",
+            "signedDelta": -8.1,
+            "deltaTolerance": 2,
+            "severity": "error"
+          },
+          {
+            "id": "D-f11-ios-ldrift",
+            "layerId": "base",
+            "rule": "x-rail-left-drift",
+            "subjectBindingId": "dt-btn-4",
+            "anchorBindingId": "dt-btn-0",
+            "axis": "x",
+            "signedDelta": 6,
+            "severity": "error"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "dt-btn-0",
+          "rtl-nav-font"
+        ]
+      }
+    },
+    {
+      "sampleId": "f12-web-editorial-metrics",
+      "familyId": "F12",
+      "sourceClusterId": "analytics-brief-web",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "web",
+      "viewport": {
+        "width": 1120,
+        "height": 720
+      },
+      "scaleFactor": 1,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "web-capture-json",
+      "snapshotPath": "samples/f12-web-editorial-metrics.web.json",
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "hero-eyebrow",
+          "layerId": "base",
+          "selectorPattern": "h6.eyebrow",
+          "role": "heading",
+          "labelFingerprint": "Q3 BENCHMARK",
+          "expectedRect": {
+            "x": 64,
+            "y": 64,
+            "width": 140,
+            "height": 16
+          }
+        },
+        {
+          "bindingId": "hero-h2",
+          "layerId": "base",
+          "selectorPattern": "h2.display-title",
+          "role": "heading",
+          "labelFingerprint": "Platform Reliability",
+          "expectedRect": {
+            "x": 64,
+            "y": 88,
+            "width": 520,
+            "height": 44
+          }
+        },
+        {
+          "bindingId": "sec-h2",
+          "layerId": "base",
+          "selectorPattern": "h2.sec-title",
+          "role": "heading",
+          "labelFingerprint": "Regional Latency",
+          "expectedRect": {
+            "x": 64,
+            "y": 276,
+            "width": 480,
+            "height": 32
+          }
+        },
+        {
+          "bindingId": "sec-h3",
+          "layerId": "base",
+          "selectorPattern": "h3.sub-title",
+          "role": "heading",
+          "labelFingerprint": "P99 Edge",
+          "expectedRect": {
+            "x": 64,
+            "y": 324,
+            "width": 480,
+            "height": 26
+          }
+        },
+        {
+          "bindingId": "kpi-0",
+          "layerId": "base",
+          "selectorPattern": "ul.kpi-list > li:nth-child(1) > button",
+          "role": "button",
+          "labelFingerprint": "Region Metric 1",
+          "expectedRect": {
+            "x": 64,
+            "y": 372,
+            "width": 460,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "kpi-4",
+          "layerId": "base",
+          "selectorPattern": "ul.kpi-list > li:nth-child(5) > button",
+          "role": "button",
+          "labelFingerprint": "Region Metric 5",
+          "expectedRect": {
+            "x": 64,
+            "y": 564,
+            "width": 460,
+            "height": 36
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "hero-eyebrow",
+        "hero-h2",
+        "sec-h2",
+        "sec-h3",
+        "kpi-0",
+        "kpi-4"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry",
+        "typography"
+      ],
+      "baselineExpectedTP": [],
+      "forbiddenFP": [
+        {
+          "bindingId": "hero-eyebrow",
+          "rules": [
+            "heading-size-inversion"
+          ],
+          "reason": "Single-line eyebrow h6 above display h2 must produce 0 FP"
+        },
+        {
+          "bindingId": "hero-h2",
+          "rules": [
+            "heading-size-inversion"
+          ],
+          "reason": "Display h2 paired with eyebrow h6 is benign"
+        }
+      ],
+      "monitoredGrayZone": [],
+      "negativePerturbation": {
+        "description": "Reverse atom ordering",
+        "ops": [
+          {
+            "kind": "reorder-siblings"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Shrink section h2 below h3 (26->15px vs 20px) and drift KPI peer label font-size (15->12px)",
+        "ops": [
+          {
+            "kind": "mutate-typography",
+            "bindingId": "sec-h2",
+            "nodeRef": "sec-h2",
+            "sampleId": "ts-sec-h2",
+            "fromFontSize": 26,
+            "toFontSize": 15
+          },
+          {
+            "kind": "mutate-typography",
+            "bindingId": "kpi-4",
+            "nodeRef": "metric-row-4",
+            "sampleId": "ts-kpi-4",
+            "fromFontSize": 15,
+            "toFontSize": 12
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "typography-eq",
+            "nodeRef": "sec-h2",
+            "sampleId": "ts-sec-h2",
+            "expectedFontSize": 15
+          },
+          {
+            "kind": "typography-eq",
+            "nodeRef": "metric-row-4",
+            "sampleId": "ts-kpi-4",
+            "expectedFontSize": 12
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f12-ed-inversion",
+            "layerId": "base",
+            "rule": "heading-size-inversion",
+            "subjectBindingId": "sec-h2",
+            "anchorBindingId": "sec-h3",
+            "axis": "size",
+            "signedDelta": -5,
+            "deltaTolerance": 0.2,
+            "severity": "error"
+          },
+          {
+            "id": "D-f12-ed-peerdrift",
+            "layerId": "base",
+            "rule": "peer-font-size-drift",
+            "subjectBindingId": "kpi-4",
+            "anchorBindingId": "kpi-0",
+            "axis": "size",
+            "signedDelta": -3,
+            "deltaTolerance": 0.2,
+            "severity": "error"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "hero-eyebrow",
+          "hero-h2"
+        ]
+      }
+    },
+    {
+      "sampleId": "f12-web-docs-hierarchy",
+      "familyId": "F12",
+      "sourceClusterId": "dev-docs-web",
+      "originKind": "faithful-real-reconstruction",
+      "license": "MIT-anonymized",
+      "platform": "web",
+      "viewport": {
+        "width": 1120,
+        "height": 700
+      },
+      "scaleFactor": 1,
+      "direction": "ltr",
+      "theme": "light",
+      "annotationScope": "exhaustive-view",
+      "snapshotFormat": "web-capture-json",
+      "snapshotPath": "samples/f12-web-docs-hierarchy.web.json",
+      "checkPillOptical": false,
+      "targetBindings": [
+        {
+          "bindingId": "doc-eyebrow",
+          "layerId": "base",
+          "selectorPattern": "h6.doc-kicker",
+          "role": "heading",
+          "labelFingerprint": "SDK V2",
+          "expectedRect": {
+            "x": 64,
+            "y": 64,
+            "width": 120,
+            "height": 16
+          }
+        },
+        {
+          "bindingId": "doc-sec-h2",
+          "layerId": "base",
+          "selectorPattern": "h2.endpoint-title",
+          "role": "heading",
+          "labelFingerprint": "Token Endpoints",
+          "expectedRect": {
+            "x": 64,
+            "y": 168,
+            "width": 420,
+            "height": 32
+          }
+        },
+        {
+          "bindingId": "doc-sec-h3",
+          "layerId": "base",
+          "selectorPattern": "h3.endpoint-sub",
+          "role": "heading",
+          "labelFingerprint": "Refresh Rotation",
+          "expectedRect": {
+            "x": 64,
+            "y": 216,
+            "width": 420,
+            "height": 26
+          }
+        },
+        {
+          "bindingId": "ep-0",
+          "layerId": "base",
+          "selectorPattern": "ul.ep-list > li:nth-child(1) > button",
+          "role": "button",
+          "labelFingerprint": "POST /v2/auth/1",
+          "expectedRect": {
+            "x": 64,
+            "y": 264,
+            "width": 480,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "ep-5",
+          "layerId": "base",
+          "selectorPattern": "ul.ep-list > li:nth-child(6) > button",
+          "role": "button",
+          "labelFingerprint": "POST /v2/auth/6",
+          "expectedRect": {
+            "x": 64,
+            "y": 514,
+            "width": 480,
+            "height": 36
+          }
+        },
+        {
+          "bindingId": "lang-0",
+          "layerId": "base",
+          "selectorPattern": "div.lang-bar > button:nth-child(1)",
+          "role": "pill",
+          "labelFingerprint": "TS",
+          "expectedRect": {
+            "x": 580,
+            "y": 68,
+            "width": 100,
+            "height": 28
+          }
+        }
+      ],
+      "requiredCapturedTargets": [
+        "doc-eyebrow",
+        "doc-sec-h2",
+        "doc-sec-h3",
+        "ep-0",
+        "ep-5",
+        "lang-0"
+      ],
+      "requiredEvaluatedDomains": [
+        "geometry",
+        "typography"
+      ],
+      "baselineExpectedTP": [
+        {
+          "id": "EA-f12-docs-peerdrift",
+          "layerId": "base",
+          "rule": "peer-font-size-drift",
+          "subjectBindingId": "ep-5",
+          "anchorBindingId": "ep-0",
+          "axis": "size",
+          "signedDelta": -3,
+          "deltaTolerance": 0.2,
+          "severity": "error",
+          "notes": "Pre-existing adjudicated peer font-size drift retained in state B"
+        }
+      ],
+      "forbiddenFP": [
+        {
+          "bindingId": "doc-eyebrow",
+          "rules": [
+            "heading-size-inversion"
+          ],
+          "reason": "Single-line SDK V2 eyebrow above h2 is benign"
+        }
+      ],
+      "monitoredGrayZone": [
+        {
+          "id": "GZ-f12-docs-lang-chip",
+          "layerId": "base",
+          "rule": "spacing-off-grid",
+          "subjectBindingId": "lang-0",
+          "reason": "Intentional compact SDK language selector rhythm"
+        }
+      ],
+      "negativePerturbation": {
+        "description": "Reverse atom ordering",
+        "ops": [
+          {
+            "kind": "reorder-siblings"
+          }
+        ]
+      },
+      "counterfactualInjection": {
+        "description": "Shrink Token Endpoints h2 from 26px to 16px below Refresh Rotation h3 (21px), preserving baseline EA-f12-docs-peerdrift",
+        "ops": [
+          {
+            "kind": "mutate-typography",
+            "bindingId": "doc-sec-h2",
+            "nodeRef": "doc-sec-h2",
+            "sampleId": "ts-doc-sh2",
+            "fromFontSize": 26,
+            "toFontSize": 16
+          }
+        ],
+        "preChecks": [
+          {
+            "kind": "typography-eq",
+            "nodeRef": "doc-sec-h2",
+            "sampleId": "ts-doc-sh2",
+            "expectedFontSize": 16
+          }
+        ],
+        "injectedDirectDefects": [
+          {
+            "id": "D-f12-docs-inversion",
+            "layerId": "base",
+            "rule": "heading-size-inversion",
+            "subjectBindingId": "doc-sec-h2",
+            "anchorBindingId": "doc-sec-h3",
+            "axis": "size",
+            "signedDelta": -5,
+            "deltaTolerance": 0.2,
+            "severity": "error"
+          }
+        ],
+        "expectedConcomitantDefects": [],
+        "removedBaselineDefectIds": [],
+        "protectedBenignBindingIds": [
+          "doc-eyebrow",
+          "lang-0"
+        ]
+      }
+    }
+  ]
+}
