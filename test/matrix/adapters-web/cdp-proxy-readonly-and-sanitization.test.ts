@@ -37,10 +37,12 @@ function encodeServerTextFrame(text: string): Buffer {
   return Buffer.concat([hdr, payload]);
 }
 
-function decodeMaskedClientFrames(chunk: Buffer): string[] {
-  const out: string[] = [];
+function decodeMaskedClientFrames(chunk: Buffer): { readonly texts: string[]; readonly closed: boolean } {
+  const texts: string[] = [];
+  let closed = false;
   let offset = 0;
   while (offset + 2 <= chunk.length) {
+    const opcode = chunk[offset] & 0x0f;
     const b1 = chunk[offset + 1];
     const masked = (b1 & 0x80) !== 0;
     let len = b1 & 0x7f;
@@ -53,14 +55,18 @@ function decodeMaskedClientFrames(chunk: Buffer): string[] {
     const maskStart = pos;
     const dataStart = masked ? pos + 4 : pos;
     if (dataStart + len > chunk.length) break;
-    const payload = Buffer.allocUnsafe(len);
-    for (let i = 0; i < len; i++) {
-      payload[i] = masked ? chunk[dataStart + i] ^ chunk[maskStart + (i % 4)] : chunk[dataStart + i];
+    if (opcode === 0x8) {
+      closed = true;
+    } else if (opcode === 0x1) {
+      const payload = Buffer.allocUnsafe(len);
+      for (let i = 0; i < len; i++) {
+        payload[i] = masked ? chunk[dataStart + i] ^ chunk[maskStart + (i % 4)] : chunk[dataStart + i];
+      }
+      texts.push(payload.toString('utf8'));
     }
-    out.push(payload.toString('utf8'));
     offset = dataStart + len;
   }
-  return out;
+  return { texts, closed };
 }
 
 async function createMockCdpUpstream(
@@ -71,6 +77,11 @@ async function createMockCdpUpstream(
   const secretPath = '/devtools/browser/9f8e7d6c-5b4a-3210-abcd-ef0123456789';
 
   const server: Server = createServer((req, res) => {
+    if (req.url === '/__health') {
+      res.writeHead(200, { 'content-type': 'text/plain', connection: 'close' });
+      res.end('ok');
+      return;
+    }
     if (httpHandler) {
       httpHandler(req, res);
       return;
@@ -109,7 +120,8 @@ async function createMockCdpUpstream(
         `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
     );
     socket.on('data', (chunk: Buffer) => {
-      for (const txt of decodeMaskedClientFrames(chunk)) {
+      const { texts, closed } = decodeMaskedClientFrames(chunk);
+      for (const txt of texts) {
         try {
           const parsed = JSON.parse(txt) as { id?: number; method: string; params?: unknown };
           forwardedCommands.push(parsed);
@@ -133,6 +145,9 @@ async function createMockCdpUpstream(
         } catch {
           // ignore control frames
         }
+      }
+      if (closed && !socket.destroyed) {
+        socket.end(Buffer.from([0x88, 0x00]));
       }
     });
   });
@@ -218,6 +233,18 @@ describe('Read-only CDP proxy adversarial security, socket hygiene & full-chain 
       expect(caught).toBeDefined();
       expect(caught!.message).toMatch(mode.expected);
       expect(caught!.message).not.toContain('SECRET-TOKEN-99999');
+
+      // Complete an independent loopback round-trip so the kernel delivers any pending TCP FIN/RST,
+      // then assert the rejected /json/version socket was destroyed immediately (zero leaked sockets).
+      const healthRes = await fetch(`${upstream.origin}/__health`, {
+        headers: { connection: 'close' },
+      });
+      expect(healthRes.status).toBe(200);
+      await healthRes.text();
+      for (let tick = 0; tick < 8 && upstream.getOpenSocketCount() > 0; tick++) {
+        await new Promise<void>((r) => setImmediate(r));
+      }
+      expect(upstream.getOpenSocketCount()).toBe(0);
     }
   });
 
@@ -329,6 +356,18 @@ describe('Read-only CDP proxy adversarial security, socket hygiene & full-chain 
     // Verify upstream NEVER received any blocked method
     const forwardedNames = upstream.forwardedCommands.map((c) => c.method);
     expect(forwardedNames).toEqual(['Browser.getVersion', 'Page.getLayoutMetrics']);
+
+    // Closing the proxy must promptly tear down all upstream & client sockets (zero lingering sockets)
+    await proxy.close();
+    const healthAfterClose = await fetch(`${upstream.origin}/__health`, {
+      headers: { connection: 'close' },
+    });
+    expect(healthAfterClose.status).toBe(200);
+    await healthAfterClose.text();
+    for (let tick = 0; tick < 8 && upstream.getOpenSocketCount() > 0; tick++) {
+      await new Promise<void>((r) => setImmediate(r));
+    }
+    expect(upstream.getOpenSocketCount()).toBe(0);
   });
 
   it('redacts /devtools/browser/<secret>, userinfo, sensitive queries, and non-route fragments across all URL sanitizers', () => {

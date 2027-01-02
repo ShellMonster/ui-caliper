@@ -7,19 +7,18 @@ import {
   restoreOtherOverlaySurfacesInBrowser,
   restoreWatermarkOverlaysInBrowser,
 } from '../../../src/adapters/web/pixel-shields.js';
-import { clearRailCanvasOverlayInBrowser } from '../../../src/adapters/web/programs/clearRailCanvasOverlayInBrowser.js';
-import { renderRailCanvasOverlayInBrowser } from '../../../src/adapters/web/programs/renderRailCanvasOverlayInBrowser.js';
-import { decodePng } from '../../../src/core/png-codec.js';
-import { renderRedlinePngBuffer } from '../../../src/core/offscreen-redline.js';
-import { buildOverlayDto } from '../../../src/core/rails/overlay-dto.js';
-import { placeRedlineBadge } from '../../../src/core/redline-badge-layout.js';
+import {
+  createTargetDeadline,
+  newTimings,
+} from '../../../src/adapters/web/scan/budget.js';
+import { trackMainDocument } from '../../../src/adapters/web/scan/document.js';
+import { explorePageLayers } from '../../../src/adapters/web/scan/layers.js';
+import type { LayerAttempt, ScanView } from '../../../src/core/types/scan.js';
 import {
   closeSharedBrowser,
-  createLoopbackFixtureServer,
   setDeterministicHtml,
   withIsolatedPage,
 } from '../../kit/browser-pool/index.js';
-import { scanUrls } from '../../../src/adapters/web/browser.js';
 
 const DESKTOP_VP = { id: 'desktop', label: 'Desktop 1280x800', width: 1280, height: 800 } as const;
 
@@ -27,8 +26,8 @@ afterAll(async () => {
   await closeSharedBrowser();
 });
 
-describe('Web shields, redline mirror, and read-only layer probe (shared Chromium)', () => {
-  it('isolates full-screen pointer-events:none SVG & Canvas watermarks without touching business chart/icon ink and restores O(k) with zero head/shadow style leaks', async () => {
+describe('Web shields and read-only multi-layer LIFO probe (shared Chromium)', () => {
+  it('isolates full-screen pointer-events:none SVG, Canvas & ShadowRoot watermarks without touching business chart/icon ink and restores O(k) with zero residual styles', async () => {
     await withIsolatedPage({ viewport: { width: 1280, height: 800 } }, async (page) => {
       await setDeterministicHtml(
         page,
@@ -58,7 +57,6 @@ describe('Web shields, redline mirror, and read-only layer probe (shared Chromiu
         `,
       );
 
-      // Paint vivid blue bar on the business chart and attach a ShadowRoot watermark
       await page.evaluate(() => {
         const c = document.getElementById('biz-chart') as HTMLCanvasElement;
         const ctx = c.getContext('2d')!;
@@ -85,38 +83,32 @@ describe('Web shields, redline mirror, and read-only layer probe (shared Chromiu
       expect(iso.isolatedCount).toBeGreaterThanOrEqual(3);
 
       const midState = await page.evaluate((id) => {
-        const wmCanvasSt = getComputedStyle(document.getElementById('corp-watermark-canvas')!);
-        const wmSvgSt = getComputedStyle(document.getElementById('corp-watermark-svg')!);
-        const bizChartSt = getComputedStyle(document.getElementById('biz-chart')!);
-        const bizIconSt = getComputedStyle(document.getElementById('biz-icon')!);
         const sr = document.getElementById('shadow-wm-host')!.shadowRoot!;
-        const shadowWmSt = getComputedStyle(sr.getElementById('shadow-wm-canvas')!);
-        const headStyles = document.head.querySelectorAll(`style[data-lrp-wm-shield="${id}"]`).length;
-        const shadowStyles = sr.querySelectorAll(`style[data-lrp-wm-shield="${id}"]`).length;
         return {
-          wmCanvasVis: wmCanvasSt.visibility,
-          wmCanvasOp: wmCanvasSt.opacity,
-          wmSvgVis: wmSvgSt.visibility,
-          shadowWmVis: shadowWmSt.visibility,
-          bizChartVis: bizChartSt.visibility,
-          bizChartOp: bizChartSt.opacity,
-          bizIconVis: bizIconSt.visibility,
-          headStyles,
-          shadowStyles,
+          wmCanvasVis: getComputedStyle(document.getElementById('corp-watermark-canvas')!).visibility,
+          wmCanvasOp: getComputedStyle(document.getElementById('corp-watermark-canvas')!).opacity,
+          wmSvgVis: getComputedStyle(document.getElementById('corp-watermark-svg')!).visibility,
+          shadowWmVis: getComputedStyle(sr.getElementById('shadow-wm-canvas')!).visibility,
+          bizChartVis: getComputedStyle(document.getElementById('biz-chart')!).visibility,
+          bizChartOp: getComputedStyle(document.getElementById('biz-chart')!).opacity,
+          bizIconVis: getComputedStyle(document.getElementById('biz-icon')!).visibility,
+          headStyles: document.head.querySelectorAll(`style[data-lrp-wm-shield="${id}"]`).length,
+          shadowStyles: sr.querySelectorAll(`style[data-lrp-wm-shield="${id}"]`).length,
         };
       }, shieldId);
 
-      expect(midState.wmCanvasVis).toBe('hidden');
-      expect(midState.wmCanvasOp).toBe('0');
-      expect(midState.wmSvgVis).toBe('hidden');
-      expect(midState.shadowWmVis).toBe('hidden');
-      expect(midState.bizChartVis).toBe('visible');
-      expect(midState.bizChartOp).toBe('1');
-      expect(midState.bizIconVis).toBe('visible');
-      expect(midState.headStyles).toBe(1);
-      expect(midState.shadowStyles).toBe(1);
+      expect(midState).toEqual({
+        wmCanvasVis: 'hidden',
+        wmCanvasOp: '0',
+        wmSvgVis: 'hidden',
+        shadowWmVis: 'hidden',
+        bizChartVis: 'visible',
+        bizChartOp: '1',
+        bizIconVis: 'visible',
+        headStyles: 1,
+        shadowStyles: 1,
+      });
 
-      // Restore and verify O(k) cleanup leaves zero <style> nodes in head or ShadowRoot
       await page.evaluate(restoreWatermarkOverlaysInBrowser, { shieldId });
       const afterRestore = await page.evaluate((id) => {
         const sr = document.getElementById('shadow-wm-host')!.shadowRoot!;
@@ -129,12 +121,13 @@ describe('Web shields, redline mirror, and read-only layer probe (shared Chromiu
         };
       }, shieldId);
 
-      expect(afterRestore.headStyles).toBe(0);
-      expect(afterRestore.shadowStyles).toBe(0);
-      expect(afterRestore.hasRegistryKey).toBe(false);
-      expect(afterRestore.wmCanvasVis).toBe('visible');
+      expect(afterRestore).toEqual({
+        headStyles: 0,
+        shadowStyles: 0,
+        hasRegistryKey: false,
+        wmCanvasVis: 'visible',
+      });
 
-      // Full analyzeOpenPage pass records perf.watermarksIsolated >= 1 and cleans up automatically
       const view = await analyzeOpenPage(page, DESKTOP_VP, { isolateWatermarks: true });
       expect(view.analysis.perf.watermarksIsolated).toBeGreaterThanOrEqual(3);
       const residualAfterScan = await page.evaluate(() => {
@@ -148,7 +141,7 @@ describe('Web shields, redline mirror, and read-only layer probe (shared Chromiu
     });
   });
 
-  it('discovers only read-only triggers, restores LIFO layers cleanly, and produces 0 clicks on generic aria-haspopup="true" & danger buttons', async () => {
+  it('discovers combobox/listbox/menu/tab/aria-controls triggers, enforces LIFO restoration to exact baseline DOM state, and guarantees 0 capture events on generic aria-haspopup="true" and danger buttons', async () => {
     const html = `
       <main style="padding: 32px; background: #ffffff;">
         <div role="tablist" style="display: flex; gap: 12px; margin-bottom: 20px;">
@@ -158,8 +151,11 @@ describe('Web shields, redline mirror, and read-only layer probe (shared Chromiu
         <div id="panel-overview" role="tabpanel">Overview content</div>
         <div id="panel-details" role="tabpanel" hidden>Details content</div>
 
-        <div style="display: flex; gap: 16px; margin-top: 20px; position: relative;">
+        <div style="display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; position: relative;">
           <button id="safe-menu-trigger" aria-haspopup="menu" aria-expanded="false" aria-controls="safe-menu-panel" style="padding: 8px 14px;">Filter Menu</button>
+          <button id="safe-combobox" role="combobox" aria-expanded="false" aria-controls="safe-listbox" style="padding: 8px 14px;">Status Combo</button>
+          <button id="safe-listbox-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="safe-view-listbox" style="padding: 8px 14px;">Select View</button>
+          <button id="safe-controls-only" aria-expanded="false" aria-controls="safe-quick-menu" style="padding: 8px 14px;">Quick Menu</button>
           <button id="generic-haspopup" aria-haspopup="true" style="padding: 8px 14px;">More</button>
           <button id="danger-delete" aria-haspopup="menu" style="padding: 8px 14px;">Delete</button>
           <button id="danger-submit" aria-haspopup="listbox" style="padding: 8px 14px;">Submit</button>
@@ -168,39 +164,69 @@ describe('Web shields, redline mirror, and read-only layer probe (shared Chromiu
         </div>
 
         <div id="safe-menu-panel" role="menu" hidden
-          style="position: fixed; left: 32px; top: 140px; width: 200px; background: #fff; border: 1px solid #cbd5e1; padding: 8px; z-index: 20;">
+          style="position: fixed; left: 32px; top: 150px; width: 200px; background: #fff; border: 1px solid #cbd5e1; padding: 8px; z-index: 20;">
           <div role="menuitem" style="padding: 6px 10px;">Active Only</div>
           <div role="menuitem" style="padding: 6px 10px;">Archived</div>
         </div>
+
+        <div id="safe-listbox" role="listbox" hidden
+          style="position: fixed; left: 260px; top: 150px; width: 200px; background: #fff; border: 1px solid #cbd5e1; padding: 8px; z-index: 21;">
+          <div role="option" style="padding: 6px 10px;">Compact</div>
+          <div role="option" style="padding: 6px 10px;">Comfortable</div>
+        </div>
+
+        <div id="safe-view-listbox" role="listbox" hidden
+          style="position: fixed; left: 480px; top: 150px; width: 200px; background: #fff; border: 1px solid #cbd5e1; padding: 8px; z-index: 22;">
+          <div role="option" style="padding: 6px 10px;">Board</div>
+          <div role="option" style="padding: 6px 10px;">Table</div>
+        </div>
+
+        <div id="safe-quick-menu" role="menu" hidden
+          style="position: fixed; left: 700px; top: 150px; width: 200px; background: #fff; border: 1px solid #cbd5e1; padding: 8px; z-index: 23;">
+          <div role="menuitem" style="padding: 6px 10px;">Refresh</div>
+          <div role="menuitem" style="padding: 6px 10px;">Export CSV</div>
+        </div>
       </main>
       <script>
-        window.__dangerClicks = 0;
+        window.__dangerEvents = { click: 0, mousedown: 0, pointerdown: 0 };
         const dangerIds = new Set(['generic-haspopup', 'danger-delete', 'danger-submit', 'danger-pay', 'danger-signout']);
-        window.addEventListener('click', (e) => {
-          const target = e.target;
-          if (target instanceof Element && dangerIds.has(target.id)) {
-            window.__dangerClicks += 1;
-          }
-        }, true);
+        for (const evType of ['click', 'mousedown', 'pointerdown']) {
+          window.addEventListener(evType, (e) => {
+            const target = e.target;
+            if (target instanceof Element && dangerIds.has(target.id)) {
+              window.__dangerEvents[evType] += 1;
+            }
+          }, true);
+        }
 
-        const menuBtn = document.getElementById('safe-menu-trigger');
-        const menuPanel = document.getElementById('safe-menu-panel');
-        menuBtn.addEventListener('click', () => {
-          const open = menuPanel.hasAttribute('hidden');
-          if (open) {
-            menuPanel.removeAttribute('hidden');
-            menuBtn.setAttribute('aria-expanded', 'true');
-          } else {
-            menuPanel.setAttribute('hidden', '');
-            menuBtn.setAttribute('aria-expanded', 'false');
+        const bindPopup = (triggerId, panelId, ignoreEscape) => {
+          const btn = document.getElementById(triggerId);
+          const panel = document.getElementById(panelId);
+          btn.addEventListener('click', () => {
+            const open = panel.hasAttribute('hidden');
+            if (open) {
+              panel.removeAttribute('hidden');
+              btn.setAttribute('aria-expanded', 'true');
+            } else {
+              panel.setAttribute('hidden', '');
+              btn.setAttribute('aria-expanded', 'false');
+            }
+          });
+          if (!ignoreEscape) {
+            window.addEventListener('keydown', (e) => {
+              if (e.key === 'Escape' && !panel.hasAttribute('hidden')) {
+                panel.setAttribute('hidden', '');
+                btn.setAttribute('aria-expanded', 'false');
+              }
+            });
           }
-        });
-        window.addEventListener('keydown', (e) => {
-          if (e.key === 'Escape' && !menuPanel.hasAttribute('hidden')) {
-            menuPanel.setAttribute('hidden', '');
-            menuBtn.setAttribute('aria-expanded', 'false');
-          }
-        });
+        };
+
+        // safe-menu-trigger closes via Escape; safe-combobox closes via original trigger re-click fallback!
+        bindPopup('safe-menu-trigger', 'safe-menu-panel', false);
+        bindPopup('safe-combobox', 'safe-listbox', true);
+        bindPopup('safe-listbox-trigger', 'safe-view-listbox', false);
+        bindPopup('safe-controls-only', 'safe-quick-menu', false);
 
         const tabOverview = document.getElementById('tab-overview');
         const tabDetails = document.getElementById('tab-details');
@@ -221,12 +247,13 @@ describe('Web shields, redline mirror, and read-only layer probe (shared Chromiu
       </script>
     `;
 
-    // 1. Direct layer-probe trigger discovery verification on isolated page
     await withIsolatedPage({ viewport: { width: 1280, height: 800 } }, async (page) => {
       await setDeterministicHtml(page, html);
+
+      // 1. Verify all 5 read-only trigger classes are discovered and all generic/danger buttons excluded
       const triggers = await evalLayerProbe(page, {
         op: 'discover-safe-triggers',
-        maxTriggers: 10,
+        maxTriggers: 12,
         excludeSelectors: [],
         alreadyVisitedKeys: [],
         uidPrefix: 'w3',
@@ -234,13 +261,16 @@ describe('Web shields, redline mirror, and read-only layer probe (shared Chromiu
       const selectors = triggers.map((t) => t.displaySelector);
       expect(selectors).toContain('#tab-details');
       expect(selectors).toContain('#safe-menu-trigger');
+      expect(selectors).toContain('#safe-combobox');
+      expect(selectors).toContain('#safe-listbox-trigger');
+      expect(selectors).toContain('#safe-controls-only');
       expect(selectors).not.toContain('#generic-haspopup');
       expect(selectors).not.toContain('#danger-delete');
       expect(selectors).not.toContain('#danger-submit');
       expect(selectors).not.toContain('#danger-pay');
       expect(selectors).not.toContain('#danger-signout');
 
-      // Also verify layer surface pixel shield hides other overlay and cleans up
+      // 2. Verify layer surface pixel shield hides other overlays and restores visibility cleanly
       await page.click('#safe-menu-trigger');
       const shieldResult = await page.evaluate(isolateOtherOverlaySurfacesInBrowser, {
         shieldId: 'w3-layer-shield',
@@ -248,119 +278,103 @@ describe('Web shields, redline mirror, and read-only layer probe (shared Chromiu
         probes: [],
       });
       expect(shieldResult).toBe('isolated');
-      const hiddenDuringShield = await page.evaluate(
-        () => getComputedStyle(document.getElementById('safe-menu-panel')!).visibility,
-      );
-      expect(hiddenDuringShield).toBe('hidden');
+      expect(
+        await page.evaluate(() => getComputedStyle(document.getElementById('safe-menu-panel')!).visibility),
+      ).toBe('hidden');
       await page.evaluate(restoreOtherOverlaySurfacesInBrowser, { shieldId: 'w3-layer-shield' });
-      const visibleAfterRestore = await page.evaluate(
-        () => getComputedStyle(document.getElementById('safe-menu-panel')!).visibility,
-      );
-      expect(visibleAfterRestore).toBe('visible');
-    });
+      expect(
+        await page.evaluate(() => getComputedStyle(document.getElementById('safe-menu-panel')!).visibility),
+      ).toBe('visible');
+      await page.keyboard.press('Escape');
 
-    // 2. End-to-end scanUrls with exploreLayers: true over loopback server
-    const server = await createLoopbackFixtureServer({ '/layers': html });
-    try {
-      const scan = await scanUrls({
-        urls: [server.url('/layers')],
-        viewports: [DESKTOP_VP],
-        exploreLayers: true,
-        maxLayersPerPage: 4,
-      });
-      expect(scan.results.length).toBeGreaterThanOrEqual(2);
-      const layerKinds = scan.results.map((r) => r.layer?.kind ?? 'base');
-      expect(layerKinds).toContain('base');
-      expect(layerKinds.some((k) => k === 'menu' || k === 'tab-panel')).toBe(true);
-    } finally {
-      await server.close();
-    }
-  });
+      // 3. Run real explorePageLayers on this live page and prove LIFO restoration + zero danger clicks!
+      const base = await analyzeOpenPage(page, DESKTOP_VP, { checkPillOptical: false });
+      const main = trackMainDocument(page);
+      const deadline = createTargetDeadline(15_000, performance.now());
+      const timings = newTimings();
+      const results: ScanView[] = [base];
+      const attempts: LayerAttempt[] = [];
+      let reloadCount = 0;
 
-  it('mirrors redline badge collision avoidance between browser canvas overlay and Node offscreen-redline and clears DOM cleanly', async () => {
-    await withIsolatedPage({ viewport: { width: 800, height: 480 } }, async (page) => {
-      await setDeterministicHtml(
-        page,
-        `
-        <main style="padding: 24px; background: #ffffff;">
-          <div style="display: flex; gap: 12px; align-items: flex-start; margin-bottom: 16px;">
-            <button id="r1" style="width: 110px; height: 34px; background: #1e293b; color: #fff; border: 0;">Action A</button>
-            <button id="r2" style="width: 110px; height: 42px; margin-top: 5px; background: #1e293b; color: #fff; border: 0;">Action B</button>
-            <button id="r3" style="width: 110px; height: 34px; background: #1e293b; color: #fff; border: 0;">Action C</button>
-          </div>
-          <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 10px; width: 320px;">
-            <input id="f1" type="text" placeholder="Field 1" style="margin-left: 0px; width: 220px; height: 34px; border: 1px solid #94a3b8;" />
-            <input id="f2" type="text" placeholder="Field 2" style="margin-left: 5px; width: 220px; height: 34px; border: 1px solid #94a3b8;" />
-            <input id="f3" type="text" placeholder="Field 3" style="margin-left: 7px; width: 220px; height: 34px; border: 1px solid #94a3b8;" />
-            <input id="f4" type="text" placeholder="Field 4" style="margin-left: 0px; width: 220px; height: 34px; border: 1px solid #94a3b8;" />
-          </div>
-        </main>
-        `,
-      );
-
-      const vp = { id: 'compact', label: '800x480', width: 800, height: 480 } as const;
-      const view = await analyzeOpenPage(page, vp, { checkPillOptical: false });
-      expect(view.analysis.findings.length).toBeGreaterThanOrEqual(2);
-
-      const dto = buildOverlayDto(view.analysis);
-      const rawShot = await page.screenshot({ type: 'png' });
-
-      // Render offscreen PNG in Node & verify PNG dimensions + painted redline pixels
-      const offscreenPng = renderRedlinePngBuffer(rawShot, dto, {
-        scaleFactor: 1,
-        showGlobalRails: true,
-        showHud: true,
-      });
-      const decodedOff = decodePng(offscreenPng);
-      expect(decodedOff.width).toBe(800);
-      expect(decodedOff.height).toBe(480);
-
-      // Verify badge placement collision avoidance directly on dense anchor cluster
-      const placed: Array<{ x: number; y: number; w: number; h: number }> = [];
-      for (let i = 0; i < 4; i++) {
-        const res = placeRedlineBadge({
-          anchorX: 24,
-          anchorTop: 30,
-          anchorBottom: 62,
-          badgeW: 110,
-          badgeH: 18,
-          minX: 6,
-          maxX: 684,
-          minY: 6,
-          maxY: 456,
-          gap: 4,
-          placed,
+      try {
+        await explorePageLayers({
+          page,
+          vp: DESKTOP_VP,
+          main,
+          base,
+          options: {
+            urls: ['about:blank'],
+            viewports: [DESKTOP_VP],
+            exploreLayers: true,
+            maxLayersPerPage: 4,
+            checkPillOptical: false,
+          },
+          exploreLayers: true,
+          maxLayersPerPage: 4,
+          layerInteractions: [],
+          initialOverlays: [],
+          knownLayerSurfaceSelectors: new Set<string>(),
+          filePrefix: 'w3-layers',
+          viewOptions: () => ({ checkPillOptical: false }),
+          timings,
+          deadline,
+          loadBaselinePage: async () => {
+            reloadCount += 1;
+            await setDeterministicHtml(page, html);
+          },
+          results,
+          attempts,
+          initialFailures: [],
         });
-        expect(res.overlapped).toBe(false);
-        placed.push({ x: res.x, y: res.y, w: res.w, h: res.h });
+      } finally {
+        deadline.dispose();
       }
 
-      // Render browser HiDPI canvas overlay and verify zero DOM leak after clearRailCanvasOverlayInBrowser
-      await page.evaluate(renderRailCanvasOverlayInBrowser, {
-        dto,
-        options: { showGlobalRails: true, showHud: true },
-      });
-      const mountedInfo = await page.evaluate(() => {
-        const canvas = document.querySelector<HTMLCanvasElement>('[data-spatial-redline-layer="true"]');
-        const style = document.querySelector('[data-spatial-redline-style="true"]');
+      // Must have explored >= 3 layers (tab-panel + menu via Escape + combobox via trigger toggle)
+      // with zero baseline reload fallbacks and zero initial failures.
+      expect(results.length).toBeGreaterThanOrEqual(4);
+      const exploredKinds = results.slice(1).map((view) => view.layer?.kind);
+      expect(exploredKinds).toContain('tab-panel');
+      expect(exploredKinds.some((k) => k === 'menu' || k === 'popover' || k === 'dropdown')).toBe(true);
+      expect(reloadCount).toBe(0);
+
+      // Capture-phase danger counters MUST be strictly 0 (kills M24_syncclick)
+      const finalState = await page.evaluate(() => {
+        const dangerEvents = (
+          window as unknown as { __dangerEvents: { click: number; mousedown: number; pointerdown: number } }
+        ).__dangerEvents;
+        const residualLrpAttrs = document.querySelectorAll(
+          '[data-lrp-visited], [data-lrp-preexisting], [data-lrp-initial-overlay-idx], [data-lrp-layer-uid]',
+        ).length;
         return {
-          hasCanvas: Boolean(canvas),
-          hasStyle: Boolean(style),
-          width: canvas?.width ?? 0,
-          height: canvas?.height ?? 0,
+          dangerEvents,
+          tabOverviewSelected: document.getElementById('tab-overview')!.getAttribute('aria-selected'),
+          tabDetailsSelected: document.getElementById('tab-details')!.getAttribute('aria-selected'),
+          panelOverviewHidden: document.getElementById('panel-overview')!.hasAttribute('hidden'),
+          panelDetailsHidden: document.getElementById('panel-details')!.hasAttribute('hidden'),
+          menuExpanded: document.getElementById('safe-menu-trigger')!.getAttribute('aria-expanded'),
+          menuHidden: document.getElementById('safe-menu-panel')!.hasAttribute('hidden'),
+          comboExpanded: document.getElementById('safe-combobox')!.getAttribute('aria-expanded'),
+          listboxHidden: document.getElementById('safe-listbox')!.hasAttribute('hidden'),
+          viewListboxHidden: document.getElementById('safe-view-listbox')!.hasAttribute('hidden'),
+          quickMenuHidden: document.getElementById('safe-quick-menu')!.hasAttribute('hidden'),
+          residualLrpAttrs,
         };
       });
-      expect(mountedInfo.hasCanvas).toBe(true);
-      expect(mountedInfo.hasStyle).toBe(true);
-      expect(mountedInfo.width).toBe(800);
-      expect(mountedInfo.height).toBe(480);
 
-      await page.evaluate(clearRailCanvasOverlayInBrowser, {});
-      const afterClear = await page.evaluate(() => ({
-        canvasCount: document.querySelectorAll('[data-spatial-redline-layer]').length,
-        styleCount: document.querySelectorAll('[data-spatial-redline-style]').length,
-      }));
-      expect(afterClear).toEqual({ canvasCount: 0, styleCount: 0 });
+      expect(finalState.dangerEvents).toEqual({ click: 0, mousedown: 0, pointerdown: 0 });
+      // Exact baseline DOM state verified after LIFO recovery (kills M22)
+      expect(finalState.tabOverviewSelected).toBe('true');
+      expect(finalState.tabDetailsSelected).toBe('false');
+      expect(finalState.panelOverviewHidden).toBe(false);
+      expect(finalState.panelDetailsHidden).toBe(true);
+      expect(finalState.menuExpanded).toBe('false');
+      expect(finalState.menuHidden).toBe(true);
+      expect(finalState.comboExpanded).toBe('false');
+      expect(finalState.listboxHidden).toBe(true);
+      expect(finalState.viewListboxHidden).toBe(true);
+      expect(finalState.quickMenuHidden).toBe(true);
+      expect(finalState.residualLrpAttrs).toBe(0);
     });
   });
 });

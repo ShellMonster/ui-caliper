@@ -1,4 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { scanMobileTarget } from '../../../src/adapters/mobile.js';
 import { makeLogicalBoxRect } from '../../../src/adapters/native-bounds-evidence.js';
 import {
   computeSharedFrameOpticalOcclusionPlan,
@@ -15,6 +19,7 @@ import {
 } from '../../../src/adapters/native-typography.js';
 import { MAX_OPTICAL_OCCLUSIONS } from '../../../src/core/evidence/occlusion.js';
 import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
+import { encodePng } from '../../../src/core/png-codec.js';
 import { MAX_TYPOGRAPHY_SAMPLES } from '../../../src/core/typography-roles.js';
 import type { VisualAtom } from '../../../src/core/types/atom.js';
 import type { BoxRect } from '../../../src/core/types/bounds.js';
@@ -214,6 +219,70 @@ describe('native-shared: computeSharedFrameOpticalOcclusionPlan 255/256/257 boun
     // No explicit fill: widthRatio >= 0.85 && heightRatio >= 0.85
     expect(isNativeBackdropCoverageRect(makeLogicalBoxRect(0, 0, 85, 85), vp100, false)).toBe(true);
     expect(isNativeBackdropCoverageRect(makeLogicalBoxRect(0, 0, 84, 85), vp100, false)).toBe(false);
+  });
+
+  it('auto-degrades >256 overlay occlusions through real scanMobileTarget offline tree + PNG pipeline with occlusion-limit-exceeded and 100% L0 geometry preserved (kills M25)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'caliper-mob-occ-'));
+    try {
+      const vw = 400;
+      const vh = 800;
+      // 257 disjoint visible PopupDecorView overlay windows/atoms so base layer gets 257 optical occlusions
+      const overlayWindowsXml = makeDisjointRects(257)
+        .map(
+          (r, i) =>
+            `<node class="android.widget.PopupWindow$PopupDecorView" package="com.demo.occ" visible-to-user="true" bounds="[${Math.round(r.left)},${Math.round(r.top)}][${Math.round(r.right)},${Math.round(r.bottom)}]">` +
+            `<node class="android.widget.Button" resource-id="com.demo.occ:id/ov_${i}" text="O${i}" clickable="true" visible-to-user="true" bounds="[${Math.round(r.left)},${Math.round(r.top)}][${Math.round(r.right)},${Math.round(r.bottom)}]" />` +
+            `</node>`,
+        )
+        .join('\n');
+
+      const xml = `
+        <hierarchy>
+          <node class="android.widget.FrameLayout" package="com.demo.occ" bounds="[0,0][${vw},${vh}]">
+            <node class="android.widget.Button" resource-id="com.demo.occ:id/base_a" text="Alpha" clickable="true" bounds="[24,600][144,648]" />
+            <node class="android.widget.Button" resource-id="com.demo.occ:id/base_b" text="Beta" clickable="true" bounds="[30,660][150,708]" />
+            <node class="android.widget.Button" resource-id="com.demo.occ:id/base_c" text="Gamma" clickable="true" bounds="[24,720][144,768]" />
+          </node>
+          ${overlayWindowsXml}
+        </hierarchy>
+      `;
+
+      const treePath = join(dir, 'tree.xml');
+      const pngPath = join(dir, 'screen.png');
+      writeFileSync(treePath, xml, 'utf8');
+      writeFileSync(
+        pngPath,
+        encodePng({ width: vw, height: vh, data: new Uint8ClampedArray(vw * vh * 4).fill(255) }),
+      );
+
+      const scan = await scanMobileTarget({
+        platform: 'android',
+        treePath,
+        screenshotPath: pngPath,
+        density: 1,
+        splitDetectedLayers: true,
+        checkPillOptical: true,
+        captureScreenshots: 'never',
+        captureCrops: false,
+      });
+
+      const baseView = scan.results[0];
+      expect(baseView).toBeDefined();
+      expect(baseView.analysis.coverage).toBeDefined();
+      expect(baseView.analysis.coverage!.optical.executed).toBe(false);
+      expect(baseView.analysis.coverage!.optical.disabledReason).toBe('occlusion-limit-exceeded');
+      expect(baseView.analysis.coverage!.optical.occlusionCount).toBe(257);
+      expect(baseView.analysis.coverage!.optical.occlusionLimit).toBe(256);
+
+      // L0 geometry fault on base_b (+6dp X-left drift) MUST still be detected!
+      const xDrift = baseView.analysis.findings.find(
+        (f) => f.rule === 'x-rail-left-drift' && f.subject.testId === 'com.demo.occ:id/base_b',
+      );
+      expect(xDrift).toBeDefined();
+      expect(xDrift!.deltaPx).toBe(6);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

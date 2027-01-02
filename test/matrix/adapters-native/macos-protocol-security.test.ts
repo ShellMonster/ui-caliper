@@ -57,7 +57,7 @@ function makeBaseMacOSResponse(overrides: {
   };
 
   return {
-    schemaVersion: MACOS_CAPTURE_SCHEMA_VERSION,
+    schemaVersion: '1.0.0',
     platform: 'macos',
     unit: 'pt',
     status: 'ok',
@@ -189,12 +189,30 @@ function makeAxNode(
 }
 
 describe('macOS protocol 1.0.0 security: negative display coords, origin validation, 0.05pt thin clip, redaction, overlay isolation & untrusted filePath', () => {
-  it('restores negative secondary-display window coordinates accurately and rejects non-(0,0) window frameLocalPt origin', () => {
+  it('locks protocol schemaVersion 1.0.0 & MAX_MACOS_ATOMS 5000 with independent literals, rejects schemaVersion 2.0.0, restores negative display coords, and rejects non-(0,0) origin', () => {
+    // Independent literal locks against R-07 tautology (kills M20 & M26_macos_schema)
+    expect(MACOS_CAPTURE_SCHEMA_VERSION).toBe('1.0.0');
+    expect(MAX_MACOS_ATOMS).toBe(5000);
+
     const origin = { x: -1440, y: -240 };
     const btn = makeAxNode('btn-neg', 'AXButton', 'button', rectPt(32, 64, 120, 32), origin, {
       title: 'Apply',
     });
     const resp = makeBaseMacOSResponse({ windowOriginGlobal: origin, children: [btn] });
+
+    // Reject unsupported schemaVersion '2.0.0' deterministically (kills M26_macos_schema)
+    expect(() =>
+      parseMacOSCaptureResponse({
+        ...resp,
+        schemaVersion: '2.0.0',
+      }),
+    ).toThrow(MacOSCaptureAdapterError);
+    expect(() =>
+      parseMacOSCaptureResponse({
+        ...resp,
+        schemaVersion: '2.0.0',
+      }),
+    ).toThrow(/schemaVersion|1\.0\.0/i);
 
     const parsed = parseMacOSCaptureResponse(resp);
     const snap = buildMacOSSnapshot(parsed);
@@ -260,16 +278,18 @@ describe('macOS protocol 1.0.0 security: negative display coords, origin validat
     });
     const clipSnap = buildMacOSSnapshot(
       parseMacOSCaptureResponse(makeBaseMacOSResponse({ windowOriginGlobal: origin, children: [underTol, overTol] })),
-      { maxAtoms: MAX_MACOS_ATOMS },
+      { maxAtoms: 5000 },
     );
     expect(clipSnap.macos.clippedNodes.some((c) => c.nodeId === 'over-48')).toBe(false);
     const overRec = clipSnap.macos.clippedNodes.find((c) => c.nodeId === 'over-52');
     expect(overRec).toBeDefined();
     expect(overRec!.overflowEdges).toEqual([{ direction: 'right', overflowPx: 0.52 }]);
 
-    // Direct buildMacOSSnapshot maxAtoms boundary (1 passes, 0 throws RangeError)
+    // Exact B / B+1 maxAtoms bounds with independent literals (kills M20): 1 and 5000 pass; 0 and 5001 throw RangeError
     expect(buildMacOSSnapshot(parsedThin, { maxAtoms: 1 }).atoms.length).toBeLessThanOrEqual(1);
+    expect(buildMacOSSnapshot(parsedThin, { maxAtoms: 5000 }).atoms.length).toBeLessThanOrEqual(5000);
     expect(() => buildMacOSSnapshot(parsedThin, { maxAtoms: 0 })).toThrow(RangeError);
+    expect(() => buildMacOSSnapshot(parsedThin, { maxAtoms: 5001 })).toThrow(RangeError);
   });
 
   it('unconditionally redacts AXSecureTextField and default-redacts editable inputs with 0 bytes leaked across atoms, typographySamples, and L1 icon-control-accessible-name', () => {
