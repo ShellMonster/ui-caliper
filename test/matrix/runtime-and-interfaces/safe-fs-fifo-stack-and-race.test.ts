@@ -74,8 +74,11 @@ describe('safe-fs: POSIX FIFO O_NONBLOCK, lexical missingDepth stack, 64 KiB chu
       const dirLink = join(sandbox, 'dir-link');
       symlinkSync(targetDir, dirLink);
 
-      // Goes down 2 missing levels (missingDepth=2), pops back to 0 via ../.., then steps onto dir-link.
-      const bypassPath = `${realDir}/missing1/missing2/../../../dir-link/sub/out.json`;
+      // Goes down 2 missing levels (missingDepth=2), pops back to 0 via ../.., steps onto dir-link,
+      // then bounces OUT via `..` back into real/nested/out.json so path.resolve() contains ZERO symlinks:
+      // ONLY assertNoSymlinkInRawPath's missingDepth stack unwinding can intercept dir-link (kills M02a & M02b!).
+      const bypassPath = `${realDir}/missing1/missing2/../../../dir-link/../real/nested/out.json`;
+      expect(resolve(bypassPath)).toBe(join(realDir, 'nested', 'out.json'));
       await expect(assertNoSymlinkPathPrefix(bypassPath, 'token-input')).rejects.toThrow(RangeError);
       await expect(assertNoSymlinkPathPrefix(bypassPath, 'token-input')).rejects.toThrow(
         /Refusing symlink in token-input/,

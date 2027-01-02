@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,8 +14,6 @@ import {
 import { parseMcpDiffParams } from '../../../src/interfaces/mcp/diff/schema.js';
 import { handleMcpJsonRpc } from '../../../src/interfaces/mcp/handlers.js';
 import {
-  MAX_MCP_REQUEST_BYTES,
-  MCP_PROTOCOL_VERSION,
   McpInvalidParamsError,
   optionalMcpBoolean,
   optionalMcpNativeAdvisories,
@@ -128,17 +127,17 @@ describe('MCP stdio framing, 1 MiB byte-limit recovery, backpressure drain, and 
     ].join('\n');
     input.write(`${batch}\n`);
 
-    // 3. Exact MAX_MCP_REQUEST_BYTES (1,048,576) valid request succeeds.
+    // 3. Exact 1 MiB (1,048,576 bytes) valid request succeeds (independent literal, no tautological constant import).
     const prefix = '{"jsonrpc":"2.0","id":"exact-max","method":"ping","params":{"pad":"';
     const suffix = '"}}';
-    const exactPadLen = MAX_MCP_REQUEST_BYTES - Buffer.byteLength(prefix) - Buffer.byteLength(suffix);
+    const exactPadLen = 1_048_576 - Buffer.byteLength(prefix) - Buffer.byteLength(suffix);
     const exactPayload = `${prefix}${'a'.repeat(exactPadLen)}${suffix}`;
-    expect(Buffer.byteLength(exactPayload)).toBe(MAX_MCP_REQUEST_BYTES);
+    expect(Buffer.byteLength(exactPayload)).toBe(1_048_576);
     input.write(`${exactPayload}\n`);
 
-    // 4. MAX_MCP_REQUEST_BYTES + 1 (1,048,577) rejected with -32600, followed by healthy trailing ping without newline.
+    // 4. 1,048,577 bytes rejected with -32600, followed by healthy trailing ping without newline.
     const overPayload = `${prefix}${'b'.repeat(exactPadLen + 1)}${suffix}`;
-    expect(Buffer.byteLength(overPayload)).toBe(MAX_MCP_REQUEST_BYTES + 1);
+    expect(Buffer.byteLength(overPayload)).toBe(1_048_577);
     input.write(`${overPayload}\n`);
     input.end(JSON.stringify({ jsonrpc: '2.0', id: 'after-over', method: 'ping' }));
 
@@ -147,7 +146,7 @@ describe('MCP stdio framing, 1 MiB byte-limit recovery, backpressure drain, and 
     const parsed = lines.map((l) => JSON.parse(l));
     expect(parsed.length).toBe(10);
     expect(parsed[0].id).toBe(1);
-    expect(parsed[0].result.protocolVersion).toBe(MCP_PROTOCOL_VERSION);
+    expect(parsed[0].result.protocolVersion).toBe('2024-11-05');
     expect(parsed[0].result.serverInfo.version).toBe(UI_CALIPER_VERSION);
     expect(parsed[1]).toEqual({ jsonrpc: '2.0', id: 'p1', result: {} });
     expect(parsed[2]).toEqual({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
@@ -159,49 +158,77 @@ describe('MCP stdio framing, 1 MiB byte-limit recovery, backpressure drain, and 
     expect(parsed[8]).toEqual({
       jsonrpc: '2.0',
       id: null,
-      error: { code: -32600, message: `Request exceeds the ${MAX_MCP_REQUEST_BYTES}-byte limit` },
+      error: { code: -32600, message: 'Request exceeds the 1048576-byte limit' },
     });
     expect(parsed[9]).toEqual({ jsonrpc: '2.0', id: 'after-over', result: {} });
   });
 
-  it('waits for both write callback and drain event under backpressure and destroys input on output error/close', async () => {
-    const input = new PassThrough();
-    const events: string[] = [];
-    let releaseFirstWrite: (() => void) | undefined;
+  it('decouples drain vs write-callback barriers under backpressure and destroys input on output error/close', async () => {
+    const flushTurn = () => new Promise<void>((r) => setImmediate(r));
 
-    const slowOutput = new Writable({
-      highWaterMark: 1,
-      write(chunk, _enc, cb) {
-        const msg = JSON.parse(chunk.toString('utf8'));
-        events.push(`write:${msg.id}`);
+    class ControlledOutput extends EventEmitter {
+      destroyed = false;
+      writableEnded = false;
+      readonly events: string[] = [];
+      pendingCb: (() => void) | undefined;
+      constructor(private readonly mode: 'cb-before-drain' | 'accepted-pending-cb') {
+        super();
+      }
+      write(chunk: string, cb?: (err?: Error | null) => void): boolean {
+        const msg = JSON.parse(chunk);
+        this.events.push(`write:${msg.id}`);
         if (msg.id === 'first') {
-          releaseFirstWrite = () => {
-            events.push('cb:first');
-            cb();
+          if (this.mode === 'cb-before-drain') {
+            this.events.push('cb:first');
+            cb?.(null);
+            return false; // Callback finished, but high-water mark full -> MUST wait for 'drain'.
+          }
+          this.pendingCb = () => {
+            this.events.push('cb:first');
+            cb?.(null);
           };
-          return;
+          return true; // Accepted immediately ('drain' satisfied), but write callback still pending.
         }
-        cb();
-      },
-    });
-
-    const serverPromise = startStdioMcpServer(input, slowOutput);
-    input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 'first', method: 'ping' })}\n`);
-    input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 'second', method: 'ping' })}\n`);
-    input.end();
-
-    // Wait microtasks until first write is pending; second request MUST NOT be processed yet.
-    for (let i = 0; i < 8 && !releaseFirstWrite; i++) {
-      await Promise.resolve();
+        cb?.(null);
+        return true;
+      }
     }
-    expect(releaseFirstWrite).toBeDefined();
-    expect(events).toEqual(['write:first']);
 
-    releaseFirstWrite!();
-    await serverPromise;
-    expect(events).toEqual(['write:first', 'cb:first', 'write:second']);
+    // Scenario A (kills M07a): cb(null) completes first, write() returns false -> second MUST wait until emit('drain').
+    const inputA = new PassThrough();
+    const outA = new ControlledOutput('cb-before-drain');
+    const serverA = startStdioMcpServer(inputA, outA as unknown as Writable);
+    inputA.write(`${JSON.stringify({ jsonrpc: '2.0', id: 'first', method: 'ping' })}\n`);
+    inputA.write(`${JSON.stringify({ jsonrpc: '2.0', id: 'second', method: 'ping' })}\n`);
+    inputA.end();
+    await flushTurn();
+    await flushTurn();
+    expect(outA.events).toEqual(['write:first', 'cb:first']);
+    outA.emit('drain');
+    await serverA;
+    expect(outA.events).toEqual(['write:first', 'cb:first', 'write:second']);
 
-    // Output stream closing mid-flight must reject server promise and destroy input cleanly.
+    // Scenario B (kills M07b): write() returns true (drain satisfied), cb held pending -> second MUST wait until cb().
+    const inputB = new PassThrough();
+    const outB = new ControlledOutput('accepted-pending-cb');
+    let serverBSettled = false;
+    const serverB = startStdioMcpServer(inputB, outB as unknown as Writable).then(() => {
+      serverBSettled = true;
+    });
+    inputB.write(`${JSON.stringify({ jsonrpc: '2.0', id: 'first', method: 'ping' })}\n`);
+    inputB.write(`${JSON.stringify({ jsonrpc: '2.0', id: 'second', method: 'ping' })}\n`);
+    inputB.end();
+    await flushTurn();
+    await flushTurn();
+    expect(outB.pendingCb).toBeDefined();
+    expect(serverBSettled).toBe(false);
+    expect(outB.events).toEqual(['write:first']);
+    outB.pendingCb!();
+    await serverB;
+    expect(serverBSettled).toBe(true);
+    expect(outB.events).toEqual(['write:first', 'cb:first', 'write:second']);
+
+    // Output stream error mid-flight must reject server promise and destroy input cleanly.
     const input2 = new PassThrough();
     const failingOutput = new Writable({
       write(_chunk, _enc, cb) {

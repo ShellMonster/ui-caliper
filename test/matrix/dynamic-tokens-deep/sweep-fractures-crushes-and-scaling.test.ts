@@ -4,10 +4,7 @@ import {
   buildResponsiveSweepWidths,
   detectSweepCrushesInTriple,
   detectSweepFractures,
-  MAX_ADJACENT_SWEEP_SUMMARIES,
-  MAX_SWEEP_WIDTHS,
   SlidingSweepWindow,
-  STANDARD_SWEEP_WIDTHS,
   type SweepWidthSummary,
 } from '../../../src/core/dynamic/sweep.js';
 import {
@@ -55,30 +52,22 @@ function makeSweepAtom(
 }
 
 describe('core/dynamic/sweep: width planning, sliding window, fractures, and non-monotonic crushes', () => {
-  it('plans descending deduplicated sweep widths clamped to [200, 7680] within MAX_SWEEP_WIDTHS and bounds SlidingSweepWindow', () => {
-    expect(buildResponsiveSweepWidths()).toEqual(STANDARD_SWEEP_WIDTHS);
+  it('plans descending deduplicated sweep widths clamped to [200, 7680] within 12 widths and bounds SlidingSweepWindow to 3', () => {
+    expect(buildResponsiveSweepWidths()).toEqual([1440, 1280, 1024, 768, 430, 375, 320]);
 
-    const planned = buildResponsiveSweepWidths([
-      199,
-      200,
-      7681,
-      900,
-      899,
-      600,
-      599,
-      500,
-      499,
-      360,
-      359,
-      768,
-      1024.5,
-    ]);
-    expect(planned.length).toBe(MAX_SWEEP_WIDTHS);
+    const manyCandidates = [
+      199, 200, 7681, 1200, 1100, 960, 900, 899, 640, 600, 599, 500, 499, 360, 359, 768, 1024.5,
+    ];
+    const planned = buildResponsiveSweepWidths(manyCandidates);
+    expect(planned.length).toBe(12);
     expect(planned[0]).toBe(1440);
     expect(planned.every((w, i) => i === 0 || planned[i - 1] > w)).toBe(true);
     expect(planned).not.toContain(199);
     expect(planned).not.toContain(7681);
     expect(planned).not.toContain(1024.5);
+
+    // Explicit maxWidths > 12 must still clamp strictly to 12.
+    expect(buildResponsiveSweepWidths(manyCandidates, { maxWidths: 20 }).length).toBe(12);
 
     const capped = buildResponsiveSweepWidths([900, 600], { maxWidths: 4 });
     expect(capped).toEqual([1440, 1280, 1024, 768]);
@@ -87,7 +76,7 @@ describe('core/dynamic/sweep: width planning, sliding window, fractures, and non
     for (const w of [1440, 1280, 1024, 768, 430]) {
       win.push(makeSummary(w));
     }
-    expect(win.current().length).toBe(MAX_ADJACENT_SWEEP_SUMMARIES);
+    expect(win.current().length).toBe(3);
     expect(win.current().map((s) => s.width)).toEqual([1024, 768, 430]);
     win.clear();
     expect(win.current()).toEqual([]);
