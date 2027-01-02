@@ -244,6 +244,11 @@ describe('L3 craft native 3-platform parsers — #090/#091/#093/#095 genuinely e
       if (expectHeadingImbalance) {
         expect(skipIds.has('workspace-heading-body-scale-imbalance'), `${platformLabel} #091 must be evaluated`).toBe(false);
         expect(firedIds.has('workspace-heading-body-scale-imbalance'), `${platformLabel} #091 fired`).toBe(true);
+      } else {
+        expect(
+          firedIds.has('workspace-heading-body-scale-imbalance'),
+          `${platformLabel} #091 must not fire without promoted page-title role`,
+        ).toBe(false);
       }
     };
 

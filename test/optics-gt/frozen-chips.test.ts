@@ -123,6 +123,8 @@ describe('L-C Track C2 (Pure Node): Frozen real-raster optical micro-chips & SSA
         expect(raw.includes('\n'), `${file} must be compact non-indented JSON`).toBe(false);
         const parsed = JSON.parse(raw) as FrozenChipMeta;
         expect(parsed.atoms.length).toBeGreaterThanOrEqual(1);
+      } else {
+        throw new Error(`Unexpected non-fixture file in optical-chips directory: ${file}`);
       }
     }
     expect(totalBytes).toBeLessThan(MAX_CHIPS_DIR_BYTES);
