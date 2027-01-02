@@ -1,28 +1,30 @@
 import {
-  apcaContrastLc,
-  blendLinearOver,
-  lerpLinearRgba,
-  linearToSrgbChannel,
-  relativeLuminance,
-  rgbaToLinear,
-  wcagContrastRatio,
-  type LinearRgba,
+  apcaContrastLc, blendLinearOver, linearToSrgbChannel, relativeLuminance,
+  rgbaToLinear, wcagContrastRatio, type LinearRgba,
 } from './color-math.js';
-import { GLYPH_TEMPLATES } from './glyphs.js';
+import {
+  compileLinearGradient, compileOuterShadow, compileRadialGradient, compileSpecularLip,
+  compileWatermark, evalCompiledLinearGradient, evalCompiledRadialGradient, evalOuterShadowAlpha,
+  hitWatermarkStripe, isInsideSpecularLip, shapeGlyphAaCoverage,
+  type CompiledLinearGradient, type CompiledOuterShadow, type CompiledRadialGradient,
+  type CompiledSpecularLip, type CompiledWatermark,
+} from './effects.js';
+import { GLYPH_TEMPLATES, type GlyphTemplateDescriptor } from './glyphs.js';
+import {
+  EXTENDED_GLYPH_TEMPLATES, type ExtendedGlyphTemplateDescriptor, type NormalizedPoint,
+} from './glyphs-extended.js';
 import { encodeRgbaToPng } from './png-encode.js';
 import type {
-  AnalyticalBox,
-  CornerRadii,
-  DarkGlareStickerSpec,
-  GlyphGroundTruth,
-  GlyphRunSpec,
-  LinearGradientSpec,
-  RgbColor,
-  RoundedBoxSpec,
-  ScrimOverlaySpec,
-  SynthRenderOutput,
-  SynthSceneSpec,
+  AnalyticalBox, CornerRadii, DarkGlareStickerSpec, GlyphGroundTruth, GlyphRunSpec,
+  GlyphTemplateId, RgbColor, RoundedBoxSpec, ScrimOverlaySpec, SynthRenderOutput, SynthSceneSpec,
 } from './types.js';
+
+export const ALL_GLYPH_TEMPLATES: Readonly<
+  Record<GlyphTemplateId, GlyphTemplateDescriptor | ExtendedGlyphTemplateDescriptor>
+> = {
+  ...GLYPH_TEMPLATES,
+  ...EXTENDED_GLYPH_TEMPLATES,
+};
 
 function normalizeRadii(r: number | CornerRadii | undefined, w: number, h: number): CornerRadii {
   const maxR = Math.min(w, h) / 2;
@@ -71,30 +73,15 @@ export function sdRoundedBoxCorners(
   return outDist + inDist - r;
 }
 
-function evalGradient(
-  grad: LinearGradientSpec,
-  px: number,
-  py: number,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-): LinearRgba {
-  const rad = (grad.angleDeg * Math.PI) / 180;
-  const ux = Math.cos(rad);
-  const uy = Math.sin(rad);
-  const nx = w > 0 ? (px - x) / w - 0.5 : 0;
-  const ny = h > 0 ? (py - y) / h - 0.5 : 0;
-  const proj = nx * ux + ny * uy;
-  const halfExtent = Math.abs(ux) * 0.5 + Math.abs(uy) * 0.5;
-  const t = halfExtent > 1e-9 ? (proj + halfExtent) / (2 * halfExtent) : 0.5;
-  return lerpLinearRgba(rgbaToLinear(grad.from), rgbaToLinear(grad.to), t);
-}
-
 interface CompiledBox {
   readonly spec: RoundedBoxSpec;
   readonly radii: CornerRadii;
   readonly fillLin?: LinearRgba;
+  readonly linearGrad?: CompiledLinearGradient;
+  readonly radialGrad?: CompiledRadialGradient;
+  readonly outerShadow?: CompiledOuterShadow;
+  readonly shadowPad: number;
+  readonly specularLip?: CompiledSpecularLip;
   readonly strokeLin?: LinearRgba;
   readonly strokeW: number;
 }
@@ -106,6 +93,8 @@ interface CompiledGlyph {
   readonly hitTest: (u: number, v: number) => boolean;
   readonly hasEnclosedCavityHalo: boolean;
   readonly hasDescender: boolean;
+  readonly isShortNumericBadge: boolean;
+  readonly cavityCentersNorm?: readonly NormalizedPoint[];
   minX: number;
   minY: number;
   maxX: number;
@@ -124,6 +113,7 @@ interface CompiledGlyph {
 interface CompiledScrim {
   readonly spec: ScrimOverlaySpec;
   readonly colorLin?: LinearRgba;
+  readonly linearGrad?: CompiledLinearGradient;
 }
 
 interface CompiledGlare {
@@ -156,21 +146,39 @@ function makeAnalyticalBox(minX: number, minY: number, maxX: number, maxY: numbe
 export function renderSynthScene(scene: SynthSceneSpec): SynthRenderOutput {
   const { width, height } = scene;
   const ssaa = Math.max(1, Math.min(8, Math.floor(scene.ssaaFactor ?? 8)));
+  const aaGamma = scene.aaGamma ?? 2.2;
+  const useGammaShaping = Math.abs(aaGamma - 2.2) > 1e-4;
   const invSsaa = 1 / ssaa;
-  const sampleWeight = 1 / (ssaa * ssaa);
+  const totalSamples = ssaa * ssaa;
+  const sampleWeight = 1 / totalSamples;
 
   const bgLin = rgbaToLinear(scene.background);
 
-  const boxes: CompiledBox[] = (scene.boxes ?? []).map((spec) => ({
-    spec,
-    radii: normalizeRadii(spec.radii, spec.width, spec.height),
-    fillLin: spec.fill ? rgbaToLinear(spec.fill) : undefined,
-    strokeLin: spec.stroke ? rgbaToLinear(spec.stroke.color) : undefined,
-    strokeW: spec.stroke?.width ?? 0,
-  }));
+  const boxes: CompiledBox[] = (scene.boxes ?? []).map((spec) => {
+    const outerShadow = spec.outerShadow ? compileOuterShadow(spec.outerShadow) : undefined;
+    const shadowPad = outerShadow
+      ? Math.ceil(outerShadow.blur * 1.5 + Math.abs(outerShadow.spread) + 2)
+      : 0;
+    return {
+      spec,
+      radii: normalizeRadii(spec.radii, spec.width, spec.height),
+      fillLin: spec.fill ? rgbaToLinear(spec.fill) : undefined,
+      linearGrad: spec.gradient ? compileLinearGradient(spec.gradient) : undefined,
+      radialGrad: spec.radialGradient ? compileRadialGradient(spec.radialGradient) : undefined,
+      outerShadow,
+      shadowPad,
+      specularLip: spec.specularLip ? compileSpecularLip(spec.specularLip) : undefined,
+      strokeLin: spec.stroke ? rgbaToLinear(spec.stroke.color) : undefined,
+      strokeW: spec.stroke?.width ?? 0,
+    };
+  });
 
   const glyphs: CompiledGlyph[] = (scene.glyphs ?? []).map((spec, idx) => {
-    const desc = GLYPH_TEMPLATES[spec.template];
+    const desc = ALL_GLYPH_TEMPLATES[spec.template];
+    const isShortNumeric =
+      'isShortNumericBadge' in desc ? desc.isShortNumericBadge : spec.template === '12';
+    const cavityCentersNorm =
+      'enclosedCavityCenters' in desc ? desc.enclosedCavityCenters : undefined;
     return {
       id: spec.id ?? `glyph-${idx}`,
       spec,
@@ -178,6 +186,8 @@ export function renderSynthScene(scene: SynthSceneSpec): SynthRenderOutput {
       hitTest: desc.hitTest,
       hasEnclosedCavityHalo: desc.hasEnclosedCavityHalo,
       hasDescender: desc.hasDescender,
+      isShortNumericBadge: isShortNumeric,
+      cavityCentersNorm,
       minX: Infinity,
       minY: Infinity,
       maxX: -Infinity,
@@ -197,6 +207,7 @@ export function renderSynthScene(scene: SynthSceneSpec): SynthRenderOutput {
   const scrims: CompiledScrim[] = (scene.scrims ?? []).map((spec) => ({
     spec,
     colorLin: spec.color ? rgbaToLinear(spec.color) : undefined,
+    linearGrad: spec.gradient ? compileLinearGradient(spec.gradient) : undefined,
   }));
 
   const glares: CompiledGlare[] = (scene.glareStickers ?? []).map((spec) => ({
@@ -207,14 +218,18 @@ export function renderSynthScene(scene: SynthSceneSpec): SynthRenderOutput {
     glowRadius: spec.glowRadius ?? 0,
   }));
 
+  const watermark: CompiledWatermark | undefined = scene.watermark
+    ? compileWatermark(scene.watermark)
+    : undefined;
+
   const rgba = new Uint8ClampedArray(width * height * 4);
 
   for (let py = 0; py < height; py++) {
     for (let px = 0; px < width; px++) {
-      let accR = 0;
-      let accG = 0;
-      let accB = 0;
-      let accA = 0;
+      let accR = 0, accG = 0, accB = 0, accA = 0;
+      let bgAccR = 0, bgAccG = 0, bgAccB = 0, bgAccA = 0;
+      let fgAccR = 0, fgAccG = 0, fgAccB = 0, fgAccA = 0;
+      let glyphHitCount = 0;
 
       for (let sy = 0; sy < ssaa; sy++) {
         const y = py + (sy + 0.5) * invSsaa;
@@ -222,17 +237,56 @@ export function renderSynthScene(scene: SynthSceneSpec): SynthRenderOutput {
           const x = px + (sx + 0.5) * invSsaa;
           let col: LinearRgba = bgLin;
 
-          // 1. Rounded boxes (fill / gradient + stroke wall)
+          // 1. Rounded boxes (outer shadow -> fill / gradient -> specular lip -> stroke wall)
           for (let bi = 0; bi < boxes.length; bi++) {
             const b = boxes[bi];
             const s = b.spec;
+            if (b.outerShadow) {
+              const sh = b.outerShadow;
+              const sx0 = s.x + sh.offsetX;
+              const sy0 = s.y + sh.offsetY;
+              const pad = b.shadowPad;
+              if (
+                x >= sx0 - pad &&
+                x <= sx0 + s.width + pad &&
+                y >= sy0 - pad &&
+                y <= sy0 + s.height + pad
+              ) {
+                const sd =
+                  sdRoundedBoxCorners(x, y, sx0, sy0, s.width, s.height, b.radii) - sh.spread;
+                const shAlpha = evalOuterShadowAlpha(sd, sh.blur, sh.colorLin.a);
+                if (shAlpha > 1e-4) {
+                  col = blendLinearOver(col, {
+                    r: sh.colorLin.r,
+                    g: sh.colorLin.g,
+                    b: sh.colorLin.b,
+                    a: shAlpha,
+                  });
+                }
+              }
+            }
             if (x < s.x || x > s.x + s.width || y < s.y || y > s.y + s.height) continue;
             const d = sdRoundedBoxCorners(x, y, s.x, s.y, s.width, s.height, b.radii);
             if (d <= 0) {
-              if (s.gradient) {
-                col = blendLinearOver(col, evalGradient(s.gradient, x, y, s.x, s.y, s.width, s.height));
+              if (b.linearGrad) {
+                col = blendLinearOver(
+                  col,
+                  evalCompiledLinearGradient(b.linearGrad, x, y, s.x, s.y, s.width, s.height),
+                );
               } else if (b.fillLin) {
                 col = blendLinearOver(col, b.fillLin);
+              }
+              if (b.radialGrad) {
+                col = blendLinearOver(
+                  col,
+                  evalCompiledRadialGradient(b.radialGrad, x, y, s.x, s.y, s.width, s.height),
+                );
+              }
+              if (
+                b.specularLip &&
+                isInsideSpecularLip(b.specularLip, x, y, s.x, s.y, s.width, s.height, b.strokeW)
+              ) {
+                col = blendLinearOver(col, b.specularLip.colorLin);
               }
               if (b.strokeLin && b.strokeW > 0 && d >= -b.strokeW) {
                 col = blendLinearOver(col, b.strokeLin);
@@ -267,12 +321,18 @@ export function renderSynthScene(scene: SynthSceneSpec): SynthRenderOutput {
             const sc = scrims[si];
             const s = sc.spec;
             if (x < s.x || x > s.x + s.width || y < s.y || y > s.y + s.height) continue;
-            if (s.gradient) {
-              col = blendLinearOver(col, evalGradient(s.gradient, x, y, s.x, s.y, s.width, s.height));
+            if (sc.linearGrad) {
+              col = blendLinearOver(
+                col,
+                evalCompiledLinearGradient(sc.linearGrad, x, y, s.x, s.y, s.width, s.height),
+              );
             } else if (sc.colorLin) {
               col = blendLinearOver(col, sc.colorLin);
             }
           }
+
+          const bgBeforeGlyphSample = col;
+          let sampleHitGlyph = false;
 
           // 4. Parametric glyph ink runs (records exact background & foreground ground truth)
           for (let ti = 0; ti < glyphs.length; ti++) {
@@ -285,6 +345,7 @@ export function renderSynthScene(scene: SynthSceneSpec): SynthRenderOutput {
               const bgBeforeGlyph = col;
               const blended = blendLinearOver(bgBeforeGlyph, g.colorLin);
               col = blended;
+              sampleHitGlyph = true;
               const w = g.colorLin.a * sampleWeight;
               g.mass += w;
               g.sumX += x * w;
@@ -302,6 +363,25 @@ export function renderSynthScene(scene: SynthSceneSpec): SynthRenderOutput {
             }
           }
 
+          // 5. Optional diagonal low-opacity periodic watermark overlay (drawn over surface & text)
+          if (watermark && hitWatermarkStripe(watermark, x, y)) {
+            col = blendLinearOver(col, watermark.colorLin);
+          }
+
+          if (useGammaShaping) {
+            bgAccR += bgBeforeGlyphSample.r;
+            bgAccG += bgBeforeGlyphSample.g;
+            bgAccB += bgBeforeGlyphSample.b;
+            bgAccA += bgBeforeGlyphSample.a;
+            if (sampleHitGlyph) {
+              glyphHitCount++;
+              fgAccR += col.r;
+              fgAccG += col.g;
+              fgAccB += col.b;
+              fgAccA += col.a;
+            }
+          }
+
           accR += col.r;
           accG += col.g;
           accB += col.b;
@@ -309,11 +389,27 @@ export function renderSynthScene(scene: SynthSceneSpec): SynthRenderOutput {
         }
       }
 
+      let outR = accR * sampleWeight, outG = accG * sampleWeight;
+      let outB = accB * sampleWeight, outA = accA * sampleWeight;
+
+      // Cross-OS AA gamma shaping: thickens fractional anti-aliased glyph edges (e.g. CoreText 1.8)
+      // without disturbing solid background or solid glyph core pixels.
+      if (useGammaShaping && glyphHitCount > 0 && glyphHitCount < totalSamples) {
+        const shapedCov = shapeGlyphAaCoverage(glyphHitCount / totalSamples, aaGamma);
+        const bgR = bgAccR * sampleWeight, bgG = bgAccG * sampleWeight;
+        const bgB = bgAccB * sampleWeight, bgA = bgAccA * sampleWeight;
+        const invHits = 1 / glyphHitCount;
+        outR = bgR + (fgAccR * invHits - bgR) * shapedCov;
+        outG = bgG + (fgAccG * invHits - bgG) * shapedCov;
+        outB = bgB + (fgAccB * invHits - bgB) * shapedCov;
+        outA = bgA + (fgAccA * invHits - bgA) * shapedCov;
+      }
+
       const idx = (py * width + px) * 4;
-      rgba[idx] = linearToSrgbChannel(accR * sampleWeight);
-      rgba[idx + 1] = linearToSrgbChannel(accG * sampleWeight);
-      rgba[idx + 2] = linearToSrgbChannel(accB * sampleWeight);
-      rgba[idx + 3] = Math.max(0, Math.min(255, Math.round(accA * sampleWeight * 255)));
+      rgba[idx] = linearToSrgbChannel(outR);
+      rgba[idx + 1] = linearToSrgbChannel(outG);
+      rgba[idx + 2] = linearToSrgbChannel(outB);
+      rgba[idx + 3] = Math.max(0, Math.min(255, Math.round(outA * 255)));
     }
   }
 
@@ -350,6 +446,12 @@ export function renderSynthScene(scene: SynthSceneSpec): SynthRenderOutput {
       linearToSrgbChannel(g.bgLinG / g.mass),
       linearToSrgbChannel(g.bgLinB / g.mass),
     ];
+    const boxArea = Math.max(1e-6, g.spec.width * g.spec.height);
+    const fillDensity = Math.max(0, Math.min(1, g.mass / Math.max(1e-6, g.colorLin.a * boxArea)));
+    const enclosedCavityCenters = g.cavityCentersNorm?.map((pt) => ({
+      x: g.spec.x + pt.u * g.spec.width,
+      y: g.spec.y + pt.v * g.spec.height,
+    }));
 
     glyphReports.push({
       id: g.id,
@@ -366,6 +468,9 @@ export function renderSynthScene(scene: SynthSceneSpec): SynthRenderOutput {
       apcaLc: apcaContrastLc(fgRgb, bgRgb),
       hasEnclosedCavityHalo: g.hasEnclosedCavityHalo,
       hasDescender: g.hasDescender,
+      isShortNumericBadge: g.isShortNumericBadge,
+      fillDensity,
+      ...(enclosedCavityCenters ? { enclosedCavityCenters } : {}),
     });
 
     totalMass += g.mass;
@@ -392,6 +497,7 @@ export function renderSynthScene(scene: SynthSceneSpec): SynthRenderOutput {
       width,
       height,
       ssaaFactor: ssaa,
+      aaGamma,
       inkBounds,
       inkCentroid,
       centroidOffsetY,
