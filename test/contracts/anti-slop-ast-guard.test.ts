@@ -79,11 +79,13 @@ describe('W2-4.A Deterministic LPT CI Shard Balancing (scripts/lib/shard-weights
       expect(isChromiumTestFile(nodeFile), `${nodeFile} must not be Chromium`).toBe(false);
     }
 
-    // 3) All 69 existing Chromium files are balanced across 6 shards (eliminating legacy 39 vs 1 skew)
+    // 3) All Chromium test files are balanced across 6 shards (eliminating legacy 39 vs 1 skew)
     const chromiumLoads = (CHROMIUM_SHARDS as readonly string[]).map((s) => plan.loads[s]);
     const fileCounts = chromiumLoads.map((l) => l.fileCount);
+    const totalBrowserFiles = fileCounts.reduce((sum, count) => sum + count, 0);
     const totalLoads = chromiumLoads.map((l) => l.totalLoadSec);
-    expect(Math.max(...fileCounts)).toBeLessThanOrEqual(15);
+    expect(Math.max(...fileCounts)).toBeLessThanOrEqual(Math.ceil(totalBrowserFiles / 6) + 2);
+    expect(Math.max(...fileCounts) - Math.min(...fileCounts)).toBeLessThanOrEqual(3);
     expect(Math.min(...fileCounts)).toBeGreaterThanOrEqual(8);
     expect(Math.max(...totalLoads) - Math.min(...totalLoads)).toBeLessThanOrEqual(6);
 
