@@ -527,14 +527,14 @@ describe('Step C4 E2E (Chromium): Coverage Runtime, Scaled Iframe, Dark Scheme, 
         });
         expect(cdpRes.results).toHaveLength(2);
         expect(cdpRes.results.map((v) => v.analysis.coverage?.geometry.truncated)).toEqual([false, true]);
-        expect(cdpRes.results.map((v) => v.provenance?.complete)).toEqual([false, false]);
+        expect(cdpRes.results.map((v) => v.provenance?.complete)).toEqual([true, false]);
         expect(cdpRes.results.map((v) => v.provenance?.ordinal)).toEqual([1, 2]);
         expect(cdpRes.results.map((v) => v.provenance?.planned)).toEqual([2, 2]);
 
         const persisted = JSON.parse(readFileSync(cdpRes.reportJsonPath!, 'utf8')) as Array<{
           provenance?: { complete?: boolean; ordinal?: number; planned?: number };
         }>;
-        expect(persisted.map((v) => v.provenance?.complete)).toEqual([false, false]);
+        expect(persisted.map((v) => v.provenance?.complete)).toEqual([true, false]);
         expect(persisted.map((v) => v.provenance?.ordinal)).toEqual([1, 2]);
         expect(persisted.map((v) => v.provenance?.planned)).toEqual([2, 2]);
       }

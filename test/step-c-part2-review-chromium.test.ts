@@ -415,9 +415,10 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
         (f) => f.rule === 'low-contrast-text' && f.subject.selector === '#pay',
       ),
     ).toBe(true);
-    // Non-sensitive route query is preserved in provenance.key.requested while top-level url stays redacted;
+    // Non-sensitive route query is preserved consistently in both top-level url and provenance.key;
     // urlFingerprint still distinguishes different queries.
-    expect(beforeBadDesktop.results[0].url).not.toContain('?bad');
+    expect(beforeBadDesktop.results[0].url).toBe(beforeBadDesktop.results[0].provenance?.key.effective);
+    expect(beforeBadDesktop.results[0].url).toContain('/pay?bad');
     expect(beforeBadDesktop.results[0].provenance?.key.requested).toContain('/pay?bad');
     expect(beforeBadDesktop.results[0].provenance?.urlFingerprint).toMatch(/^[0-9a-f]{64}$/);
 
@@ -670,18 +671,20 @@ describe('Step C-Part2 Blind Review Regressions (Real Chromium)', () => {
     }
   }, 45_000);
 
-  it('[R2 #6] keeps redacted same-pathname different-query URLs (/q?x=1 vs /q?x=2) distinct during self-diff with zero ambiguous findings', async () => {
+  it('[R2 #6] keeps same-pathname different-query URLs (/q?x=1 vs /q?x=2) distinct during self-diff while stripping sensitive query params', async () => {
     const res = await scanUrls({
-      urls: [`${urlA}/q?x=1`, `${urlA}/q?x=2`],
+      urls: [`${urlA}/q?x=1&token=secret_tok_999`, `${urlA}/q?x=2&access_key=AK_SECRET_888`],
       viewports: [VIEWPORT_PRESETS['13inch']],
       coverageMode: 'enhanced',
       extendedChecks: true,
       captureScreenshots: 'never',
     });
     expect(res.results.length).toBe(2);
-    // Both URLs redacted to /q (zero query leak) yet carry distinct urlFingerprints
-    expect(res.results[0].url).toBe(`${urlA}/q`);
-    expect(res.results[1].url).toBe(`${urlA}/q`);
+    // Safe business route query is preserved in view.url while sensitive credentials are 100% stripped.
+    expect(res.results[0].url).toBe(`${urlA}/q?x=1`);
+    expect(res.results[1].url).toBe(`${urlA}/q?x=2`);
+    expect(res.results[0].url).not.toContain('secret');
+    expect(res.results[1].url).not.toContain('AK_SECRET');
     expect(res.results[0].provenance?.urlFingerprint).not.toBe(
       res.results[1].provenance?.urlFingerprint,
     );

@@ -372,7 +372,8 @@ describe('Step C-Part2 Round-3 Blind Review Regressions (Real Chromium)', () => 
   it('[PR2 Astra #1a/#1b/#1c/#3] propagates truncation & scroll-snap early fold stop into plan complete=false, attaches provenance to HTTP-503 views, and defaults captureScreenshots to on-finding', async () => {
     const root = mkdtempSync(join(tmpdir(), 'caliper-pr2-astra-'));
     try {
-      // (1a) geometry.truncated=true (maxAtoms=4 on 50 buttons) MUST propagate complete=false across ALL views in the plan
+      // (1a) geometry.truncated=true (maxAtoms=4 on 50 buttons) MUST keep truncated target group complete=false
+      // while isolating independent healthy URLs (target-group provenance isolation)
       const truncRes = await scanUrls({
         urls: [`${baseUrl}/fifty-buttons`, `${baseUrl}/clean-prose`],
         viewports: [VIEWPORT_PRESETS['13inch']],
@@ -381,9 +382,10 @@ describe('Step C-Part2 Round-3 Blind Review Regressions (Real Chromium)', () => 
       });
       expect(truncRes.results).toHaveLength(2);
       expect(truncRes.results[0].analysis.coverage?.geometry.truncated).toBe(true);
-      expect(truncRes.results.map((v) => v.provenance?.complete)).toEqual([false, false]);
+      expect(truncRes.results.map((v) => v.provenance?.complete)).toEqual([false, true]);
 
-      // (1b) scroll-snap-type:y mandatory aborting fold 2 (3/4 views captured) MUST set complete=false across the plan
+      // (1b) scroll-snap-type:y mandatory aborting fold 2 MUST set complete=false on the aborted target group
+      // while independent healthy 2-fold URL stays complete=true
       const snapRes = await scanUrls({
         urls: [`${baseUrl}/snap-tall`, `${baseUrl}/normal-tall`],
         viewports: [VIEWPORT_PRESETS['13inch']],
@@ -391,9 +393,10 @@ describe('Step C-Part2 Round-3 Blind Review Regressions (Real Chromium)', () => 
         captureScreenshots: 'never',
       });
       expect(snapRes.results).toHaveLength(3);
-      expect(snapRes.results.every((v) => v.provenance?.complete === false)).toBe(true);
+      expect(snapRes.results.map((v) => v.provenance?.complete)).toEqual([false, true, true]);
 
       // (1c) Failed HTTP-503 view MUST carry consistent ViewProvenance (complete:false, ordinal, planned, detectorVersion:UI_CALIPER_VERSION)
+      // while the independent healthy URL retains complete:true
       const errRes = await scanUrls({
         urls: [`${baseUrl}/clean-prose`, `${baseUrl}/fail-503`],
         viewports: [VIEWPORT_PRESETS['13inch']],
@@ -406,7 +409,7 @@ describe('Step C-Part2 Round-3 Blind Review Regressions (Real Chromium)', () => 
         detectorVersion: UI_CALIPER_VERSION,
         ordinal: 1,
         planned: 2,
-        complete: false,
+        complete: true,
       });
       expect(errRes.results[1].provenance).toMatchObject({
         reportSchemaVersion: 2,

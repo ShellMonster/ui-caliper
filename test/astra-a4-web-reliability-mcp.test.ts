@@ -11,6 +11,8 @@ import { PassThrough, Writable } from 'node:stream';
 import { once } from 'node:events';
 import { summarizeReportCoverage } from '../src/report/coverage/report.js';
 import { summarizeViewCoverage } from '../src/report/coverage/view.js';
+import { computeUrlFingerprint } from '../src/adapters/web/scan/measure.js';
+import { sanitizeUrlForDisplay } from '../src/core/url-sanitize.js';
 import { sanitizeArtifactSlug } from '../src/runtime/node-pipeline.js';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { scanUrls, VIEWPORT_PRESETS } from '../src/adapters/web/browser.js';
@@ -411,13 +413,16 @@ it.runIf(process.platform !== 'win32').each(['SIGTERM', 'SIGINT'] as const)(
   }, 15000);
 
 it.runIf(process.platform !== 'win32')('refuses an overview FIFO without waiting for a reader or losing geometry', async () => {
-  const url = origin + '/ok';
+  const url = origin + '/ok?id=42&token=secret_fifo_tok';
   const outDir = join(dir, 'fifo');
   const shots = join(outDir, 'screenshots');
   await mkdir(shots, { recursive: true });
   const scanId = randomUUID();
   vi.mocked(randomUUID).mockReturnValueOnce(scanId);
-  const fifo = join(shots, `13inch_1_${sanitizeArtifactSlug(url)}_${scanId}.png`);
+  const slugUrl = `${sanitizeArtifactSlug(sanitizeUrlForDisplay(url))}_${computeUrlFingerprint(url, url).slice(0, 8)}`;
+  expect(slugUrl).not.toContain('42');
+  expect(slugUrl).not.toContain('secret');
+  const fifo = join(shots, `13inch_1_${slugUrl}_${scanId}.png`);
   await promisify(execFile)('mkfifo', [fifo]);
   const { results: [view] } = await scanUrls({ ...light, urls: [url], outDir, timeoutMs: 2500, captureScreenshots: 'always' });
   expect(view.analysis.metrics.totalAtoms).toBe(1);

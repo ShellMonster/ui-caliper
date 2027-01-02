@@ -264,9 +264,14 @@ describe('rendered navigation groups in Chromium', () => {
       await page.setContent(style + `<nav style="gap:14px">${list}${list}</nav>`);
       const { atoms } = await page.evaluate(extractVisualAtomsInBrowser, {});
       expect(atoms).toHaveLength(4);
-      expect(atoms[0].selector).toBe(atoms[2].selector);
+      // Depth-8 buildSelector disambiguates sibling <article> branches, while navGroupId still
+      // separates groups even when downstream receives identical selector strings.
+      expect(atoms[0].selector).not.toBe(atoms[2].selector);
       expect(atoms[0].navGroupId).not.toBe(atoms[2].navGroupId);
       expect(analyzeRow(atoms)).toEqual({ gridCandidates: 2, gaps: [] });
+      const duplicatedSelectorAtoms = atoms.map((a, i) => ({ ...a, selector: atoms[i % 2].selector }));
+      expect(duplicatedSelectorAtoms[0].selector).toBe(duplicatedSelectorAtoms[2].selector);
+      expect(analyzeRow(duplicatedSelectorAtoms)).toEqual({ gridCandidates: 2, gaps: [] });
 
       await page.setContent(style + `<nav><ul><li><button>X</button></li><li style="width:14px">|</li>${pair}</ul></nav>`);
       const narrow = await page.evaluate(extractVisualAtomsInBrowser, {});

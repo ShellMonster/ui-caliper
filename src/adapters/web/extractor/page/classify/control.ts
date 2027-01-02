@@ -347,6 +347,7 @@ export function classifyAndRecordElement(state: ClassifyState, el: HTMLElement):
     hasPerceptibleControlSurface(visualEl, ctrlStyle, ctx.getStyle, {
       ignoreBackgroundImage: Boolean(backgroundIcon),
       requireTopAndBottomBorders: !isButton,
+      getRect: ctx.getRect,
     });
 
   const isNativeOverlayControl =

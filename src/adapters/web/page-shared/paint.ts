@@ -159,6 +159,104 @@ function hasPerceptibleBgImage(bgImg: string | null | undefined): boolean {
   return true;
 }
 
+function resolveCoveringOpaqueBackdrop(
+  el: Element,
+  elStyle: CSSStyleDeclaration,
+  getStyle: (node: Element) => CSSStyleDeclaration,
+  getRect?: (node: Element) => DOMRect,
+): [number, number, number] | null {
+  const readRect = (node: Element): DOMRect | null => {
+    if (getRect) return getRect(node);
+    return typeof node.getBoundingClientRect === 'function' ? node.getBoundingClientRect() : null;
+  };
+  const box = readRect(el);
+  const checkGeom = box !== null && (box.width > 0 || box.height > 0);
+  const elTlR = Number.parseFloat(elStyle.borderTopLeftRadius) || 0;
+  const elTrR = Number.parseFloat(elStyle.borderTopRightRadius) || 0;
+  const elBlR = Number.parseFloat(elStyle.borderBottomLeftRadius) || 0;
+  const elBrR = Number.parseFloat(elStyle.borderBottomRightRadius) || 0;
+  const doc = el.ownerDocument ?? document;
+  let cur = getComposedParent(el);
+  let hops = 0;
+  while (cur && cur !== doc.documentElement && hops < 24) {
+    hops++;
+    const cs = getStyle(cur);
+    if (cs.display === 'contents' || cs.visibility !== 'visible') {
+      cur = getComposedParent(cur);
+      continue;
+    }
+    if (cs.backgroundImage !== 'none' && hasPerceptibleBgImage(cs.backgroundImage)) {
+      return null;
+    }
+    const rgba = parseCssRgba(cs.backgroundColor);
+    if (!rgba || rgba[3] < 0.85) {
+      cur = getComposedParent(cur);
+      continue;
+    }
+    if (cur !== doc.body) {
+      const validClip =
+        cs.backgroundClip === 'border-box' ||
+        cs.backgroundClip === 'padding-box' ||
+        cs.backgroundClip === 'content-box';
+      if (
+        !validClip ||
+        cs.clip !== 'auto' ||
+        cs.clipPath !== 'none' ||
+        cs.maskImage !== 'none' ||
+        cs.transform !== 'none' ||
+        cs.rotate !== 'none' ||
+        cs.scale !== 'none' ||
+        cs.display === 'inline'
+      ) {
+        cur = getComposedParent(cur);
+        continue;
+      }
+      if (checkGeom && box) {
+        const r = readRect(cur);
+        if (r) {
+          const inset = (side: 'Left' | 'Right' | 'Top' | 'Bottom') =>
+            (Number.parseFloat(cs[`border${side}Width`]) || 0) +
+            (cs.backgroundClip === 'content-box'
+              ? Number.parseFloat(cs[`padding${side}`]) || 0
+              : 0);
+          const innerL = r.left + inset('Left');
+          const innerR = r.right - inset('Right');
+          const innerT = r.top + inset('Top');
+          const innerB = r.bottom - inset('Bottom');
+          if (
+            innerL > box.left + 0.5 ||
+            innerR < box.right - 0.5 ||
+            innerT > box.top + 0.5 ||
+            innerB < box.bottom - 0.5
+          ) {
+            cur = getComposedParent(cur);
+            continue;
+          }
+          if (cs.borderRadius && cs.borderRadius !== '0px') {
+            const tlR = Number.parseFloat(cs.borderTopLeftRadius) || 0;
+            const trR = Number.parseFloat(cs.borderTopRightRadius) || 0;
+            const blR = Number.parseFloat(cs.borderBottomLeftRadius) || 0;
+            const brR = Number.parseFloat(cs.borderBottomRightRadius) || 0;
+            if (
+              (tlR > elTlR && box.left < innerL + tlR && box.top < innerT + tlR) ||
+              (trR > elTrR && box.right > innerR - trR && box.top < innerT + trR) ||
+              (blR > elBlR && box.left < innerL + blR && box.bottom > innerB - blR) ||
+              (brR > elBrR && box.right > innerR - brR && box.bottom > innerB - brR)
+            ) {
+              cur = getComposedParent(cur);
+              continue;
+            }
+          }
+        }
+      }
+    }
+    return [rgba[0], rgba[1], rgba[2]];
+  }
+  const docRgba = parseCssRgba(getStyle(doc.documentElement).backgroundColor);
+  if (docRgba && docRgba[3] >= 0.85) return [docRgba[0], docRgba[1], docRgba[2]];
+  return [255, 255, 255];
+}
+
 export function hasPerceptibleControlSurface(
   el: Element,
   style: CSSStyleDeclaration,
@@ -166,6 +264,7 @@ export function hasPerceptibleControlSurface(
   options?: {
     readonly ignoreBackgroundImage?: boolean;
     readonly requireTopAndBottomBorders?: boolean;
+    readonly getRect?: (node: Element) => DOMRect;
   },
 ): boolean {
   const hasTop = hasPaintedBorderSide(
@@ -193,16 +292,21 @@ export function hasPerceptibleControlSurface(
   if (hasOpaqueBoxShadow(style.boxShadow)) return true;
   if (!options?.ignoreBackgroundImage && hasPerceptibleBgImage(style.backgroundImage)) return true;
   const bg = parseCssRgba(style.backgroundColor);
-  if (bg && bg[3] >= 0.05) {
-    const parent = getComposedParent(el);
-    const parentBg = resolveEffectiveOpaqueBg(parent, getStyle);
-    const a = bg[3];
-    const comp: [number, number, number] = [
-      Math.round(bg[0] * a + parentBg[0] * (1 - a)),
-      Math.round(bg[1] * a + parentBg[1] * (1 - a)),
-      Math.round(bg[2] * a + parentBg[2] * (1 - a)),
-    ];
-    if (rgbColorDist(comp, parentBg) >= 8) return true;
+  if (bg) {
+    if (bg[3] >= 0.05) {
+      const parentBg = resolveCoveringOpaqueBackdrop(el, style, getStyle, options?.getRect);
+      if (!parentBg) return true;
+      const a = bg[3];
+      const comp: [number, number, number] = [
+        Math.round(bg[0] * a + parentBg[0] * (1 - a)),
+        Math.round(bg[1] * a + parentBg[1] * (1 - a)),
+        Math.round(bg[2] * a + parentBg[2] * (1 - a)),
+      ];
+      if (rgbColorDist(comp, parentBg) >= 8) return true;
+    }
+  } else if (style.backgroundColor && parseCssColorAlpha(style.backgroundColor) >= 0.05) {
+    // Non-sRGB CSS Color 4 backgrounds (oklab/oklch/lab/lch/color(...)) with perceptible alpha.
+    return true;
   }
   return false;
 }

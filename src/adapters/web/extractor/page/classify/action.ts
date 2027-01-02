@@ -43,6 +43,7 @@ export function looksLikeVisualPill(
     !hasPerceptibleControlSurface(el, style, ctx.getStyle, {
       ignoreBackgroundImage: true,
       requireTopAndBottomBorders: true,
+      getRect: ctx.getRect,
     })
   ) {
     return false;
@@ -122,7 +123,9 @@ export function tryClassifyWrappedOrPill(
       subKind: 'pill',
       controlTag: 'link',
       isWrappedActionLink: true,
-      hasDistinctSurface: hasPerceptibleControlSurface(el, style, ctx.getStyle),
+      hasDistinctSurface: hasPerceptibleControlSurface(el, style, ctx.getStyle, {
+        getRect: ctx.getRect,
+      }),
       rect: toBoxRect(rect),
     });
     return true;
@@ -154,6 +157,7 @@ export function tryClassifyWrappedOrPill(
       isPillCandidate: true,
       hasDistinctSurface: hasPerceptibleControlSurface(el, style, ctx.getStyle, {
         requireTopAndBottomBorders: true,
+        getRect: ctx.getRect,
       }),
       borderRadiusPx: pillRadius || undefined,
       controlTag: 'pill',
