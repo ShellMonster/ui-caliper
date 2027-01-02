@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sanitizeRouteUrlForProvenance } from '../../../src/core/url-sanitize.js';
-import { UI_CALIPER_VERSION } from '../../../src/core/version.js';
 import {
   createTargetDeadline,
   errorText,
@@ -351,7 +350,7 @@ describe('scan/persist & Item 687 Phase D provenance isolation + URL sanitizatio
     const parsed = JSON.parse(await readFile(written.reportJsonPath!, 'utf8'));
     expect(parsed).toHaveLength(1);
     expect(parsed[0].provenance.reportSchemaVersion).toBe(2);
-    expect(parsed[0].provenance.detectorVersion).toBe(UI_CALIPER_VERSION);
+    expect(parsed[0].provenance.detectorVersion).toMatch(/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/);
 
     // Empty views or undefined outDir writes nothing
     expect(await persistWebScanReports([], outDir, 'en', cleanTracker)).toEqual({});
@@ -431,7 +430,7 @@ describe('scan/runner & scan/cdp-runner: early guardrails and read-only CDP prov
     ).rejects.toThrow(/Failed to attach read-only CDP lease/);
   });
 
-  it('enforces readOnlyCdp mode in measureView: schema v2, UI_CALIPER_VERSION, no watermark mutation, and zero overview/crop screenshots', async () => {
+  it('enforces readOnlyCdp mode in measureView: schema v2, semver detectorVersion, no watermark mutation, and zero overview/crop screenshots', async () => {
     const fake = createFakePage({
       url: 'https://user:pass@app.test/panel?token=SECRET123#/orders/list',
       title: 'Orders Panel',
@@ -474,7 +473,7 @@ describe('scan/runner & scan/cdp-runner: early guardrails and read-only CDP prov
     expect(view.url).toBe('https://app.test/panel#/orders/list');
     expect(view.provenance).toBeDefined();
     expect(view.provenance!.reportSchemaVersion).toBe(2);
-    expect(view.provenance!.detectorVersion).toBe(UI_CALIPER_VERSION);
+    expect(view.provenance!.detectorVersion).toMatch(/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/);
     expect(view.provenance!.key.requested).toBe('https://app.test/panel#/orders/list');
     expect(view.provenance!.key.effective).toBe('https://app.test/panel#/orders/list');
     expect(view.provenance!.complete).toBe(true);

@@ -196,7 +196,47 @@ async function openRawWsClient(wsUrl: string): Promise<{
 }
 
 describe('coverage/cdp-proxy: strict read-only allowlist, parameter hardening, and HTTP upstream guards', () => {
-  it('excludes all mutating CDP methods from ALLOWED_READONLY_CDP_METHODS and forwards ONLY hardened read-only commands', async () => {
+  it('matches the exact independent read-only CDP allowlist contract and forwards ONLY hardened read-only commands', async () => {
+    const expectedAllowedMethods = [
+      'Accessibility.enable',
+      'Accessibility.getFullAXTree',
+      'Browser.getVersion',
+      'Browser.getWindowForTarget',
+      'CSS.enable',
+      'CSS.getComputedStyleForNode',
+      'CSS.getMatchedStylesForNode',
+      'DOM.describeNode',
+      'DOM.enable',
+      'DOM.getBoxModel',
+      'DOM.getDocument',
+      'DOM.getOuterHTML',
+      'DOM.querySelector',
+      'DOM.querySelectorAll',
+      'Inspector.enable',
+      'Log.enable',
+      'Network.enable',
+      'Page.addScriptToEvaluateOnNewDocument',
+      'Page.captureScreenshot',
+      'Page.createIsolatedWorld',
+      'Page.enable',
+      'Page.getFrameTree',
+      'Page.getLayoutMetrics',
+      'Page.getNavigationHistory',
+      'Page.setLifecycleEventsEnabled',
+      'Runtime.callFunctionOn',
+      'Runtime.enable',
+      'Runtime.evaluate',
+      'Runtime.getProperties',
+      'Runtime.releaseObject',
+      'Runtime.runIfWaitingForDebugger',
+      'Target.attachToTarget',
+      'Target.detachFromTarget',
+      'Target.getTargetInfo',
+      'Target.getTargets',
+      'Target.setAutoAttach',
+    ];
+    expect([...ALLOWED_READONLY_CDP_METHODS].sort()).toEqual(expectedAllowedMethods);
+
     const forbiddenMethods = [
       'Browser.close',
       'Browser.setDownloadBehavior',
@@ -210,7 +250,7 @@ describe('coverage/cdp-proxy: strict read-only allowlist, parameter hardening, a
       'Input.dispatchMouseEvent',
     ];
     for (const m of forbiddenMethods) {
-      expect(ALLOWED_READONLY_CDP_METHODS.has(m), m).toBe(false);
+      expect(expectedAllowedMethods.includes(m), m).toBe(false);
     }
 
     const upstream = await startMockUpstreamCdp();

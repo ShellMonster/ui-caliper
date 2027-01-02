@@ -6,7 +6,6 @@ import {
   computeSessionPartitionFingerprint,
   loadProtectedStorageState,
   matchesCdpTargetUrl,
-  MAX_STORAGE_STATE_BYTES,
   redactEndpointUrl,
   summarizeLocalStorageInitDigests,
   summarizeStorageStateKeys,
@@ -144,7 +143,7 @@ describe('coverage/session: one-way secret hashing, bounded storageState loading
     await expect(loadProtectedStorageState(missingKeys)).rejects.toThrow(TypeError);
 
     const oversized = join(dir, 'huge.json');
-    await writeFile(oversized, Buffer.alloc(MAX_STORAGE_STATE_BYTES + 16, 0x20));
+    await writeFile(oversized, Buffer.alloc(2 * 1024 * 1024 + 16, 0x20));
     await expect(loadProtectedStorageState(oversized)).rejects.toThrow(RangeError);
   });
 

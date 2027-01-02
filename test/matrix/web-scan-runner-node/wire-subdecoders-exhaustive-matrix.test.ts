@@ -1,12 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import {
-  decodeCoverage,
-  MAX_SCOPE_DEPTH,
-} from '../../../src/adapters/web/extractor/wire/coverage/decode.js';
-import {
-  decodeDynamic,
-  MAX_MEDIA_SHEETS,
-} from '../../../src/adapters/web/extractor/wire/dynamic/decode.js';
+import { decodeCoverage } from '../../../src/adapters/web/extractor/wire/coverage/decode.js';
+import { decodeDynamic } from '../../../src/adapters/web/extractor/wire/dynamic/decode.js';
 import { decodeStandards } from '../../../src/adapters/web/extractor/wire/standards/decode.js';
 import { makeBox } from './_helpers.js';
 
@@ -240,10 +234,10 @@ describe('wire/coverage/decode: all 5 witness kinds, scope referential integrity
         err: TypeError,
       },
       {
-        name: 'scope chain exceeds MAX_SCOPE_DEPTH',
+        name: 'scope chain exceeds 8-level scope depth limit',
         build: () => ({
           ...valid,
-          scopes: Array.from({ length: MAX_SCOPE_DEPTH + 2 }, (_, idx) => ({
+          scopes: Array.from({ length: 10 }, (_, idx) => ({
             ...valid.scopes[0],
             id: idx === 0 ? 's0' : `s${idx}`,
             ...(idx > 0 ? { parent: idx === 1 ? 's0' : `s${idx - 1}` } : {}),
@@ -424,11 +418,11 @@ describe('wire/dynamic/decode: 3-color DFS ancestor cycle detection, landmarks, 
         err: TypeError,
       },
       {
-        name: 'sheetsScanned + skippedCrossOriginSheets > MAX_MEDIA_SHEETS',
+        name: 'sheetsScanned + skippedCrossOriginSheets > 32',
         payload: {
           mediaQueries: {
             ...valid.mediaQueries,
-            sheetsScanned: MAX_MEDIA_SHEETS,
+            sheetsScanned: 32,
             skippedCrossOriginSheets: 1,
           },
         },

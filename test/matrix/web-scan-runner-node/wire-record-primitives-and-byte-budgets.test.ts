@@ -117,11 +117,14 @@ describe('wire/record: prototype-safe primitives, closed records, dense arrays, 
     symObj[Symbol('x')] = true;
     expect(() => recCheck(symObj, 'r')).toThrow(/Unexpected symbol property/);
 
-    // assertClosedPlainObject blocks __proto__/constructor/prototype keys even on null-proto objects
-    expect(FORBIDDEN_WIRE_KEYS.has('__proto__')).toBe(true);
-    const protoKeyObj = Object.create(null) as Record<string, unknown>;
-    protoKeyObj['__proto__'] = {};
-    expect(() => assertClosedPlainObject(protoKeyObj, 'p', ['a', '__proto__'])).toThrow(TypeError);
+    // Verify FORBIDDEN_WIRE_KEYS (SUT) equals the exact independent forbidden-key contract and blocks all 3 keys on null-proto objects
+    const expectedForbiddenKeys = ['__proto__', 'constructor', 'prototype'];
+    expect([...FORBIDDEN_WIRE_KEYS].sort()).toEqual(expectedForbiddenKeys);
+    for (const key of expectedForbiddenKeys) {
+      const protoKeyObj = Object.create(null) as Record<string, unknown>;
+      protoKeyObj[key] = {};
+      expect(() => assertClosedPlainObject(protoKeyObj, 'p', ['a', key])).toThrow(TypeError);
+    }
 
     expect(assertDensePlainArray([1, 2], 'arr', 4)).toEqual([1, 2]);
     expect(() => assertDensePlainArray([1, 2, 3], 'arr', 2)).toThrow(TypeError);

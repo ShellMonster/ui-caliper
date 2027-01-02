@@ -1,15 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   groupPlannedObservations,
-  MAX_OBSERVATIONS_PER_TARGET,
   planCoverage,
   resolveMobileEmulationForPreset,
 } from '../../../src/adapters/web/coverage/plan.js';
-import {
-  FOLD_OVERLAP_PX,
-  MIN_NET_VIEWPORT_STEP_PX,
-  traversePageFolds,
-} from '../../../src/adapters/web/coverage/folds.js';
+import { traversePageFolds } from '../../../src/adapters/web/coverage/folds.js';
 import {
   applyAnimationShield,
   restoreAnimationShield,
@@ -101,13 +96,9 @@ describe('coverage/plan: deterministic ordering, mobile emulation policy, and ob
     expect(() => planCoverage({ urls: [] })).toThrow(RangeError);
     expect(() => planCoverage({ urls: ['https://a.test'], folds: 2, fullPage: true })).toThrow(RangeError);
     expect(() => planCoverage({ urls: ['https://a.test'], maxObservations: 0 })).toThrow(RangeError);
-    expect(() =>
-      planCoverage({ urls: ['https://a.test'], maxObservations: MAX_OBSERVATIONS_PER_TARGET + 1 }),
-    ).toThrow(RangeError);
+    expect(() => planCoverage({ urls: ['https://a.test'], maxObservations: 33 })).toThrow(RangeError);
     expect(() => planCoverage({ urls: ['https://a.test'], maxLayersPerPage: 0 })).toThrow(RangeError);
-    expect(() =>
-      planCoverage({ urls: ['https://a.test'], maxLayersPerPage: MAX_OBSERVATIONS_PER_TARGET + 1 }),
-    ).toThrow(RangeError);
+    expect(() => planCoverage({ urls: ['https://a.test'], maxLayersPerPage: 33 })).toThrow(RangeError);
     expect(() =>
       planCoverage({ urls: ['https://a.test'], mobileEmulation: 'true' as unknown as boolean }),
     ).toThrow(TypeError);
@@ -298,7 +289,7 @@ describe('coverage/folds: sticky chrome deduction, all stop reasons, and zero-sc
     expect(multi.scrolled).toBe(true);
     expect(multi.steps[0].stickyTopInset).toBe(60);
     expect(multi.steps[0].stickyBottomInset).toBe(40);
-    expect(multi.steps[0].netStepPx).toBe(800 - 100 - FOLD_OVERLAP_PX);
+    expect(multi.steps[0].netStepPx).toBe(636);
     expect(multi.steps[1].scrollY).toBe(636);
     expect(multi.stopReason).toBe('reached-document-end');
     // Final scroll restored to initial 0
@@ -310,7 +301,8 @@ describe('coverage/folds: sticky chrome deduction, all stop reasons, and zero-sc
     expect(snap.steps).toHaveLength(1);
 
     const cramped = await runWithWindow(2400, 3, { stickyTopH: 350, stickyBottomH: 350 });
-    expect(cramped.steps[0].netStepPx).toBeLessThan(MIN_NET_VIEWPORT_STEP_PX);
+    expect(cramped.steps[0].netStepPx).toBe(36);
+    expect(cramped.steps[0].netStepPx).toBeLessThan(120);
     expect(cramped.stopReason).toBe('insufficient-net-viewport');
 
     const stuck = await runWithWindow(2400, 3, { ignoreScroll: true });

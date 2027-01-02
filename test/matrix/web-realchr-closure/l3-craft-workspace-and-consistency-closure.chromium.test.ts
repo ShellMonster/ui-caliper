@@ -42,6 +42,17 @@ describe('W4-2 RealChr Closure [4/4]: L3 peer-filter-label-inconsistency, kpi-or
       </form>
     </main>`;
 
+    const uniformLabeledHtml = `<main style="padding:28px;">
+      <form role="search" method="get" style="display:flex;align-items:center;gap:10px;padding:12px 16px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;">
+        <div style="display:flex;align-items:center;gap:6px;"><label for="l1" style="font-size:14px;">Order</label><input id="l1" type="search" style="width:120px;height:34px;padding:0 8px;border:1px solid #94a3b8;border-radius:4px;" /></div>
+        <div style="display:flex;align-items:center;gap:6px;"><label for="l2" style="font-size:14px;">Customer</label><input id="l2" type="text" style="width:120px;height:34px;padding:0 8px;border:1px solid #94a3b8;border-radius:4px;" /></div>
+        <div style="display:flex;align-items:center;gap:6px;"><label for="l3" style="font-size:14px;">Region</label><select id="l3" style="width:110px;height:34px;border:1px solid #94a3b8;border-radius:4px;"><option>Region</option></select></div>
+        <div style="display:flex;align-items:center;gap:6px;"><label for="l4" style="font-size:14px;">Status</label><select id="l4" style="width:110px;height:34px;border:1px solid #94a3b8;border-radius:4px;"><option>Active</option></select></div>
+        <button type="submit" style="height:34px;padding:0 14px;background:#1d4ed8;color:#fff;border:0;border-radius:6px;">Search</button>
+        <button type="reset" style="height:34px;padding:0 14px;background:#e2e8f0;color:#0f172a;border:0;border-radius:6px;">Reset</button>
+      </form>
+    </main>`;
+
     const uniformUnlabeledHtml = `<main style="padding:28px;">
       <form role="search" method="get" style="display:flex;align-items:center;gap:10px;padding:12px 16px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;">
         <input id="u1" type="search" placeholder="Order ID" style="width:140px;height:34px;padding:0 8px;border:1px solid #94a3b8;border-radius:4px;" />
@@ -71,6 +82,7 @@ describe('W4-2 RealChr Closure [4/4]: L3 peer-filter-label-inconsistency, kpi-or
       [
         { id: 'pf-off', html: mixedFilterHtml, analyzeOptions: { checkPillOptical: false, analyzerOptions: { advisories: 'off' } } },
         { id: 'pf-tp', html: mixedFilterHtml, analyzeOptions: { checkPillOptical: false, analyzerOptions: { advisories: 'craft', surface: 'app-workspace' } } },
+        { id: 'pf-all-labeled', html: uniformLabeledHtml, analyzeOptions: { checkPillOptical: false, analyzerOptions: { advisories: 'craft', surface: 'app-workspace' } } },
         { id: 'pf-uniform', html: uniformUnlabeledHtml, analyzeOptions: { checkPillOptical: false, analyzerOptions: { advisories: 'craft', surface: 'app-workspace' } } },
         { id: 'pf-knife3', html: knife3UnlabeledHtml, analyzeOptions: { checkPillOptical: false, analyzerOptions: { advisories: 'craft', surface: 'app-workspace' } } },
       ],
@@ -89,6 +101,11 @@ describe('W4-2 RealChr Closure [4/4]: L3 peer-filter-label-inconsistency, kpi-or
     expect(hit!.affectsScore).toBe(false);
     expect(hit!.affectsGate).toBe(false);
 
+    expect(
+      results
+        .get('pf-all-labeled')!
+        .analysis.advisories!.items.filter((i) => 'id' in i && i.id === 'peer-filter-label-inconsistency'),
+    ).toEqual([]);
     expect(
       results
         .get('pf-uniform')!

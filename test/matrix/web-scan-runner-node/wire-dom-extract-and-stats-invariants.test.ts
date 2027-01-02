@@ -1,14 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  decodeDomExtractResult,
-  MAX_WIRE_TOTAL_BYTES,
-} from '../../../src/adapters/web/extractor/wire/decode.js';
-import {
-  HARD_MAX_ATOMS,
-  HARD_MAX_DOM_NODES,
-  MAX_SUPPLEMENTAL_NODES,
-  MIN_DOM_NODES,
-} from '../../../src/adapters/web/extractor/wire/limits.js';
+import { decodeDomExtractResult } from '../../../src/adapters/web/extractor/wire/decode.js';
 import { validateSamplingStatsInvariants } from '../../../src/adapters/web/extractor/wire/stats.js';
 import { makeBox, makeDomExtractResult, makeVisualAtom } from './_helpers.js';
 
@@ -71,8 +62,8 @@ describe('wire/decode: decodeDomExtractResult optional channel fallback isolatio
     expect(() => decodeDomExtractResult({ ...base, frameId: '' })).toThrow(TypeError);
     expect(() => decodeDomExtractResult('not valid json {')).toThrow(TypeError);
 
-    // Oversized JSON string exceeds MAX_WIRE_TOTAL_BYTES
-    const oversized = `{"pad":"${'a'.repeat(MAX_WIRE_TOTAL_BYTES + 32)}"}`;
+    // Oversized JSON string exceeds 16 MiB wire total byte budget
+    const oversized = `{"pad":"${'a'.repeat(16 * 1024 * 1024 + 32)}"}`;
     expect(() => decodeDomExtractResult(oversized)).toThrow(RangeError);
 
     // Invalid webTargetBudget fields
@@ -194,34 +185,34 @@ describe('wire/stats: validateSamplingStatsInvariants exhaustive rejection matri
         err: TypeError,
       },
       {
-        name: 'candidatesSampled === HARD_MAX_ATOMS without stopReason=max-atoms',
+        name: 'candidatesSampled === 5000 without stopReason=max-atoms',
         stats: {
           ...validStats,
-          domNodesVisited: HARD_MAX_ATOMS + 100,
-          signalNodesIndexed: HARD_MAX_ATOMS,
-          candidatesSampled: HARD_MAX_ATOMS,
+          domNodesVisited: 5100,
+          signalNodesIndexed: 5000,
+          candidatesSampled: 5000,
         },
-        visited: HARD_MAX_ATOMS + 100,
+        visited: 5100,
         err: TypeError,
       },
       {
-        name: 'stopReason=max-dom-nodes below MIN_DOM_NODES',
+        name: 'stopReason=max-dom-nodes below 100-node floor',
         stats: {
           ...validStats,
-          domNodesVisited: MIN_DOM_NODES - 1,
+          domNodesVisited: 99,
           signalNodesIndexed: 10,
           prunedSubtrees: 0,
           clipScanned: 0,
           budgetReached: true,
           stopReason: 'max-dom-nodes' as never,
         },
-        visited: MIN_DOM_NODES - 1,
+        visited: 99,
         err: TypeError,
       },
       {
-        name: 'domNodesVisited === HARD_MAX_DOM_NODES with stopReason=complete',
-        stats: { ...validStats, domNodesVisited: HARD_MAX_DOM_NODES },
-        visited: HARD_MAX_DOM_NODES,
+        name: 'domNodesVisited === 100000 with stopReason=complete',
+        stats: { ...validStats, domNodesVisited: 100_000 },
+        visited: 100_000,
         err: TypeError,
       },
       {
@@ -238,13 +229,13 @@ describe('wire/stats: validateSamplingStatsInvariants exhaustive rejection matri
         err: TypeError,
       },
       {
-        name: 'supplementalBudgetReached=true without MAX_SUPPLEMENTAL_NODES',
+        name: 'supplementalBudgetReached=true below 512 supplemental node cap',
         stats: {
           ...validStats,
           budgetReached: true,
           stopReason: 'max-dom-nodes' as never,
           domNodesVisited: 500,
-          supplementalNodesVisited: MAX_SUPPLEMENTAL_NODES - 1,
+          supplementalNodesVisited: 511,
           supplementalBudgetReached: true,
         },
         visited: 500,

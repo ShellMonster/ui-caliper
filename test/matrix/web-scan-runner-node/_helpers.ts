@@ -5,7 +5,6 @@ import type { ViewportPreset } from '../../../src/core/types/base.js';
 import type { VisualAtom } from '../../../src/core/types/atom.js';
 import type { BoxRect } from '../../../src/core/types/bounds.js';
 import type { ScanView, ViewProvenance } from '../../../src/core/types/scan.js';
-import { UI_CALIPER_VERSION } from '../../../src/core/version.js';
 import type { DomExtractResult } from '../../../src/adapters/web/extractor/wire/types.js';
 import { createEmptyAnalysis } from '../../../src/adapters/web/scan/measure.js';
 import { newTimings } from '../../../src/adapters/web/scan/budget.js';
@@ -103,7 +102,7 @@ export function makeScanViewWithProvenance(params: {
   };
   const provenance: ViewProvenance = {
     reportSchemaVersion: 2,
-    detectorVersion: UI_CALIPER_VERSION,
+    detectorVersion: '0.10.1',
     configurationKey: '{"extendedChecks":false}',
     urlFingerprint: `fp:${params.url}`,
     sessionFingerprint: 'sess:test',

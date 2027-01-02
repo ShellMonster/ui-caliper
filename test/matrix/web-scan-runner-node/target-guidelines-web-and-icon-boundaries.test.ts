@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { GUIDELINE_CATALOG } from '../../../src/core/guideline-catalog.js';
 import {
   evaluateIconAccessibleNames,
   evaluateTargets,
@@ -9,10 +8,64 @@ import type { BoxRect } from '../../../src/core/types/bounds.js';
 import type { GuidelineItem } from '../../../src/core/types/l1/guideline.js';
 import { makeBox, makeVisualAtom } from './_helpers.js';
 
+type TargetRuleInput = Parameters<typeof evaluateTargets>[0];
+
 const VIEWPORT: BoxRect = makeBox(0, 0, 1280, 800);
-const WEB_RULE = GUIDELINE_CATALOG['web-target-size-minimum'];
-const ANDROID_RULE = GUIDELINE_CATALOG['android-touch-target-spacing'];
-const MACOS_RULE = GUIDELINE_CATALOG['macos-pointer-target-size'];
+
+// Independent literal rule contracts (24px / 8dp / 20pt) decoupled from production catalog
+const WEB_RULE = {
+  id: 'web-target-size-minimum',
+  level: 'info',
+  basis: 'platform-recommendation',
+  autoFix: false,
+  affectsScore: false,
+  affectsGate: false,
+  action: 'review',
+  platform: 'web',
+  profile: 'web-wcag',
+  unit: 'px',
+  reference: 'target',
+  referenceValue: 24,
+  source: 'https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum',
+  message: { zh: 'web-24px-zh', en: 'web-24px-en' },
+  exceptions: { zh: 'web-exc-zh', en: 'web-exc-en' },
+} as unknown as TargetRuleInput;
+
+const ANDROID_RULE = {
+  id: 'android-touch-target-spacing',
+  level: 'info',
+  basis: 'platform-recommendation',
+  autoFix: false,
+  affectsScore: false,
+  affectsGate: false,
+  action: 'review',
+  platform: 'android',
+  profile: 'material3',
+  unit: 'dp',
+  reference: 'hitRect',
+  referenceValue: 8,
+  source: 'https://support.google.com/accessibility/android/answer/7101858',
+  message: { zh: 'android-8dp-zh', en: 'android-8dp-en' },
+  exceptions: { zh: 'android-exc-zh', en: 'android-exc-en' },
+} as unknown as TargetRuleInput;
+
+const MACOS_RULE = {
+  id: 'macos-pointer-target-size',
+  level: 'info',
+  basis: 'platform-recommendation',
+  autoFix: false,
+  affectsScore: false,
+  affectsGate: false,
+  action: 'review',
+  platform: 'macos',
+  profile: 'macos-hig',
+  unit: 'pt',
+  reference: 'target',
+  referenceValue: 20,
+  source: 'https://developer.apple.com/design/human-interface-guidelines/accessibility',
+  message: { zh: 'macos-20pt-zh', en: 'macos-20pt-en' },
+  exceptions: { zh: 'macos-exc-zh', en: 'macos-exc-en' },
+} as unknown as TargetRuleInput;
 
 function makeTargetAtom(
   id: string,

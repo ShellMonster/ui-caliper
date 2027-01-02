@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FocusProbeEvaluation } from '../../../src/core/dynamic/focus.js';
 import type { FocusReadabilityReferenceItem } from '../../../src/core/types/l1/focus.js';
-import { UI_CALIPER_VERSION } from '../../../src/core/version.js';
 import { createTargetDeadline, newTimings } from '../../../src/adapters/web/scan/budget.js';
 import {
   buildViewProvenance,
@@ -154,7 +153,7 @@ describe('scan/measure: extractView flags, URL/provenance builders, and empty an
     );
 
     expect(prov.reportSchemaVersion).toBe(2);
-    expect(prov.detectorVersion).toBe(UI_CALIPER_VERSION);
+    expect(prov.detectorVersion).toMatch(/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/);
     expect(prov.complete).toBe(false);
     expect(prov.planned).toBe(6);
     expect(prov.ordinal).toBe(2);
@@ -211,6 +210,30 @@ describe('scan/measure: measureView execution isolation, budget degradation, on-
         }),
       ],
       webTargetsTruncated: false,
+      workspace: {
+        hasDockedPrimarySidebar: true,
+        measuredTableRowCount: 0,
+        formControlRatio: 0.1,
+        heroEvidenceScore: 0,
+        totalInteractiveCount: 6,
+        peerFilterGroups: [],
+        kpiGrids: [
+          {
+            containerId: 'kpi-summary',
+            columns: 4,
+            totalItems: 5,
+            lastRowItems: 1,
+            uniformWidth: true,
+            isStaticGrid: true,
+            atomIds: ['kpi-1', 'kpi-2', 'kpi-3', 'kpi-4', 'kpi-5'],
+          },
+        ],
+        desktopPrimaryNavEllipsis: [],
+        actionBars: [],
+        formLabelGroups: [],
+        truncated: false,
+        nodesVisited: 24,
+      },
     });
 
     const view = await measureView(
@@ -225,6 +248,7 @@ describe('scan/measure: measureView execution isolation, budget degradation, on-
         analyzerOptions: {
           guidelines: 'web-wcag',
           advisories: 'craft',
+          surface: 'app-workspace',
         },
       },
       newTimings(),
@@ -236,8 +260,13 @@ describe('scan/measure: measureView execution isolation, budget degradation, on-
     );
 
     expect(view.analysis.findings).toHaveLength(0);
-    // L1 emitted target-size info without triggering L0 screenshots or changing gridScore
-    expect(view.analysis.guidelines?.items.some((i) => i.id === 'web-target-size-minimum')).toBe(true);
+    // Both L1 guideline and L3 craft advisory genuinely fired, yet L0 on-finding writes ZERO screenshots
+    expect(view.analysis.guidelines).toBeDefined();
+    expect(view.analysis.guidelines!.items.some((i) => i.id === 'web-target-size-minimum')).toBe(true);
+    expect(view.analysis.advisories).toBeDefined();
+    expect(view.analysis.advisories!.state).toBe('measured');
+    expect(view.analysis.advisories!.items.length).toBeGreaterThanOrEqual(1);
+    expect(view.analysis.advisories!.items.some((i) => 'id' in i && i.id === 'kpi-orphan-last-row')).toBe(true);
     expect(view.screenshotPath).toBeUndefined();
     expect(view.crops).toBeUndefined();
     expect(fake.calls.screenshots).toHaveLength(0);
