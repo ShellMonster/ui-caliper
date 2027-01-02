@@ -39,6 +39,8 @@ export function checkCrossCardPadding(
 
     const byTier = new Map<string, CardPaddingStat[]>();
     for (const s of cardPaddings) {
+      if (side === 'right' && s.raggedRight) continue;
+      if (side === 'left' && s.raggedLeft) continue;
       if (
         side === 'bottom' &&
         (s.stretchMatchedRow || s.stretchUnverified) &&

@@ -371,14 +371,35 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
               curVis.rect.left <= peerVis.rect.left
                 ? [cur, peer, curVis, peerVis]
                 : [peer, cur, peerVis, curVis];
+            const bothSurfacelessTextCandidate =
+              leftAtom.kind === 'control' &&
+              rightAtom.kind === 'control' &&
+              leftAtom.hasDistinctSurface === false &&
+              rightAtom.hasDistinctSurface === false &&
+              leftAtom.controlTag !== 'icon-button' &&
+              rightAtom.controlTag !== 'icon-button' &&
+              leftAtom.textLineRects !== undefined &&
+              leftAtom.textLineRects.length > 0 &&
+              rightAtom.textLineRects !== undefined &&
+              rightAtom.textLineRects.length > 0;
+            const leftLineRects =
+              leftAtom.kind === 'heading' || bothSurfacelessTextCandidate
+                ? session.getBoundedTextLineRects(leftAtom)
+                : [];
+            const rightLineRects =
+              rightAtom.kind === 'heading' || bothSurfacelessTextCandidate
+                ? session.getBoundedTextLineRects(rightAtom)
+                : [];
+            const useSurfacelessTextGap =
+              bothSurfacelessTextCandidate &&
+              leftLineRects.length > 0 &&
+              rightLineRects.length > 0;
             const resolveTightTextEdge = (
-              atom: VisualAtom,
+              lineRects: readonly BoxRect[],
               fallbackRect: BoxRect,
               peerRect: BoxRect,
               side: 'left' | 'right',
             ): number => {
-              if (atom.kind !== 'heading') return fallbackRect[side];
-              const lineRects = session.getBoundedTextLineRects(atom);
               if (lineRects.length === 0) return fallbackRect[side];
               const overlapping = lineRects.filter(
                 (ln) => Math.min(ln.bottom, peerRect.bottom) - Math.max(ln.top, peerRect.top) > 0,
@@ -399,21 +420,19 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
               }
               return Number.isFinite(minL) ? Math.max(fallbackRect.left, minL) : fallbackRect.left;
             };
-            const effLeftRight = resolveTightTextEdge(
-              leftAtom,
-              leftVis.rect,
-              rightVis.rect,
-              'right',
-            );
-            const effRightLeft = resolveTightTextEdge(
-              rightAtom,
-              rightVis.rect,
-              leftVis.rect,
-              'left',
-            );
+            const effLeftRight =
+              leftAtom.kind === 'heading' || useSurfacelessTextGap
+                ? resolveTightTextEdge(leftLineRects, leftVis.rect, rightVis.rect, 'right')
+                : leftVis.rect.right;
+            const effRightLeft =
+              rightAtom.kind === 'heading' || useSurfacelessTextGap
+                ? resolveTightTextEdge(rightLineRects, rightVis.rect, leftVis.rect, 'left')
+                : rightVis.rect.left;
             const gapX = round2(effRightLeft - effLeftRight);
             const minGapX = ox <= 0 ? -1.5 : 0;
-            if (gapX >= minGapX && gapX < 2) {
+            const maxCrowdedGapX = useSurfacelessTextGap ? 8 : 2;
+            const recommendedGapX = useSurfacelessTextGap ? 8 : 4;
+            if (gapX >= minGapX && gapX < maxCrowdedGapX) {
               const bandTop = Math.min(leftVis.rect.top, rightVis.rect.top);
               const bandBottom = Math.max(leftVis.rect.bottom, rightVis.rect.bottom);
               const evidenceSource = leftVis.source ?? rightVis.source;
@@ -426,14 +445,14 @@ export function checkControlCollisions(session: SpacingEvalSession): void {
                 gapX,
                 pickLang(
                   lang,
-                  `同行元素异常紧贴：${leftAtom.label} 与 ${rightAtom.label} 水平间距仅 ${gapX}${unit}（建议 >= 4${unit}）`,
-                  `Crowded controls in row: ${leftAtom.label} ↔ ${rightAtom.label} gap is only ${gapX}${unit} (recommended >= 4${unit})`,
+                  `同行元素异常紧贴：${leftAtom.label} 与 ${rightAtom.label} 水平间距仅 ${gapX}${unit}（建议 >= ${recommendedGapX}${unit}）`,
+                  `Crowded controls in row: ${leftAtom.label} ↔ ${rightAtom.label} gap is only ${gapX}${unit} (recommended >= ${recommendedGapX}${unit})`,
                 ),
                 {
                   kind: 'gap',
                   direction: 'horizontal',
                   measuredPx: gapX,
-                  expectedPx: 4,
+                  expectedPx: recommendedGapX,
                   highlightRect: makeBoxRect(
                     effLeftRight,
                     bandTop,

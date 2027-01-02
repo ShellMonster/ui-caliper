@@ -203,6 +203,8 @@ export interface CardPaddingStat {
   readonly bottomBand: BoxRect;
   readonly stretchMatchedRow: boolean;
   readonly stretchUnverified?: boolean;
+  readonly raggedRight?: boolean;
+  readonly raggedLeft?: boolean;
 }
 
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
