@@ -34,12 +34,15 @@ export {
   type OfflineSnapshotPayload,
   type MutationApplyResult,
 } from './counterfactual-injector.js';
+export { verifyPayloadRestoration } from './restoration-check.js';
 export { buildSnapshotsFromOfflinePayload } from './offline-loader.js';
 export {
   defaultExecuteOfflineSnapshot,
+  prepareFourStatePayloads,
   runFourStateSample,
   runFourStateCorpus,
   type OfflineExecutorFn,
+  type PreparedFourStatePayloads,
   type RunFourStateOptions,
 } from './four-state-runner.js';
 export {

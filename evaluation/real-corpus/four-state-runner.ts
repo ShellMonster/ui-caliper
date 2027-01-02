@@ -13,6 +13,7 @@ import {
   type OfflineSnapshotPayload,
 } from './counterfactual-injector.js';
 import { defaultExecuteOfflineSnapshot } from './offline-loader.js';
+import { verifyPayloadRestoration } from './restoration-check.js';
 import type {
   ExpectedFindingSpec,
   FourStateKind,
@@ -20,6 +21,7 @@ import type {
   GroundTruthManifestV2,
   LogicalRectSpec,
   MotherSampleManifest,
+  PreCheckResult,
   SingleStateEvaluation,
   ViewExecutionSnapshot,
 } from './types.js';
@@ -32,14 +34,34 @@ export type OfflineExecutorFn = (
   payload: OfflineSnapshotPayload,
 ) => Promise<readonly ViewExecutionSnapshot[]>;
 
+export interface PreparedFourStatePayloads {
+  readonly basePayload: OfflineSnapshotPayload;
+  readonly payloadN: OfflineSnapshotPayload;
+  readonly rectOverridesN: ReadonlyMap<string, LogicalRectSpec>;
+  readonly payloadB: OfflineSnapshotPayload;
+  readonly rectOverridesB: ReadonlyMap<string, LogicalRectSpec>;
+  readonly preCheckB: PreCheckResult;
+  readonly payloadAPrime: OfflineSnapshotPayload;
+  readonly restorationErrors: readonly string[];
+}
+
 export interface RunFourStateOptions {
   readonly fixtureRoot: string;
   /** Optional driver override (used by negative tamper self-checks). */
   readonly executeOverride?: OfflineExecutorFn;
+  /** Optional precomputed A/N/B/A' payloads to avoid redundant PNG codec work across tamper checks. */
+  readonly preparedPayloads?: PreparedFourStatePayloads;
+  /** Optional shared cache of prepared payloads keyed by sampleId (populated lazily by runFourStateSample). */
+  readonly preparedPayloadsCache?: Map<string, PreparedFourStatePayloads>;
   /** Optional payload override before state B pre-check (used by invalid-injection tests). */
   readonly stateBPayloadOverride?: (
     sample: MotherSampleManifest,
     payloadB: OfflineSnapshotPayload,
+  ) => OfflineSnapshotPayload;
+  /** Optional payload override on state A' (used by restoration-residue falsifiability tests). */
+  readonly stateAPrimePayloadOverride?: (
+    sample: MotherSampleManifest,
+    payloadAPrime: OfflineSnapshotPayload,
   ) => OfflineSnapshotPayload;
 }
 
@@ -245,20 +267,54 @@ function evaluateSingleState(params: {
   };
 }
 
+export function prepareFourStatePayloads(
+  sample: MotherSampleManifest,
+  fixtureRoot: string,
+): PreparedFourStatePayloads {
+  const basePayload: OfflineSnapshotPayload = {
+    format: sample.snapshotFormat,
+    text: readFileSync(resolve(fixtureRoot, sample.snapshotPath), 'utf8'),
+    screenshotPng: sample.screenshotPath
+      ? readFileSync(resolve(fixtureRoot, sample.screenshotPath))
+      : undefined,
+  };
+  const pertN = applyNegativePerturbation(basePayload, sample.negativePerturbation.ops, sample.scaleFactor);
+  const injB = applyCounterfactualInjection(basePayload, sample.counterfactualInjection.ops, sample.scaleFactor);
+  const preCheckB = runInjectionPreChecks(
+    injB.payload,
+    sample.counterfactualInjection.preChecks,
+    sample.scaleFactor,
+  );
+  const payloadAPrime = applyCounterfactualInverse(
+    injB.payload,
+    sample.counterfactualInjection.ops,
+    sample.scaleFactor,
+  );
+  const restorationErrors = verifyPayloadRestoration(basePayload, payloadAPrime);
+  return {
+    basePayload,
+    payloadN: pertN.payload,
+    rectOverridesN: pertN.rectOverrides,
+    payloadB: injB.payload,
+    rectOverridesB: injB.rectOverrides,
+    preCheckB,
+    payloadAPrime,
+    restorationErrors,
+  };
+}
+
 export async function runFourStateSample(
   sample: MotherSampleManifest,
   options: RunFourStateOptions,
 ): Promise<FourStateSampleResult> {
   const startAll = performance.now();
   const executor = options.executeOverride ?? defaultExecuteOfflineSnapshot;
-
-  const basePayload: OfflineSnapshotPayload = {
-    format: sample.snapshotFormat,
-    text: readFileSync(resolve(options.fixtureRoot, sample.snapshotPath), 'utf8'),
-    screenshotPng: sample.screenshotPath
-      ? readFileSync(resolve(options.fixtureRoot, sample.screenshotPath))
-      : undefined,
-  };
+  let prepared = options.preparedPayloads ?? options.preparedPayloadsCache?.get(sample.sampleId);
+  if (!prepared) {
+    prepared = prepareFourStatePayloads(sample, options.fixtureRoot);
+    options.preparedPayloadsCache?.set(sample.sampleId, prepared);
+  }
+  const { basePayload } = prepared;
 
   // State A: Original Baseline
   const tA = performance.now();
@@ -273,13 +329,12 @@ export async function runFourStateSample(
 
   // State N: Semantic-Preserving Negative Perturbation
   const tN = performance.now();
-  const pertN = applyNegativePerturbation(basePayload, sample.negativePerturbation.ops, sample.scaleFactor);
-  const viewsN = await executor(sample, 'N', pertN.payload);
+  const viewsN = await executor(sample, 'N', prepared.payloadN);
   const boundN = resolveSideTableBindings({
     bindings: sample.targetBindings,
     requiredCapturedTargets: sample.requiredCapturedTargets,
     views: viewsN,
-    rectOverrides: pertN.rectOverrides,
+    rectOverrides: prepared.rectOverridesN,
   });
   const eqErrorsN = compareFindingStates('A', viewsA, resA.boundMap, 'N', viewsN, boundN, 0.6);
   const resN = evaluateSingleState({
@@ -288,21 +343,18 @@ export async function runFourStateSample(
     expected: sample.baselineExpectedTP,
     views: viewsN,
     durationMs: performance.now() - tN,
-    rectOverrides: pertN.rectOverrides,
+    rectOverrides: prepared.rectOverridesN,
     equivalenceErrors: eqErrorsN,
   });
 
   // State B: Counterfactual Injection with Pre-Check BEFORE Engine Run
   const tB = performance.now();
-  const injB = applyCounterfactualInjection(basePayload, sample.counterfactualInjection.ops, sample.scaleFactor);
   const payloadB = options.stateBPayloadOverride
-    ? options.stateBPayloadOverride(sample, injB.payload)
-    : injB.payload;
-  const preCheckB = runInjectionPreChecks(
-    payloadB,
-    sample.counterfactualInjection.preChecks,
-    sample.scaleFactor,
-  );
+    ? options.stateBPayloadOverride(sample, prepared.payloadB)
+    : prepared.payloadB;
+  const preCheckB = options.stateBPayloadOverride
+    ? runInjectionPreChecks(payloadB, sample.counterfactualInjection.preChecks, sample.scaleFactor)
+    : prepared.preCheckB;
   const expectedB = buildExpectedStateB(sample);
   const viewsB = preCheckB.ok ? await executor(sample, 'B', payloadB) : [];
   const resB = evaluateSingleState({
@@ -311,25 +363,29 @@ export async function runFourStateSample(
     expected: expectedB,
     views: viewsB,
     durationMs: performance.now() - tB,
-    rectOverrides: injB.rectOverrides,
+    rectOverrides: prepared.rectOverridesB,
     preCheck: preCheckB,
     checkProtectedBenign: true,
   });
 
   // State A': Exact Inverse Restore from State B
   const tAp = performance.now();
-  const payloadAPrime = applyCounterfactualInverse(
-    injB.payload,
-    sample.counterfactualInjection.ops,
-    sample.scaleFactor,
-  );
+  const payloadAPrime = options.stateAPrimePayloadOverride
+    ? options.stateAPrimePayloadOverride(sample, prepared.payloadAPrime)
+    : prepared.payloadAPrime;
+  const restorationErrors = options.stateAPrimePayloadOverride
+    ? verifyPayloadRestoration(basePayload, payloadAPrime)
+    : prepared.restorationErrors;
   const viewsAPrime = await executor(sample, 'A_prime', payloadAPrime);
   const boundAp = resolveSideTableBindings({
     bindings: sample.targetBindings,
     requiredCapturedTargets: sample.requiredCapturedTargets,
     views: viewsAPrime,
   });
-  const eqErrorsAp = compareFindingStates('A', viewsA, resA.boundMap, "A'", viewsAPrime, boundAp, 0.15);
+  const eqErrorsAp = [
+    ...restorationErrors,
+    ...compareFindingStates('A', viewsA, resA.boundMap, "A'", viewsAPrime, boundAp, 0.15),
+  ];
   const resAp = evaluateSingleState({
     sample,
     state: 'A_prime',

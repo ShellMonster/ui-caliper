@@ -41,10 +41,10 @@
           "role": "pill",
           "labelFingerprint": "15",
           "expectedRect": {
-            "x": 192,
-            "y": 248,
-            "width": 56,
-            "height": 48
+            "x": 186,
+            "y": 226,
+            "width": 64,
+            "height": 56
           }
         },
         {
@@ -54,10 +54,10 @@
           "role": "button",
           "labelFingerprint": "25",
           "expectedRect": {
-            "x": 396,
-            "y": 308,
-            "width": 56,
-            "height": 48
+            "x": 381,
+            "y": 283,
+            "width": 64,
+            "height": 56
           }
         },
         {
@@ -2536,6 +2536,16 @@
               "width": 424,
               "height": 224
             }
+          },
+          {
+            "kind": "content-bounds-eq",
+            "nodeRef": "main-card-3",
+            "expectedContentBounds": {
+              "left": 772,
+              "top": 356,
+              "right": 1172,
+              "bottom": 556
+            }
           }
         ],
         "injectedDirectDefects": [
@@ -3580,6 +3590,7 @@
               "width": 472,
               "height": 224
             },
+            "borderRadiusPx": 12,
             "fromSurfaceRgb": [
               38,
               52,
@@ -3598,7 +3609,7 @@
             "toBorderRgb": [
               15,
               23,
-              42
+              43
             ]
           }
         ],
@@ -3808,6 +3819,7 @@
               "width": 358,
               "height": 176
             },
+            "borderRadiusPx": 14,
             "fromSurfaceRgb": [
               36,
               48,
@@ -3826,7 +3838,7 @@
             "toBorderRgb": [
               12,
               18,
-              30
+              31
             ]
           }
         ],
@@ -4308,7 +4320,7 @@
         {
           "bindingId": "hero-eyebrow",
           "layerId": "base",
-          "selectorPattern": "h6.eyebrow",
+          "selectorPattern": "h2.eyebrow",
           "role": "heading",
           "labelFingerprint": "Q3 BENCHMARK",
           "expectedRect": {
@@ -4321,7 +4333,7 @@
         {
           "bindingId": "hero-h2",
           "layerId": "base",
-          "selectorPattern": "h2.display-title",
+          "selectorPattern": "h3.display-title",
           "role": "heading",
           "labelFingerprint": "Platform Reliability",
           "expectedRect": {
@@ -4510,7 +4522,7 @@
         {
           "bindingId": "doc-eyebrow",
           "layerId": "base",
-          "selectorPattern": "h6.doc-kicker",
+          "selectorPattern": "h2.doc-kicker",
           "role": "heading",
           "labelFingerprint": "SDK V2",
           "expectedRect": {

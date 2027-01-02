@@ -279,9 +279,17 @@ function applySingleInjectionOp(
       });
       doc.pageMeta.tableColumnDrifts = list;
     } else {
-      doc.pageMeta.tableColumnDrifts = list.filter(
+      const remaining = list.filter(
         (d) => !(d.tableSelector === op.tableSelector && d.columnIndex === op.columnIndex),
       );
+      if (remaining.length > 0) {
+        doc.pageMeta.tableColumnDrifts = remaining;
+      } else {
+        delete doc.pageMeta.tableColumnDrifts;
+        if (Object.keys(doc.pageMeta).length === 0) {
+          delete doc.pageMeta;
+        }
+      }
     }
     return { ...payload, text: JSON.stringify(doc) };
   }

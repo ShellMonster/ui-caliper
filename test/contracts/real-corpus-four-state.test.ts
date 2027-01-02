@@ -10,17 +10,22 @@ import {
   matchFindingsBipartite,
   matchFindingsGreedyCounterexample,
   parseGroundTruthManifestV2,
+  prepareFourStatePayloads,
   resolveSideTableBindings,
   runFourStateCorpus,
   runFourStateSample,
+  runInjectionPreChecks,
   type ExpectedFindingSpec,
+  type FourStateKind,
   type FourStateSampleResult,
   type GroundTruthManifestV2,
   type MotherSampleManifest,
+  type OfflineSnapshotPayload,
+  type PreparedFourStatePayloads,
   type SideTableTargetBinding,
   type ViewExecutionSnapshot,
 } from '../../evaluation/real-corpus/index.js';
-import type { AnalysisCoverage, LayoutFinding, VisualAtom } from '../../src/index.js';
+import { clonePixelImage, decodePng, encodePng, type AnalysisCoverage, type LayoutFinding, type VisualAtom } from '../../src/index.js';
 
 const REPO_ROOT = resolve(__dirname, '../..');
 const FIXTURE_ROOT = resolve(REPO_ROOT, 'test/fixtures/real-corpus');
@@ -42,39 +47,15 @@ function makeDummyCoverage(): AnalysisCoverage {
     completeCoverageClaimed: false,
     atoms: { collected: 2, retained: 2, truncated: 0, samplingTruncated: false },
     bounds: { withVisualRect: 0, withHitRect: 0, withVisibleRect: 0 },
-    geometry: {
-      railsExecuted: true,
-      spacingExecuted: true,
-      domRulesExecuted: true,
-      mobileRulesApplicable: false,
-      truncated: false,
-    },
+    geometry: { railsExecuted: true, spacingExecuted: true, domRulesExecuted: true, mobileRulesApplicable: false, truncated: false },
     safeArea: { applicable: false, status: 'not-applicable' },
-    optical: {
-      executed: false,
-      disabledReason: 'no-screenshot',
-      eligible: 0,
-      skippedOccluded: 0,
-      skippedTruncated: 0,
-      evaluable: 0,
-      evaluated: 0,
-      insufficientEvidence: 0,
-      occludedAtoms: [],
-    },
+    optical: { executed: false, disabledReason: 'no-screenshot', eligible: 0, skippedOccluded: 0, skippedTruncated: 0, evaluable: 0, evaluated: 0, insufficientEvidence: 0, occludedAtoms: [] },
   };
 }
 
 function makeSyntheticAtom(id: string, selector: string, label: string, x: number, y: number): VisualAtom {
   return {
-    id,
-    kind: 'control',
-    subKind: 'button',
-    tag: 'button',
-    label,
-    text: label,
-    selector,
-    regionId: 'main',
-    ancestorAtomIds: [],
+    id, kind: 'control', subKind: 'button', tag: 'button', label, text: label, selector, regionId: 'main', ancestorAtomIds: [],
     rect: { left: x, top: y, right: x + 100, bottom: y + 36, width: 100, height: 36, midX: x + 50, midY: y + 18 },
   };
 }
@@ -209,88 +190,16 @@ describe('Bipartite 1-to-1 matcher anchor-contention counterexample & permutatio
       { bindingId: 'b-2', layerId: 'base', selectorPattern: 'button:nth-child(3)', role: 'button', labelFingerprint: 'Peer Two', expectedRect: { x: 210, y: 20, width: 100, height: 36 } },
     ];
 
-    const findingA: LayoutFinding = {
-      id: 'F-a',
-      rule: 'x-rail-left-drift',
-      axis: 'x',
-      severity: 'error',
-      subject: atomShared,
-      anchor: atom1,
-      deltaPx: 5.01,
-      crossRegion: false,
-      message: 'candidate a',
-    };
-    const findingB: LayoutFinding = {
-      id: 'F-b',
-      rule: 'x-rail-left-drift',
-      axis: 'x',
-      severity: 'error',
-      subject: atomShared,
-      anchor: atom2,
-      deltaPx: 5.02,
-      crossRegion: false,
-      message: 'candidate b',
-    };
+    const findingA: LayoutFinding = { id: 'F-a', rule: 'x-rail-left-drift', axis: 'x', severity: 'error', subject: atomShared, anchor: atom1, deltaPx: 5.01, crossRegion: false, message: 'candidate a' };
+    const findingB: LayoutFinding = { id: 'F-b', rule: 'x-rail-left-drift', axis: 'x', severity: 'error', subject: atomShared, anchor: atom2, deltaPx: 5.02, crossRegion: false, message: 'candidate b' };
+    const exp1: ExpectedFindingSpec = { id: 'E1-flex', layerId: 'base', rule: 'x-rail-left-drift', subjectBindingId: 'b-shared', anchorBindingId: 'b-1', allowedAnchorBindingIds: ['b-2'], axis: 'x', signedDelta: 5.0, deltaTolerance: 0.5, severity: 'error' };
+    const exp2: ExpectedFindingSpec = { id: 'E2-strict', layerId: 'base', rule: 'x-rail-left-drift', subjectBindingId: 'b-shared', anchorBindingId: 'b-1', axis: 'x', signedDelta: 5.0, deltaTolerance: 0.5, severity: 'error' };
 
-    const exp1: ExpectedFindingSpec = {
-      id: 'E1-flex',
-      layerId: 'base',
-      rule: 'x-rail-left-drift',
-      subjectBindingId: 'b-shared',
-      anchorBindingId: 'b-1',
-      allowedAnchorBindingIds: ['b-2'],
-      axis: 'x',
-      signedDelta: 5.0,
-      deltaTolerance: 0.5,
-      severity: 'error',
-    };
-    const exp2: ExpectedFindingSpec = {
-      id: 'E2-strict',
-      layerId: 'base',
-      rule: 'x-rail-left-drift',
-      subjectBindingId: 'b-shared',
-      anchorBindingId: 'b-1',
-      axis: 'x',
-      signedDelta: 5.0,
-      deltaTolerance: 0.5,
-      severity: 'error',
-    };
-
-    const expPermutations: readonly (readonly ExpectedFindingSpec[])[] = [
-      [exp1, exp2],
-      [exp2, exp1],
-    ];
-    const actPermutations: readonly (readonly LayoutFinding[])[] = [
-      [findingA, findingB],
-      [findingB, findingA],
-    ];
-
-    for (const expOrder of expPermutations) {
-      for (const actOrder of actPermutations) {
-        const view: ViewExecutionSnapshot = {
-          layerId: 'base',
-          platform: 'web',
-          unit: 'px',
-          scaleFactor: 1,
-          atoms: [atomShared, atom1, atom2],
-          findings: actOrder,
-          coverage: makeDummyCoverage(),
-        };
-        const boundMap = resolveSideTableBindings({
-          bindings,
-          requiredCapturedTargets: ['b-shared', 'b-1', 'b-2'],
-          views: [view],
-        });
-        const matched = matchFindingsBipartite({
-          platform: 'web',
-          expected: expOrder,
-          views: [view],
-          bindings,
-          boundMap,
-          forbiddenFP: [],
-          grayZone: [],
-        });
-
+    for (const expOrder of [[exp1, exp2], [exp2, exp1]] as const) {
+      for (const actOrder of [[findingA, findingB], [findingB, findingA]] as const) {
+        const view: ViewExecutionSnapshot = { layerId: 'base', platform: 'web', unit: 'px', scaleFactor: 1, atoms: [atomShared, atom1, atom2], findings: actOrder, coverage: makeDummyCoverage() };
+        const boundMap = resolveSideTableBindings({ bindings, requiredCapturedTargets: ['b-shared', 'b-1', 'b-2'], views: [view] });
+        const matched = matchFindingsBipartite({ platform: 'web', expected: expOrder, views: [view], bindings, boundMap, forbiddenFP: [], grayZone: [] });
         expect(matched.matched).toHaveLength(2);
         expect(matched.falsePositives).toHaveLength(0);
         expect(matched.falseNegatives).toHaveLength(0);
@@ -300,15 +209,68 @@ describe('Bipartite 1-to-1 matcher anchor-contention counterexample & permutatio
       }
     }
   });
+
+  it('rejects opposite signedDelta sign, unit mismatch, and layerId/severity/axis mismatches as 1 FN + 1 FP', () => {
+    const atomA = makeSyntheticAtom('a-1', 'div.row > button:nth-child(1)', 'Primary', 20, 20);
+    const atomB = makeSyntheticAtom('a-2', 'div.row > button:nth-child(2)', 'Secondary', 130, 20);
+    const baseBindings: readonly SideTableTargetBinding[] = [
+      { bindingId: 'b-1', layerId: 'base', selectorPattern: 'button:nth-child(1)', role: 'button', labelFingerprint: 'Primary', expectedRect: { x: 20, y: 20, width: 100, height: 36 } },
+      { bindingId: 'b-2', layerId: 'base', selectorPattern: 'button:nth-child(2)', role: 'button', labelFingerprint: 'Secondary', expectedRect: { x: 130, y: 20, width: 100, height: 36 } },
+    ];
+    const runOne = (expected: ExpectedFindingSpec, actual: LayoutFinding, vo?: Partial<Pick<ViewExecutionSnapshot, 'layerId' | 'unit'>>) => {
+      const layerId = vo?.layerId ?? 'base';
+      const bindings = baseBindings.map((b) => ({ ...b, layerId }));
+      const view: ViewExecutionSnapshot = { layerId, platform: 'web', unit: vo?.unit ?? 'px', scaleFactor: 1, atoms: [atomA, atomB], findings: [actual], coverage: makeDummyCoverage() };
+      const boundMap = resolveSideTableBindings({ bindings, requiredCapturedTargets: ['b-1', 'b-2'], views: [view] });
+      const m = matchFindingsBipartite({ platform: 'web', expected: [expected], views: [view], bindings, boundMap, forbiddenFP: [], grayZone: [] });
+      return { tp: m.matched.length, fp: m.falsePositives.length, fn: m.falseNegatives.length };
+    };
+    const baseExp: ExpectedFindingSpec = { id: 'E-hard', layerId: 'base', rule: 'x-rail-left-drift', subjectBindingId: 'b-1', anchorBindingId: 'b-2', axis: 'x', signedDelta: 5.0, deltaTolerance: 0.5, severity: 'error' };
+    const baseAct: LayoutFinding = { id: 'F-hard', rule: 'x-rail-left-drift', axis: 'x', severity: 'error', subject: atomA, anchor: atomB, deltaPx: 5.0, crossRegion: false, message: 'baseline match' };
+    expect(runOne(baseExp, baseAct)).toEqual({ tp: 1, fp: 0, fn: 0 });
+    expect(runOne(baseExp, { ...baseAct, deltaPx: -5.0 })).toEqual({ tp: 0, fp: 1, fn: 1 });
+    expect(runOne({ ...baseExp, rule: 'element-crowded', axis: 'spacing' }, { ...baseAct, rule: 'element-crowded', axis: 'spacing', deltaPx: -5.0 })).toEqual({ tp: 0, fp: 1, fn: 1 });
+    expect(runOne(baseExp, baseAct, { unit: 'dp' })).toEqual({ tp: 0, fp: 1, fn: 1 });
+    expect(runOne(baseExp, baseAct, { unit: 'pt' })).toEqual({ tp: 0, fp: 1, fn: 1 });
+    expect(runOne(baseExp, baseAct, { layerId: 'layer-1' })).toEqual({ tp: 0, fp: 1, fn: 1 });
+    expect(runOne(baseExp, { ...baseAct, severity: 'warn' })).toEqual({ tp: 0, fp: 1, fn: 1 });
+    expect(runOne(baseExp, { ...baseAct, axis: 'y' })).toEqual({ tp: 0, fp: 1, fn: 1 });
+  });
 });
 
 describe('24-cluster x A/N/B/A\' four-state offline real-corpus replay gate', () => {
   const manifest = loadGroundTruthManifestV2(MANIFEST_PATH, { enforceFullCorpusCoverage: true });
+  const preparedCache = new Map<string, PreparedFourStatePayloads>();
+  const getPrepared = (s: MotherSampleManifest): PreparedFourStatePayloads => {
+    let hit = preparedCache.get(s.sampleId);
+    if (!hit) {
+      hit = prepareFourStatePayloads(s, FIXTURE_ROOT);
+      preparedCache.set(s.sampleId, hit);
+    }
+    return hit;
+  };
+  const viewCache = new Map<string, readonly ViewExecutionSnapshot[]>();
+  const getCachedViews = async (
+    s: MotherSampleManifest,
+    state: FourStateKind,
+    payload: OfflineSnapshotPayload,
+  ): Promise<readonly ViewExecutionSnapshot[]> => {
+    const key = `${s.sampleId}::${state}`;
+    const hit = viewCache.get(key);
+    if (hit) return hit;
+    const computed = await defaultExecuteOfflineSnapshot(s, state, payload);
+    viewCache.set(key, computed);
+    return computed;
+  };
   let corpusResults: readonly FourStateSampleResult[] = [];
 
   it('passes all 24 mother samples x 4 states (96 replays) with 100% capture, 0 forbidden FP, and honest stratified metrics', async () => {
     const t0 = performance.now();
-    corpusResults = await runFourStateCorpus(manifest, { fixtureRoot: FIXTURE_ROOT });
+    corpusResults = await runFourStateCorpus(manifest, {
+      fixtureRoot: FIXTURE_ROOT,
+      preparedPayloadsCache: preparedCache,
+      executeOverride: getCachedViews,
+    });
     const elapsedMs = performance.now() - t0;
 
     expect(corpusResults).toHaveLength(24);
@@ -345,22 +307,21 @@ describe('24-cluster x A/N/B/A\' four-state offline real-corpus replay gate', ()
     expect(elapsedMs).toBeLessThan(4500);
   });
 
-  it('catches tampered driver outputs across all 24 mother samples (cleared capture, forbidden FP, dropped D, residual A\', invalid injection)', async () => {
+  it('catches tampered driver outputs across all 24 mother samples (cleared capture, forbidden FP, dropped D, residual A\', invalid injection, restoration drift)', async () => {
     for (const sample of manifest.samples) {
-      // Cache real baseline + B execution once per sample so 24x5 tamper checks run in <200ms
-      const realA = await defaultExecuteOfflineSnapshot(sample, 'A', {
-        format: sample.snapshotFormat,
-        text: readFileSync(resolve(FIXTURE_ROOT, sample.snapshotPath), 'utf8'),
-        screenshotPng: sample.screenshotPath ? readFileSync(resolve(FIXTURE_ROOT, sample.screenshotPath)) : undefined,
-      });
+      const prepared = getPrepared(sample);
+      const realA = await getCachedViews(sample, 'A', prepared.basePayload);
+
+      // Tamper 0 (B-4): Raw un-injected state A must fail Pre-Check on EVERY mother sample (zero no-op escape)
+      const preOnA = runInjectionPreChecks(prepared.basePayload, sample.counterfactualInjection.preChecks, sample.scaleFactor);
+      expect(preOnA.ok, `${sample.sampleId} un-injected A must fail pre-check`).toBe(false);
 
       // Tamper 1: Cleared capture atoms on A
       const tClear = await runFourStateSample(sample, {
         fixtureRoot: FIXTURE_ROOT,
+        preparedPayloads: prepared,
         executeOverride: async (s, state, payload) =>
-          state === 'A'
-            ? realA.map((v) => ({ ...v, atoms: [], findings: [] }))
-            : defaultExecuteOfflineSnapshot(s, state, payload),
+          state === 'A' ? realA.map((v) => ({ ...v, atoms: [], findings: [] })) : getCachedViews(s, state, payload),
       });
       expect(tClear.ok, `${sample.sampleId} tamper-clear-capture must fail`).toBe(false);
       expect(tClear.states.A.missingRequiredTargets.length).toBeGreaterThan(0);
@@ -368,31 +329,15 @@ describe('24-cluster x A/N/B/A\' four-state offline real-corpus replay gate', ()
       // Tamper 2: Inject 1 forbiddenFP finding into A
       const firstForbidden = sample.forbiddenFP[0]!;
       const forbRule = firstForbidden.rules[0] === '*' ? 'element-overlap' : firstForbidden.rules[0]!;
-      const targetLayer = firstForbidden.layerId ?? 'base';
-      const targetView = realA.find((v) => v.layerId === targetLayer) ?? realA[0]!;
-      const boundA = resolveSideTableBindings({
-        bindings: sample.targetBindings,
-        requiredCapturedTargets: sample.requiredCapturedTargets,
-        views: realA,
-      });
+      const targetView = realA.find((v) => v.layerId === (firstForbidden.layerId ?? 'base')) ?? realA[0]!;
+      const boundA = resolveSideTableBindings({ bindings: sample.targetBindings, requiredCapturedTargets: sample.requiredCapturedTargets, views: realA });
       const hitAtom = boundA.byBindingId.get(firstForbidden.bindingId)?.[0]?.atom ?? targetView.atoms[0]!;
-      const fakeForbFinding: LayoutFinding = {
-        id: 'TAMPER-FORB-1',
-        rule: forbRule,
-        axis: 'spacing',
-        severity: 'error',
-        subject: hitAtom,
-        anchor: hitAtom,
-        deltaPx: 12,
-        crossRegion: false,
-        message: 'tampered forbidden FP',
-      };
+      const fakeForbFinding: LayoutFinding = { id: 'TAMPER-FORB-1', rule: forbRule, axis: 'spacing', severity: 'error', subject: hitAtom, anchor: hitAtom, deltaPx: 12, crossRegion: false, message: 'tampered forbidden FP' };
       const tForb = await runFourStateSample(sample, {
         fixtureRoot: FIXTURE_ROOT,
+        preparedPayloads: prepared,
         executeOverride: async (s, state, payload) =>
-          state === 'A'
-            ? realA.map((v) => (v.layerId === targetView.layerId ? { ...v, findings: [...v.findings, fakeForbFinding] } : v))
-            : defaultExecuteOfflineSnapshot(s, state, payload),
+          state === 'A' ? realA.map((v) => (v.layerId === targetView.layerId ? { ...v, findings: [...v.findings, fakeForbFinding] } : v)) : getCachedViews(s, state, payload),
       });
       expect(tForb.ok, `${sample.sampleId} tamper-forbidden-fp must fail`).toBe(false);
       expect(tForb.states.A.match.forbiddenFpHits.length).toBeGreaterThanOrEqual(1);
@@ -400,8 +345,9 @@ describe('24-cluster x A/N/B/A\' four-state offline real-corpus replay gate', ()
       // Tamper 3: Drop injected defect D from B
       const tDropD = await runFourStateSample(sample, {
         fixtureRoot: FIXTURE_ROOT,
+        preparedPayloads: prepared,
         executeOverride: async (s, state, payload) => {
-          const views = await defaultExecuteOfflineSnapshot(s, state, payload);
+          const views = await getCachedViews(s, state, payload);
           return state === 'B' ? views.map((v) => ({ ...v, findings: [] })) : views;
         },
       });
@@ -411,55 +357,76 @@ describe('24-cluster x A/N/B/A\' four-state offline real-corpus replay gate', ()
       // Tamper 4: Leave residual finding in A'
       const tResidue = await runFourStateSample(sample, {
         fixtureRoot: FIXTURE_ROOT,
+        preparedPayloads: prepared,
         executeOverride: async (s, state, payload) => {
-          const views = await defaultExecuteOfflineSnapshot(s, state, payload);
-          return state === 'A_prime'
-            ? views.map((v, idx) => (idx === 0 ? { ...v, findings: [...v.findings, fakeForbFinding] } : v))
-            : views;
+          const views = await getCachedViews(s, state, payload);
+          return state === 'A_prime' ? views.map((v, idx) => (idx === 0 ? { ...v, findings: [...v.findings, fakeForbFinding] } : v)) : views;
         },
       });
       expect(tResidue.ok, `${sample.sampleId} tamper-residue-Aprime must fail`).toBe(false);
       expect(tResidue.states.A_prime.ok).toBe(false);
     }
 
-    // Tamper 5: Invalid no-op injection rejected by Pre-Check BEFORE engine invocation
-    const sample0 = manifest.samples[0]!;
-    let stateBEngineInvoked = false;
-    const tInvalidInj = await runFourStateSample(sample0, {
-      fixtureRoot: FIXTURE_ROOT,
-      stateBPayloadOverride: () => ({
-        format: sample0.snapshotFormat,
-        text: readFileSync(resolve(FIXTURE_ROOT, sample0.snapshotPath), 'utf8'),
-      }),
-      executeOverride: async (s, state, payload) => {
-        if (state === 'B') stateBEngineInvoked = true;
-        return defaultExecuteOfflineSnapshot(s, state, payload);
-      },
-    });
-    expect(tInvalidInj.ok).toBe(false);
-    expect(tInvalidInj.states.B.preCheck?.ok).toBe(false);
-    expect(stateBEngineInvoked).toBe(false);
+    // Tamper 5: Invalid no-op injection rejected by Pre-Check BEFORE engine invocation (including f07-web-workbench)
+    for (const s of [manifest.samples[0]!, manifest.samples.find((x) => x.sampleId === 'f07-web-workbench')!]) {
+      const prepared = getPrepared(s);
+      let stateBEngineInvoked = false;
+      const tInvalidInj = await runFourStateSample(s, {
+        fixtureRoot: FIXTURE_ROOT,
+        preparedPayloads: prepared,
+        stateBPayloadOverride: () => prepared.basePayload,
+        executeOverride: async (sampleArg, state, payload) => {
+          if (state === 'B') stateBEngineInvoked = true;
+          return getCachedViews(sampleArg, state, payload);
+        },
+      });
+      expect(tInvalidInj.ok, `${s.sampleId} no-op B must fail`).toBe(false);
+      expect(tInvalidInj.states.B.preCheck?.ok).toBe(false);
+      expect(stateBEngineInvoked).toBe(false);
+    }
 
     // Tamper 6: Degraded optical domain rejected on optical sample
-    const opticalSample: MotherSampleManifest = manifest.samples.find((s) =>
-      s.requiredEvaluatedDomains.includes('optical'),
-    )!;
+    const opticalSample = manifest.samples.find((s) => s.requiredEvaluatedDomains.includes('optical'))!;
     const tOpticalDegraded = await runFourStateSample(opticalSample, {
       fixtureRoot: FIXTURE_ROOT,
+      preparedPayloads: getPrepared(opticalSample),
       executeOverride: async (s, state, payload) => {
-        const views = await defaultExecuteOfflineSnapshot(s, state, payload);
+        const views = await getCachedViews(s, state, payload);
         return state === 'A'
-          ? views.map((v) => ({
-              ...v,
-              coverage: {
-                ...v.coverage,
-                optical: { ...v.coverage.optical, executed: false, evaluated: 0, disabledReason: 'no-screenshot' },
-              },
-            }))
+          ? views.map((v) => ({ ...v, coverage: { ...v.coverage, optical: { ...v.coverage.optical, executed: false, evaluated: 0, disabledReason: 'no-screenshot' } } }))
           : views;
       },
     });
     expect(tOpticalDegraded.ok).toBe(false);
     expect(tOpticalDegraded.states.A.domainFailures.some((d) => d.includes('domain:optical'))).toBe(true);
+
+    // Tamper 7 (B-3): 1px contentBounds residue & 2-LSB PNG pixel residue on A' must fail restoration equivalence
+    const f07Sample = manifest.samples.find((s) => s.sampleId === 'f07-web-workbench')!;
+    const tStructResidue = await runFourStateSample(f07Sample, {
+      fixtureRoot: FIXTURE_ROOT,
+      preparedPayloads: getPrepared(f07Sample),
+      executeOverride: getCachedViews,
+      stateAPrimePayloadOverride: (_s, ap) => {
+        const parsed = JSON.parse(ap.text) as { atoms: Array<{ id: string; contentBounds?: { left: number } }> };
+        parsed.atoms.find((a) => a.id === 'main-card-3')!.contentBounds!.left += 1;
+        return { ...ap, text: JSON.stringify(parsed) };
+      },
+    });
+    expect(tStructResidue.ok).toBe(false);
+    expect(tStructResidue.states.A_prime.equivalenceErrors.some((e) => e.includes('contentBounds.left'))).toBe(true);
+
+    const f10Sample = manifest.samples.find((s) => s.sampleId === 'f10-web-dark-telemetry')!;
+    const tPixelResidue = await runFourStateSample(f10Sample, {
+      fixtureRoot: FIXTURE_ROOT,
+      preparedPayloads: getPrepared(f10Sample),
+      executeOverride: getCachedViews,
+      stateAPrimePayloadOverride: (_s, ap) => {
+        const img = clonePixelImage(decodePng(ap.screenshotPng!));
+        img.data[0] = Math.min(255, img.data[0]! + 2);
+        return { ...ap, screenshotPng: encodePng(img) };
+      },
+    });
+    expect(tPixelResidue.ok).toBe(false);
+    expect(tPixelResidue.states.A_prime.equivalenceErrors.some((e) => e.includes('pixel restoration residue'))).toBe(true);
   });
 });

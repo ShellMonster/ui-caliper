@@ -96,8 +96,25 @@ function estimateRampAlpha(
   return perpDist <= tol ? t : null;
 }
 
+function sdRoundedBoxLogical(
+  px: number,
+  py: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): number {
+  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+  const dx = Math.abs(px - (x + w / 2)) - (w / 2 - rad);
+  const dy = Math.abs(py - (y + h / 2)) - (h / 2 - rad);
+  return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0) - rad;
+}
+
 /**
  * Applies a single pixel-level injection op (or its exact algebraic inverse) onto a cloned PNG.
+ * Designed as exact bijective maps within target geometry so `inverse(forward(A)) === A`
+ * with zero background spillover and <= 1 LSB error (0 LSB for solid glyph/surface pixels).
  */
 export function applyPixelInjectionOp(
   pngBuffer: Buffer,
@@ -113,19 +130,28 @@ export function applyPixelInjectionOp(
   if (op.kind === 'recolor-ink-box') {
     const fromRgb = inverse ? op.toInkRgb : op.fromInkRgb;
     const toRgb = inverse ? op.fromInkRgb : op.toInkRgb;
-    const tol = op.matchTolerance ?? 35;
+    const exactTol = op.matchTolerance ?? 0;
+    const wallInset = Math.max(2, Math.round(2 * scaleFactor));
     const box = toPhysicalBox(op.boxRect, scaleFactor, decoded.width, decoded.height);
-    for (let y = box.y0; y < box.y1; y++) {
-      for (let x = box.x0; x < box.x1; x++) {
+    const x0 = Math.min(box.x1, box.x0 + wallInset);
+    const y0 = Math.min(box.y1, box.y0 + wallInset);
+    const x1 = Math.max(x0, box.x1 - wallInset);
+    const y1 = Math.max(y0, box.y1 - wallInset);
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
         const px = readPixelRgb(decoded, x, y);
-        const alpha = estimateRampAlpha(px, op.bgRgb, fromRgb, tol);
-        if (alpha !== null) {
-          const next: RgbTriple = [
-            op.bgRgb[0] + (toRgb[0] - op.bgRgb[0]) * alpha,
-            op.bgRgb[1] + (toRgb[1] - op.bgRgb[1]) * alpha,
-            op.bgRgb[2] + (toRgb[2] - op.bgRgb[2]) * alpha,
-          ];
-          writePixelRgb(decoded, x, y, next);
+        if (rgbDistance(px, fromRgb) <= exactTol) {
+          writePixelRgb(decoded, x, y, toRgb);
+        } else if (exactTol > 0) {
+          const alpha = estimateRampAlpha(px, op.bgRgb, fromRgb, exactTol);
+          if (alpha !== null) {
+            const next: RgbTriple = [
+              op.bgRgb[0] + (toRgb[0] - op.bgRgb[0]) * alpha,
+              op.bgRgb[1] + (toRgb[1] - op.bgRgb[1]) * alpha,
+              op.bgRgb[2] + (toRgb[2] - op.bgRgb[2]) * alpha,
+            ];
+            writePixelRgb(decoded, x, y, next);
+          }
         }
       }
     }
@@ -137,15 +163,19 @@ export function applyPixelInjectionOp(
     const toSurf = inverse ? op.fromSurfaceRgb : op.toSurfaceRgb;
     const fromBorder = inverse ? op.toBorderRgb : op.fromBorderRgb;
     const toBorder = inverse ? op.fromBorderRgb : op.toBorderRgb;
-    const tol = op.matchTolerance ?? 28;
-    const pad = Math.ceil(2 * scaleFactor);
+    const tol = op.matchTolerance ?? 0;
     const box = toPhysicalBox(op.boxRect, scaleFactor, decoded.width, decoded.height);
-    const x0 = Math.max(0, box.x0 - pad);
-    const y0 = Math.max(0, box.y0 - pad);
-    const x1 = Math.min(decoded.width, box.x1 + pad);
-    const y1 = Math.min(decoded.height, box.y1 + pad);
-    for (let y = y0; y < y1; y++) {
-      for (let x = x0; x < x1; x++) {
+    const rPx = (op.borderRadiusPx ?? 0) * scaleFactor;
+    const rx = op.boxRect.x * scaleFactor;
+    const ry = op.boxRect.y * scaleFactor;
+    const rw = op.boxRect.width * scaleFactor;
+    const rh = op.boxRect.height * scaleFactor;
+
+    for (let y = box.y0; y < box.y1; y++) {
+      for (let x = box.x0; x < box.x1; x++) {
+        if (rPx > 0 && sdRoundedBoxLogical(x + 0.5, y + 0.5, rx, ry, rw, rh, rPx) > 0.5) {
+          continue;
+        }
         const px = readPixelRgb(decoded, x, y);
         if (rgbDistance(px, fromSurf) <= tol) {
           writePixelRgb(decoded, x, y, toSurf);

@@ -265,6 +265,28 @@ export function runInjectionPreChecks(
         ok,
         detail: `nodeRef=${check.nodeRef} count=${info.count} fs=${String(info.fontSize)} lh=${String(info.lineHeight)} wrap=${String(info.wrappedLineCount)}`,
       });
+    } else if (check.kind === 'content-bounds-eq') {
+      if (payloadB.format !== 'web-capture-json') {
+        results.push({ kind: check.kind, ok: false, detail: 'content-bounds-eq requires web-capture-json' });
+      } else {
+        const doc = JSON.parse(payloadB.text) as GenericWebDoc;
+        const atoms = allWebAtoms(doc).filter((a) => a.id === check.nodeRef || a.selector === check.nodeRef);
+        const cb = atoms.length === 1 ? atoms[0]!.contentBounds : undefined;
+        const tol = check.tolerance ?? 0.1;
+        const exp = check.expectedContentBounds;
+        const ok =
+          atoms.length === 1 &&
+          cb !== undefined &&
+          Math.abs(cb.left - exp.left) <= tol &&
+          Math.abs(cb.top - exp.top) <= tol &&
+          Math.abs(cb.right - exp.right) <= tol &&
+          Math.abs(cb.bottom - exp.bottom) <= tol;
+        results.push({
+          kind: check.kind,
+          ok,
+          detail: `nodeRef=${check.nodeRef} count=${atoms.length} contentBounds=${JSON.stringify(cb)} expected=${JSON.stringify(exp)}`,
+        });
+      }
     } else if (check.kind === 'table-drift-present') {
       if (payloadB.format !== 'web-capture-json') {
         results.push({ kind: check.kind, ok: false, detail: 'table-drift-present requires web-capture-json' });

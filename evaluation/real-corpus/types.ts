@@ -183,6 +183,7 @@ export type InjectionOp =
       readonly kind: 'recolor-card-surface';
       readonly bindingId: string;
       readonly boxRect: LogicalRectSpec;
+      readonly borderRadiusPx?: number;
       readonly fromSurfaceRgb: readonly [number, number, number];
       readonly toSurfaceRgb: readonly [number, number, number];
       readonly fromBorderRgb?: readonly [number, number, number];
@@ -240,6 +241,17 @@ export type PreCheckSpec =
       readonly kind: 'surface-luminance-delta-max';
       readonly boxRect: LogicalRectSpec;
       readonly maxLuminanceDelta: number;
+    }
+  | {
+      readonly kind: 'content-bounds-eq';
+      readonly nodeRef: string;
+      readonly expectedContentBounds: {
+        readonly left: number;
+        readonly top: number;
+        readonly right: number;
+        readonly bottom: number;
+      };
+      readonly tolerance?: number;
     }
   | {
       readonly kind: 'table-drift-present';
