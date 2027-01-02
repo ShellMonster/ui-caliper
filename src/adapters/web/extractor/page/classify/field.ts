@@ -106,6 +106,7 @@ export function tryClassifyProxyComboboxShell(
       tag === 'TABLE' ||
       tag === 'FORM' ||
       tag === 'NAV' ||
+      tag === 'LABEL' ||
       tag === 'H1' ||
       tag === 'H2' ||
       tag === 'H3' ||
@@ -195,10 +196,10 @@ export function resolveInputVisualShell(
     (Number.parseFloat(style.borderTopWidth) || 0) > 0 &&
     (Number.parseFloat(style.borderBottomWidth) || 0) > 0 &&
     style.borderTopStyle !== 'none';
-  if (hasBorder) return { visualEl: el, visualRect: rect };
-  const inputBgRgba = parseCssRgba(style.backgroundColor);
-  const hasInputBg = !isTransparentBg(style.backgroundColor);
   const isCombobox = (el.getAttribute('role') ?? '').trim().toLowerCase() === 'combobox';
+  const hasInputBg = !isTransparentBg(style.backgroundColor);
+  if (hasBorder || (hasInputBg && !isCombobox)) return { visualEl: el, visualRect: rect };
+  const inputBgRgba = parseCssRgba(style.backgroundColor);
   const minShellHeight = isCombobox ? 20 : 24;
 
   let anc: HTMLElement | null = el.parentElement;
@@ -300,7 +301,8 @@ export function resolveInputVisualShell(
           tag === 'H3' ||
           tag === 'NAV' ||
           tag === 'UL' ||
-          tag === 'OL'
+          tag === 'OL' ||
+          (tag === 'LABEL' && !cur.contains(el))
         ) {
           hasBlockContent = true;
           break;

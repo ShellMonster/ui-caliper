@@ -370,6 +370,24 @@ describe('Phase C Chromium E2E (#4, #9, #13)', () => {
         measured: 36,
         delta: 4,
       });
+
+      // B2 regression: 56px bordered form row with <label> + 32px borderless white <input type="text">
+      await page.setContent(`<style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:sans-serif;background:#fff;padding:24px}.field-row{display:flex;align-items:center;gap:8px;width:420px;height:56px;border:1px solid #ddd;border-radius:6px;background:#fff;padding:0 12px}</style><div class="field-row" id="field-row"><label style="font-size:14px;white-space:nowrap">名称：</label><input id="row-input" type="text" style="border:0;width:200px;height:32px" value="A" /></div>`);
+      const b2Extracted = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      const b2Input = b2Extracted.atoms.find((a) => a.selector === '#row-input');
+      expect(b2Input).toBeDefined();
+      expect(b2Input!.controlTag).toBe('input');
+      expect(b2Input!.rect.height).toBe(32);
+      expect(b2Extracted.atoms.some((a) => a.selector === '#field-row' && a.kind === 'control')).toBe(false);
+      const b2Spec: LayoutSpec = {
+        version: 2,
+        conventions: { controlHeights: [{ id: 'field-32', platform: 'web', role: 'field-value', allowedVisualHeights: [32], tolerance: 0.5 }] },
+      };
+      const b2View = await analyzeOpenPage(page, VIEWPORT, { checkPillOptical: false, analyzerOptions: { layoutSpec: b2Spec } });
+      expect(b2View.analysis.specSkips ?? []).toEqual([]);
+      expect(b2View.analysis.specViolations ?? []).toEqual([]);
     } finally {
       await page.close();
     }
