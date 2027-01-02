@@ -217,9 +217,22 @@ describe('advisories craft-layout deep edge cases & mutation killers', () => {
     expect(zeroAndHugePitch.items).toEqual([]);
   });
 
-  it('verifies AI_SLOP_SIGNAL_CATALOG (S1..S10) and CRAFT_ADVISORY_CATALOG (9 items) metadata integrity', () => {
-    expect(AI_SLOP_SIGNAL_IDS).toEqual(['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'S9', 'S10']);
-    for (const id of AI_SLOP_SIGNAL_IDS) {
+  it('verifies AI_SLOP_SIGNAL_CATALOG (S1..S10) and CRAFT_ADVISORY_CATALOG (9 items) against independent literal baselines', () => {
+    const expectedSlopIds = ['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7', 'S8', 'S9', 'S10'] as const;
+    const expectedCraftIds = [
+      'peer-filter-label-inconsistency',
+      'kpi-orphan-last-row',
+      'desktop-primary-nav-ellipsis',
+      'type-scale-sprawl',
+      'workspace-heading-body-scale-imbalance',
+      'control-font-proportion-imbalance',
+      'vertical-rhythm-gap-outlier',
+      'mobile-list-row-boxed-control-bloat',
+      'dark-icon-glare-patch',
+    ] as const;
+
+    expect(AI_SLOP_SIGNAL_IDS).toEqual(expectedSlopIds);
+    for (const id of expectedSlopIds) {
       const entry = AI_SLOP_SIGNAL_CATALOG[id];
       expect(entry.id).toBe(id);
       expect(['color', 'structure', 'type']).toContain(entry.dimension);
@@ -227,8 +240,8 @@ describe('advisories craft-layout deep edge cases & mutation killers', () => {
       expect(entry.titleEn.length).toBeGreaterThan(2);
     }
 
-    expect(CRAFT_ADVISORY_IDS).toHaveLength(9);
-    for (const id of CRAFT_ADVISORY_IDS) {
+    expect(CRAFT_ADVISORY_IDS).toEqual(expectedCraftIds);
+    for (const id of expectedCraftIds) {
       const entry = CRAFT_ADVISORY_CATALOG[id];
       expect(entry.id).toBe(id);
       expect(entry.titleZh.length).toBeGreaterThan(2);

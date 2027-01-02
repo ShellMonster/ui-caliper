@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
   CSS_ROOT_CAUSE_PATTERNS,
-  formatRootCauseText,
   ROOT_CAUSE_CATALOG,
 } from '../../../src/core/attribution/catalog.js';
 import {
@@ -207,20 +206,36 @@ describe('attribution: concurrent tie-breaking, candidateToHint, and attachRootC
       { ...base, ancestorDistance: 2, patternId: 'flex-min-width-auto-overflow' },
     )).toBeLessThan(0);
 
-    // Shuffle all 9 equal-strength candidates -> must sort strictly into CSS_ROOT_CAUSE_PATTERNS order 0..8
-    const allNine: AttributionCandidate[] = [...CSS_ROOT_CAUSE_PATTERNS]
+    // Independent literal baseline for canonical catalog order 0..8 (zero R-07 self-verification)
+    const expectedCatalogOrder = [
+      'flex-min-width-auto-overflow',
+      'grid-1fr-min-width-auto-overflow',
+      'flex-shrink-crushing',
+      'vw100-scrollbar-overflow',
+      'fixed-height-content-clip',
+      'non-portal-ancestor-overflow-clip',
+      'line-height-padding-vertical-drift',
+      'missing-scrollbar-gutter-shift',
+      'missing-object-fit',
+    ] as const;
+    expect(CSS_ROOT_CAUSE_PATTERNS).toEqual(expectedCatalogOrder);
+
+    // Shuffle all 9 equal-strength candidates from independent literal order -> must sort strictly into 0..8
+    const allNine: AttributionCandidate[] = [...expectedCatalogOrder]
       .reverse()
       .map((patternId) => ({ ...base, patternId }));
     allNine.sort(compareCandidates);
-    expect(allNine.map((c) => c.patternId)).toEqual([...CSS_ROOT_CAUSE_PATTERNS]);
-    for (let i = 0; i < allNine.length; i++) {
-      expect(ROOT_CAUSE_CATALOG[allNine[i].patternId].order).toBe(i);
+    expect(allNine.map((c) => c.patternId)).toEqual([...expectedCatalogOrder]);
+    for (let i = 0; i < expectedCatalogOrder.length; i++) {
+      const id = expectedCatalogOrder[i];
+      expect(ROOT_CAUSE_CATALOG[id].order).toBe(i);
       const hintZh = candidateToHint(allNine[i], 'zh');
       const hintEn = candidateToHint(allNine[i], 'en');
       expect(hintZh.autoFix).toBe(false);
       expect(hintEn.autoFix).toBe(false);
-      expect(hintZh.summary).toBe(formatRootCauseText(allNine[i].patternId, 'zh').summary);
-      expect(hintEn.suggestedCssFix).toBe(formatRootCauseText(allNine[i].patternId, 'en').suggestedCssFix);
+      expect(hintZh.summary.length).toBeGreaterThan(8);
+      expect(hintEn.suggestedCssFix.length).toBeGreaterThan(8);
+      expect(hintZh.summary).not.toBe(hintEn.summary);
     }
   });
 

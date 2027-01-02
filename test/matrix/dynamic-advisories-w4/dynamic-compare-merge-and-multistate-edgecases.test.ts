@@ -345,7 +345,7 @@ describe('dynamic sweep & sweep-diagnostics: caps, planned vs actual width, hero
         manyWideAtoms.push(sweepAtom(`${id}-b`, rect(60, y, 80, 30))); // overlaps [60..90]
         manyNarrowAtoms.push(sweepAtom(`${id}-a`, rect(10, y, 80, 30)));
         manyNarrowAtoms.push(sweepAtom(`${id}-b`, rect(60, y, 80, 30)));
-        if (i < MAX_SWEEP_COLLISION_PAIRS) {
+        if (i < 64) {
           widePairs.push({ idA: `${id}-a`, idB: `${id}-b`, selectorA: `#${id}-a`, selectorB: `#${id}-b` });
         }
         narrowPairs.push({ idA: `${id}-a`, idB: `${id}-b`, selectorA: `#${id}-a`, selectorB: `#${id}-b` });

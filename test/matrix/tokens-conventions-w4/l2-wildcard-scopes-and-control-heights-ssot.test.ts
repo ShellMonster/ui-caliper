@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { analyzeAtomsAndOptical } from '../../../src/core/pipeline.js';
 import {
   canonicalizeScope,
   matchesCanonicalScopeToken,
@@ -226,6 +227,72 @@ describe('L2 wildcard scope "*" SSOT & typed scope isolation (Item 687 Phase C)'
       'h-sel:cta-btn',
       'h-toolbar:tb-btn',
     ]);
+  });
+
+  it('evaluates rules[].pageMargin with scope: "*" end-to-end through analyzeAtomsAndOptical (guidelines.ts:291, kills M6)', () => {
+    const layoutSpec: LayoutSpec = {
+      version: 2,
+      rules: [
+        {
+          id: 'wild-margin',
+          platform: 'web',
+          scope: '*',
+          reference: 'viewport',
+          pageMargin: { startMin: 20, endMin: 20, unit: 'px' },
+        },
+      ],
+    };
+
+    const makeCard = (id: string, left: number, top: number, width: number): VisualAtom => ({
+      id,
+      kind: 'card',
+      tag: 'section',
+      label: id,
+      selector: `#${id}`,
+      regionId: 'main',
+      directParentId: 'root',
+      ancestorAtomIds: [],
+      rect: box(left, top, width, 120),
+    });
+
+    // Negative case: 3 cards at left=12, width=1256 (right=1268 in 1280px viewport) -> start=12, end=12 vs min 20 => delta -8 / -8
+    const narrowMarginAtoms = [
+      makeCard('card-1', 12, 20, 1256),
+      makeCard('card-2', 12, 160, 1256),
+      makeCard('card-3', 12, 300, 1256),
+    ];
+    const violating = analyzeAtomsAndOptical({
+      atoms: narrowMarginAtoms,
+      viewport: { width: 1280, height: 800 },
+      platform: 'web',
+      analyzerOptions: { layoutSpec },
+    });
+    expect(violating.specViolations).toHaveLength(1);
+    const v = violating.specViolations![0]!;
+    expect(v.basis).toBe('project-spec');
+    if (v.basis !== 'project-spec') throw new Error(`Expected project-spec violation, got ${v.basis}`);
+    expect(v.ruleId).toBe('wild-margin');
+    expect(v.measured.start).toBe(12);
+    expect(v.measured.end).toBe(12);
+    expect(v.delta.start).toBe(-8);
+    expect(v.delta.end).toBe(-8);
+    expect((violating.specSkips ?? []).some((s) => s.skipReason === 'scope-not-found')).toBe(false);
+    expect(violating.specSkips ?? []).toEqual([]);
+
+    // Positive safe case: 3 cards at left=24, width=1232 (right=1256 in 1280px viewport) -> start=24 >= 20, end=24 >= 20 -> 0 violations, 0 skips
+    const safeMarginAtoms = [
+      makeCard('card-ok-1', 24, 20, 1232),
+      makeCard('card-ok-2', 24, 160, 1232),
+      makeCard('card-ok-3', 24, 300, 1232),
+    ];
+    const clean = analyzeAtomsAndOptical({
+      atoms: safeMarginAtoms,
+      viewport: { width: 1280, height: 800 },
+      platform: 'web',
+      analyzerOptions: { layoutSpec },
+    });
+    expect(clean.specViolations ?? []).toEqual([]);
+    expect(clean.specSkips ?? []).toEqual([]);
   });
 });
 

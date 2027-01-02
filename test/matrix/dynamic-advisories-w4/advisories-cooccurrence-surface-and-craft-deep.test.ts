@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   computeBoundedPixelStep,
   evaluateColorSignals,
-  MAX_PIXEL_SAMPLES,
   srgbToOklch,
 } from '../../../src/core/advisories/color.js';
 import {
@@ -224,16 +223,17 @@ describe('advisories: S1 OKLCH hue ring, S10 concentric radius, and cross-rule d
     const emerald = srgbToOklch(0x10, 0xb9, 0x81);
     expect(emerald.h).toBeLessThan(240);
 
-    // Extreme aspect ratio strip still obeys <= MAX_PIXEL_SAMPLES (4096)
-    const step = computeBoundedPixelStep(203, 504);
-    expect(Math.ceil(203 / step) * Math.ceil(504 / step)).toBeLessThanOrEqual(MAX_PIXEL_SAMPLES);
+    // Extreme aspect ratio strip obeys exact stride 6 and <= 4096 samples (34 * 84 = 2856)
+    expect(computeBoundedPixelStep(203, 504)).toBe(6);
+    expect(Math.ceil(203 / 6) * Math.ceil(504 / 6)).toBe(2856);
 
     const indigoImg = solidImage(100, 100, [0x4f, 0x46, 0xe5]);
     const colorHit = evaluateColorSignals(
       baseStyles({ gradientCount: 2, gradientSurfaceAtomIds: ['g1', 'g2'] }),
       indigoImg,
     );
-    expect(colorHit.pixelReads).toBeLessThanOrEqual(MAX_PIXEL_SAMPLES);
+    expect(colorHit.pixelReads).toBe(2500);
+    expect(colorHit.pixelReads).toBeLessThanOrEqual(4096);
     expect(colorHit.signals.map((s) => s.id)).toEqual(['S1']);
 
     // Frame-backdrop brandColor proof exempts indigo pixels and records excludedBySpec count

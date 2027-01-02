@@ -105,11 +105,18 @@ describe('advisories color.ts deep knife-edges: OKLCH, transparent pixels, alpha
     // Out-of-range inputs clamp cleanly without NaN
     expect(Number.isFinite(srgbToOklch(-10, 300, 128).h)).toBe(true);
 
-    // Extreme strips: 1x5000, 5000x1, 1920x1080, 64x64 (exact 4096 -> step=1)
-    expect(computeBoundedPixelStep(64, 64)).toBe(1);
-    for (const [w, h] of [[1, 5000], [5000, 1], [1920, 1080], [203, 504]] as const) {
+    // Extreme strips: verify exact independent expected strides and hard 4096 pixel budget
+    const expectedSteps: ReadonlyArray<readonly [number, number, number]> = [
+      [64, 64, 1],
+      [1, 5000, 2],
+      [5000, 1, 2],
+      [1920, 1080, 23],
+      [203, 504, 6],
+    ];
+    for (const [w, h, expectedStep] of expectedSteps) {
       const step = computeBoundedPixelStep(w, h);
-      expect(Math.ceil(w / step) * Math.ceil(h / step)).toBeLessThanOrEqual(MAX_PIXEL_SAMPLES);
+      expect(step).toBe(expectedStep);
+      expect(Math.ceil(w / expectedStep) * Math.ceil(h / expectedStep)).toBeLessThanOrEqual(4096);
     }
   });
 

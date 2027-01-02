@@ -498,6 +498,6 @@ describe('dynamic grid & heading: uniform holes, masonry/brick exclusions, and h
       manySections.push(hAtom(`s${s}-h1`, 1, 14, 0, 0, { ancestorAtomIds: [`sec-${String(s).padStart(3, '0')}`] }));
       manySections.push(hAtom(`s${s}-h2`, 2, 24, 0, 40, { ancestorAtomIds: [`sec-${String(s).padStart(3, '0')}`] }));
     }
-    expect(analyzeHeadingHierarchyInversions(manySections)).toHaveLength(MAX_HEADING_INVERSIONS);
+    expect(analyzeHeadingHierarchyInversions(manySections)).toHaveLength(64);
   });
 });

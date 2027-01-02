@@ -235,7 +235,7 @@ describe('advisories consistency-typography-parse: bucketing, clustering, projec
       viewportWidth: 1280,
       typographySamples: manySamples,
     });
-    expect(built).toHaveLength(MAX_TYPOGRAPHY_CROSS_VIEW_OBSERVATIONS);
+    expect(built).toHaveLength(256);
     expect(built[0].complete).toBe(false);
     expect(built[0].truncated).toBe(true);
 

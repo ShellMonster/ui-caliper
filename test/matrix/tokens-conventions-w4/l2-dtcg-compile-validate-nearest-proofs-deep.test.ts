@@ -143,7 +143,8 @@ describe('L2 DTCG 2025.10 parsing & compilation: 32-hop aliases, composite typog
       ],
     };
     const compiled = compileDtcgToLayoutSpecV2(dtcgDoc, validMapping);
-    expect(compiled.formatVersion).toBe(DTCG_FORMAT_VERSION);
+    expect(DTCG_FORMAT_VERSION).toBe('2025.10');
+    expect(compiled.formatVersion).toBe('2025.10');
     expect(compiled.spec.version).toBe(2);
     expect(compiled.spec.designTokens).toHaveLength(2);
     expect(compiled.spec.designTokens![0].values.spacing).toEqual([8, 16, 24]);
