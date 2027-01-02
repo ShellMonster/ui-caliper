@@ -14,22 +14,10 @@ const LINKER_SPEC = '../../../../scripts/link-browser.cjs'
 const FORBIDDEN_LOADERS = new Set(['require', 'createRequire', 'eval', 'getBuiltinModule'])
 
 /**
- * Frozen grandfather list of pre-existing test files exceeding 800 lines.
- * Never add new entries here; all other `test/**\/*.test.ts` files must stay <= 800 lines.
+ * Permanently cleared (0 exemptions): every `test/**\/*.test.ts` file must stay <= 800 lines.
+ * Never re-introduce entries here.
  */
-const LEGACY_LONG_TEST_FILES = new Set<string>([
-  'test/architecture-ssot.test.ts',
-  'test/cross-platform-evaluation.test.ts',
-  'test/interface-coverage.test.ts',
-  'test/ios-control-states.test.ts',
-  'test/layers.test.ts',
-  'test/macos-adapter.test.ts',
-  'test/macos-interfaces.test.ts',
-  'test/native-bounds-evidence.test.ts',
-  'test/report-capture-coverage.test.ts',
-  'test/step-p2-spatial-bounds.test.ts',
-  'test/track3/integration/standards-chromium.test.ts',
-])
+export const LEGACY_LONG_TEST_FILES: ReadonlySet<string> = new Set<string>([]);
 
 const SSOT_OWNERS = {
   safeFsFlags: new Set(['runtime/safe-fs.ts']),
