@@ -11,7 +11,10 @@ import {
   validateExtendedWebRequestOptions,
 } from '../../../core/options-validation.js';
 import { MAX_PNG_PIXELS } from '../../../core/png-codec.js';
-import { sanitizeRouteUrlForProvenance } from '../../../core/url-sanitize.js';
+import {
+  sanitizeRouteUrlForProvenance,
+  sanitizeUrlForDisplay,
+} from '../../../core/url-sanitize.js';
 import type { LayerAttempt, ScanView } from '../../../core/types/scan.js';
 import type { LayerMeta } from '../../../core/types/scope.js';
 import { sanitizeArtifactSlug } from '../../../runtime/node-pipeline.js';
@@ -27,7 +30,6 @@ import { restoreAnimationShield } from '../coverage/quiescence.js';
 import {
   computeSessionPartitionFingerprint,
   loadProtectedStorageState,
-  redactEndpointUrl,
   summarizeLocalStorageInitDigests,
   summarizeStorageStateKeys,
   type LoadedStorageState,
@@ -213,7 +215,6 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
   const localStorageInitKeys = summarizeLocalStorageInitDigests(options.localStorageInit);
 
   const groups = groupPlannedObservations(plan);
-  let anyBudgetTruncated = plan.truncated;
   const totalPlannedObservations = plan.observations.length;
   const results: ScanView[] = [];
   let reportJsonPath: string | undefined;
@@ -250,6 +251,7 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
       let context: BrowserContext | undefined;
       let current: MainDocument | undefined;
       let animShieldToken: string | undefined;
+      let groupIncomplete = false;
       const deadline = createTargetDeadline(navTimeoutMs, started, checkOutputPath);
       deadline.bindCloseOnExpire(() => {
         if (context) void context.close().catch(() => {});
@@ -305,7 +307,7 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
           ...options.extractOptions,
           excludeOverlays: multiLayerEnabled ? true : options.extractOptions?.excludeOverlays,
         };
-        const slugUrl = sanitizeArtifactSlug(redactEndpointUrl(url));
+        const slugUrl = `${sanitizeArtifactSlug(sanitizeUrlForDisplay(url))}_${computeUrlFingerprint(url, url).slice(0, 8)}`;
         const slugVp = sanitizeArtifactSlug(vp.id);
         const runEnhancedHooks = plan.coverageMode === 'enhanced';
 
@@ -390,7 +392,7 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
                 requestedUrl: url,
                 httpStatus: main.httpStatus,
                 redirectedFrom: authRedirect?.redirectedFrom,
-                complete: !anyBudgetTruncated && !layerBudgetTruncated,
+                complete: !plan.truncated && !layerBudgetTruncated,
                 enableComparisons:
                   runEnhancedHooks ||
                   options.focusProbe === true ||
@@ -517,7 +519,7 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
                   : undefined;
               const redactedBase: ScanView = {
                 ...base,
-                url: redactEndpointUrl(main.url),
+                url: sanitizeRouteUrlForProvenance(main.url),
                 httpStatus: main.httpStatus,
                 ...authRedirect,
                 ...(extractionDiagnosticHint ? { extractionDiagnosticHint } : {}),
@@ -579,7 +581,7 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
           runRes.folds.stopReason === 'insufficient-net-viewport' ||
           runRes.folds.stopReason === 'infinite-scroll-cap';
         if (earlyFoldAbort) {
-          anyBudgetTruncated = true;
+          groupIncomplete = true;
         }
 
         if (
@@ -679,8 +681,7 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
         }
         const hadIncompleteLayers =
           initialFailures.length > 0 || attempts.some((a) => a.status !== 'succeeded');
-        if (hadIncompleteLayers) {
-          anyBudgetTruncated = true;
+        if (hadIncompleteLayers || groupIncomplete) {
           for (let i = 0; i < targetResults.length; i++) {
             const tv = targetResults[i];
             if (tv.provenance && tv.provenance.complete) {
@@ -760,7 +761,7 @@ export async function runWebScan(options: ScanTargetOptions): Promise<{
       if (groupViews) results.push(...groupViews);
     }
 
-    finalizePlanProvenance(results, anyBudgetTruncated);
+    finalizePlanProvenance(results, plan.truncated);
   } finally {
     try {
       await browser?.close();

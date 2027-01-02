@@ -264,12 +264,19 @@ describe('Round 3 Micro-Sweep Node Regressions (#1, #2, #4, #5, #9, #10, #12)', 
     expect(diffScanFindings(before, afterMissingSlot2, { sameConfiguration: true })[0].status).toBe('unverified');
     expect(diffExtendedScanViews(before, afterMissingSlot2).changes[0].status).toBe('unverified');
 
-    // Case B: page 2 present but complete: false
+    // Case B: page 2 present with complete: false -> target-group isolation allows healthy page 1 to resolve in diffScanFindings
+    // while keeping strict whole-plan incomparable in diffExtendedScanViews (and page 2's own findings stay unverified).
+    const beforeWithP2Finding = [
+      makeV2View({ url: 'http://127.0.0.1/p1', findings: [finding], provenance: p1, contrastPassedAtomIds: [] }),
+      makeV2View({ url: 'http://127.0.0.1/p2', findings: [finding], provenance: p2, contrastPassedAtomIds: [] }),
+    ];
     const afterIncompleteSlot2 = [
       makeV2View({ url: 'http://127.0.0.1/p1', findings: [], provenance: p1, contrastPassedAtomIds: ['A-1'] }),
       makeV2View({ url: 'http://127.0.0.1/p2', findings: [], provenance: { ...p2, complete: false } }),
     ];
-    expect(diffScanFindings(before, afterIncompleteSlot2, { sameConfiguration: true })[0].status).toBe('unverified');
+    const sdkIsolated = diffScanFindings(beforeWithP2Finding, afterIncompleteSlot2, { sameConfiguration: true });
+    expect(sdkIsolated.find((c) => c.url === 'http://127.0.0.1/p1')?.status).toBe('resolved');
+    expect(sdkIsolated.find((c) => c.url === 'http://127.0.0.1/p2')?.status).toBe('unverified');
     expect(diffExtendedScanViews(before, afterIncompleteSlot2).changes[0].status).toBe('unverified');
   });
 

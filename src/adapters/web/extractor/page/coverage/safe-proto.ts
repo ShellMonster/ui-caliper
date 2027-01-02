@@ -493,7 +493,7 @@ export function buildRealmSelector(el: Element, budget?: SharedCoverageBudget): 
     const parts: string[] = [];
     let cur: Element | null = node;
     let depth = 0;
-    while (cur && cur !== doc.body && cur !== doc.documentElement && depth < 5) {
+    while (cur && cur !== doc.body && cur !== doc.documentElement && depth < 8) {
       const parent: Element | null = cur.parentElement;
       const tag = safeLower(cur.tagName);
       if (!parent) {

@@ -496,18 +496,26 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
   const maxWitnesses = Math.min(MAX_ACTION_WITNESSES, Math.max(1, options.maxWitnesses ?? MAX_ACTION_WITNESSES));
   const maxDomNodes = Math.max(1, Math.floor(options.maxDomNodes ?? MAX_COVERAGE_DOM_NODES));
 
-  const witnesses: ActionWitness[] = [];
+  const collected: Array<{ readonly domIdx: number; readonly witness: ActionWitness }> = [];
   const parentProseCache = new WeakMap<Element, boolean>();
   let truncated = false;
+
+  // Partition visible action candidates into two priority queues so borderless action links/buttons
+  // and non-<button> action text (not covered by T0 pill wall checks) claim quota first.
+  interface ActionCandidate {
+    readonly domIdx: number;
+    readonly node: Element;
+    readonly style: CSSStyleDeclaration;
+    readonly rect: DOMRect;
+    readonly visibleElBox: BoxRect;
+    readonly wall: boolean;
+  }
+  const highPriority: ActionCandidate[] = [];
+  const lowPriority: ActionCandidate[] = [];
 
   for (let i = 0; i < domIndex.elements.length; i++) {
     const node = domIndex.elements[i];
     if (!isActionCandidateElement(node)) continue;
-    if (budget.actionCount >= maxWitnesses) {
-      truncated = true;
-      break;
-    }
-
     if (isDisabledOrInertInRealm(node)) continue;
     if (isAncestorCollapsedOrHidden(node, cache.getStyle)) continue;
 
@@ -524,6 +532,31 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
     if (visibleElBox.width * visibleElBox.height < rect.width * rect.height * 0.25) continue;
 
     if (isFullCardLinkSize(node, rect) || isInlineProseLink(node, cache, parentProseCache)) continue;
+
+    const wall = hasDistinctVisualWall(node, style, cache.getStyle);
+    if (isBorderedFieldPlaceholderTrigger(node, style, rect, wall)) continue;
+
+    const candidate: ActionCandidate = { domIdx: i, node, style, rect, visibleElBox, wall };
+    if (!wall || node.tagName !== 'BUTTON') {
+      highPriority.push(candidate);
+    } else {
+      lowPriority.push(candidate);
+    }
+  }
+
+  const orderedCandidates =
+    highPriority.length > 0 && lowPriority.length > 0
+      ? [...highPriority, ...lowPriority]
+      : highPriority.length > 0
+        ? highPriority
+        : lowPriority;
+
+  for (let ci = 0; ci < orderedCandidates.length; ci++) {
+    const { domIdx, node, style, rect, visibleElBox, wall } = orderedCandidates[ci];
+    if (budget.actionCount >= maxWitnesses) {
+      truncated = true;
+      break;
+    }
 
     const subtree = inspectActionChildSubtree(node, doc, cache, budget, maxDomNodes);
     if (subtree.truncated) truncated = true;
@@ -564,8 +597,6 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
       ? (minFontWeight ?? elFontWeight)
       : (maxFontWeight ?? elFontWeight);
 
-    const wall = hasDistinctVisualWall(node, style, cache.getStyle);
-    if (isBorderedFieldPlaceholderTrigger(node, style, rect, wall)) continue;
     const containerEl = getComposedParentInRealm(node);
     const beforeStrTrunc = budget.stringTruncated;
     const containerSel = containerEl ? buildRealmSelector(containerEl, budget) : 'root';
@@ -587,27 +618,31 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
         : undefined;
 
     budget.actionCount++;
-    witnesses.push({
-      kind: 'action',
-      frameId,
-      subject: {
-        id: budget.nextWitnessId('W-action'),
-        scope: scopeId,
-        container: containerSel,
-        selector: nodeSel,
-        rect: toBoxRect(rect),
-        ...(normalizedLabel ? { label: normalizedLabel } : {}),
-        ...(labelTruncated ? { labelTruncated: true } : {}),
+    collected.push({
+      domIdx,
+      witness: {
+        kind: 'action',
+        frameId,
+        subject: {
+          id: budget.nextWitnessId('W-action'),
+          scope: scopeId,
+          container: containerSel,
+          selector: nodeSel,
+          rect: toBoxRect(rect),
+          ...(normalizedLabel ? { label: normalizedLabel } : {}),
+          ...(labelTruncated ? { labelTruncated: true } : {}),
+        },
+        lines,
+        size: round2(fontSize),
+        weight: fontWeight,
+        wall,
+        enabled: true,
+        ...(verifiedColorRgb ? { colorRgb: verifiedColorRgb } : {}),
+        ...(verifiedColorRgb && uniformStyle.cssBgRgb ? { cssBgRgb: uniformStyle.cssBgRgb } : {}),
       },
-      lines,
-      size: round2(fontSize),
-      weight: fontWeight,
-      wall,
-      enabled: true,
-      ...(verifiedColorRgb ? { colorRgb: verifiedColorRgb } : {}),
-      ...(verifiedColorRgb && uniformStyle.cssBgRgb ? { cssBgRgb: uniformStyle.cssBgRgb } : {}),
     });
   }
 
-  return { witnesses, truncated };
+  collected.sort((a, b) => a.domIdx - b.domIdx);
+  return { witnesses: collected.map((entry) => entry.witness), truncated };
 }

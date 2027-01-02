@@ -221,13 +221,20 @@ export function diffScanFindings(
 
   if (anyProvenance) {
     const plan = evaluateV2PlanComparability(before, after);
+    const hasIntegrityDefect = plan.reasons.some(
+      (r) =>
+        r === 'missing-configuration-provenance' ||
+        r === 'unsupported-report-schema-version' ||
+        r === 'missing-observation-key' ||
+        r.includes('malformed-'),
+    );
     const changes: FindingChange[] = [];
     for (const key of plan.allKeys) {
       const left = plan.previous.get(key) ?? [];
       const right = plan.current.get(key) ?? [];
       const comparable =
         options.sameConfiguration === true &&
-        plan.planComparable &&
+        !hasIntegrityDefect &&
         plan.slotComparableMap.get(key) === true;
       changes.push(
         ...diffSlotFindings({

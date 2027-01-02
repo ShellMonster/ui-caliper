@@ -1,6 +1,6 @@
 import type { ReportLang, ViewportPreset } from '../../../core/types/base.js';
 import type { ScanView, ViewProvenance } from '../../../core/types/scan.js';
-import { redactSecretsInText, sanitizeUrlForDisplay } from '../../../core/url-sanitize.js';
+import { redactSecretsInText, sanitizeRouteUrlForProvenance } from '../../../core/url-sanitize.js';
 import {
   protectNativeInputs,
   writeNativeReports,
@@ -85,7 +85,7 @@ export function buildFailedScanView(params: {
   const message = redactSecretsInText(rawMessage);
   const safeFailure = params.failure ? redactSecretsInText(params.failure) : undefined;
   return {
-    url: sanitizeUrlForDisplay(params.currentUrl ?? params.url),
+    url: sanitizeRouteUrlForProvenance(params.currentUrl ?? params.url),
     title: '',
     platform: 'web',
     unit: 'px',
@@ -100,38 +100,66 @@ export function buildFailedScanView(params: {
   };
 }
 
+function provenanceTargetGroupKey(v: ScanView): string {
+  const p = v.provenance;
+  if (!p) {
+    return JSON.stringify([
+      v.url,
+      v.platform ?? 'web',
+      v.viewport.id,
+      v.analysis.viewport.width,
+      v.analysis.viewport.height,
+      v.colorScheme ?? 'no-preference',
+    ]);
+  }
+  const k = p.key;
+  return JSON.stringify([
+    k.requested || p.urlFingerprint || v.url,
+    k.platform,
+    k.profile,
+    k.width,
+    k.height,
+    k.scheme,
+  ]);
+}
+
 /**
  * Canonical whole-plan v2 provenance finalizer shared by `runner.ts` and `cdp-runner.ts`.
- * Propagates plan-level incompleteness (`planTruncated`, any error view, incomplete layer
- * attempts, or any truncated view) across every view in the plan, and normalizes sequential
- * `ordinal` / `planned` / `key.ordinal` BEFORE report persistence.
+ * Isolates `complete` per target observation group (`requested route + viewport + color scheme`)
+ * so a failure or truncation on one URL never contaminates healthy sibling URLs, while
+ * still propagating within the same target group (multi-fold / multi-layer) and honoring
+ * explicit plan-level truncation (`planTruncated`, e.g. `maxObservations`).
  */
 export function finalizePlanProvenance(
   results: ScanView[],
   planTruncated = false,
 ): void {
   if (results.length === 0 || !results.some((v) => v.provenance)) return;
-  const hasAnyErrorOrIncomplete =
-    planTruncated ||
-    results.some(
-      (v) =>
-        Boolean(v.error) ||
-        Boolean(v.layerAttempts?.some((a) => a.status !== 'succeeded')) ||
-        Boolean(v.analysis.coverage?.geometry.truncated) ||
-        Boolean(v.analysis.coverage?.atoms.truncated) ||
-        Boolean(v.analysis.perf.truncation) ||
-        v.provenance?.complete === false,
-    );
+  const incompleteGroups = new Set<string>();
+  for (const v of results) {
+    if (!v.provenance) continue;
+    const incomplete =
+      Boolean(v.error) ||
+      Boolean(v.layerAttempts?.some((a) => a.status !== 'succeeded')) ||
+      Boolean(v.analysis.coverage?.geometry.truncated) ||
+      Boolean(v.analysis.coverage?.atoms.truncated) ||
+      Boolean(v.analysis.perf.truncation) ||
+      v.provenance.complete === false;
+    if (incomplete) {
+      incompleteGroups.add(provenanceTargetGroupKey(v));
+    }
+  }
   for (let i = 0; i < results.length; i++) {
     const v = results[i];
     if (!v.provenance) continue;
+    const groupIncomplete = planTruncated || incompleteGroups.has(provenanceTargetGroupKey(v));
     results[i] = {
       ...v,
       provenance: {
         ...v.provenance,
         ordinal: i + 1,
         planned: results.length,
-        complete: hasAnyErrorOrIncomplete ? false : v.provenance.complete,
+        complete: groupIncomplete ? false : v.provenance.complete,
         key: { ...v.provenance.key, ordinal: i + 1 },
       },
     };

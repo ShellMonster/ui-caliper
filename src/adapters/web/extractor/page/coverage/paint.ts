@@ -250,7 +250,7 @@ export function collectPaintWitnesses(options: CollectPaintOptions): CollectPain
     const node = domIndex.elements[i];
     if (
       budget.coverCandidates >= maxCandidates ||
-      budget.coverRays + MIN_DISPERSED_HITS > maxRays ||
+      budget.coverRays >= maxRays ||
       (typeof performance !== 'undefined' && performance.now() - paintStartMs >= MAX_PAINT_MS)
     ) {
       truncated = true;
@@ -299,8 +299,6 @@ export function collectPaintWitnesses(options: CollectPaintOptions): CollectPain
     const lines = getVisibleTextLineRects(node, clip, doc);
     if (lines.length === 0) continue;
 
-    budget.coverCandidates++;
-
     const primary = lines[0];
     const insetX = Math.min(3, primary.width * 0.2);
     const insetY = Math.min(2, primary.height * 0.25);
@@ -312,12 +310,50 @@ export function collectPaintWitnesses(options: CollectPaintOptions): CollectPain
       [primary.midX, primary.bottom - insetY],
     ];
 
+    // Fast single-ray center pre-screen: if the topmost hit element at center is the text host
+    // itself or one of its composed descendants, no foreground sibling occludes this line.
+    // Early-exit without consuming `coverCandidates` or firing the remaining 4 corner rays.
+    budget.coverRays++;
+    let sampleRays = 1;
+    const centerStack = getHitStack(points[0][0], points[0][1]);
+    const centerTop = centerStack[0];
+    if (centerTop && (centerTop === node || isComposedDescendantOrSame(node, centerTop))) {
+      continue;
+    }
+
+    budget.coverCandidates++;
+
     const frontCounts = new Map<Element, number>();
-    let sampleRays = 0;
     let bestFrontSoFar: Element | null = null;
     let bestHitsSoFar = 0;
 
-    for (let rIdx = 0; rIdx < points.length; rIdx++) {
+    const recordHitStack = (stack: readonly Element[]): void => {
+      if (stack.length === 0) return;
+      const subjectIdx = stack.findIndex((el) => el === node || isComposedDescendantOrSame(node, el));
+      const topEl = stack[0];
+      if (
+        topEl &&
+        topEl !== node &&
+        !isComposedDescendantOrSame(node, topEl) &&
+        !isComposedDescendantOrSame(topEl, node) &&
+        subjectIdx > 0
+      ) {
+        const nextCnt = (frontCounts.get(topEl) ?? 0) + 1;
+        frontCounts.set(topEl, nextCnt);
+        if (nextCnt > bestHitsSoFar) {
+          bestHitsSoFar = nextCnt;
+          bestFrontSoFar = topEl;
+        }
+      }
+    };
+
+    recordHitStack(centerStack);
+
+    for (let rIdx = 1; rIdx < points.length; rIdx++) {
+      const remainingRays = points.length - rIdx;
+      if (bestHitsSoFar + remainingRays < MIN_DISPERSED_HITS) {
+        break;
+      }
       const [px, py] = points[rIdx];
       if (
         budget.coverRays >= maxRays ||
@@ -328,27 +364,8 @@ export function collectPaintWitnesses(options: CollectPaintOptions): CollectPain
       }
       budget.coverRays++;
       sampleRays++;
-      const stack = getHitStack(px, py);
-      if (stack.length > 0) {
-        const subjectIdx = stack.findIndex((el) => el === node || isComposedDescendantOrSame(node, el));
-        const topEl = stack[0];
-        if (
-          topEl &&
-          topEl !== node &&
-          !isComposedDescendantOrSame(node, topEl) &&
-          !isComposedDescendantOrSame(topEl, node) &&
-          subjectIdx > 0
-        ) {
-          const nextCnt = (frontCounts.get(topEl) ?? 0) + 1;
-          frontCounts.set(topEl, nextCnt);
-          if (nextCnt > bestHitsSoFar) {
-            bestHitsSoFar = nextCnt;
-            bestFrontSoFar = topEl;
-          }
-        }
-      }
-      const remainingRays = points.length - rIdx - 1;
-      if (bestHitsSoFar + remainingRays < MIN_DISPERSED_HITS) {
+      recordHitStack(getHitStack(px, py));
+      if (bestHitsSoFar + (points.length - rIdx - 1) < MIN_DISPERSED_HITS) {
         break;
       }
     }

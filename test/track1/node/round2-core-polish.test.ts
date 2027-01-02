@@ -183,7 +183,7 @@ describe('Round 2 Core Polish (Group 1, Items 1-6)', () => {
     expect(crowdedFromA).toHaveLength(0);
     expect(out.skips.some((s) => s.reason === 'neighbor-probe-budget-exhausted')).toBe(true);
 
-    // End-to-end pipeline propagation: geometry.truncated must be true
+    // End-to-end pipeline propagation: extension recall truncation records in coverage.extensions without polluting core geometry.truncated
     const ctx = makeCtx(1280, 800, [], []);
     const res = analyzeAtomsAndOptical({
       atoms: [],
@@ -194,7 +194,11 @@ describe('Round 2 Core Polish (Group 1, Items 1-6)', () => {
       extendedContext: ctx,
       buttonCorners: buttons,
     });
-    expect(res.coverage?.geometry.truncated).toBe(true);
+    expect(res.coverage?.geometry.truncated).toBe(false);
+    expect(res.coverage?.extensions).toEqual({
+      truncated: true,
+      truncatedChannels: ['recall'],
+    });
   });
 
   it('#2: card-padding binary-searches nearest same-row peer B behind 64 distant left cards without false vertical asymmetry', () => {
