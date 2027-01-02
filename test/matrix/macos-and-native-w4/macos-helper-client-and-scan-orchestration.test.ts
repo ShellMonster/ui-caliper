@@ -16,9 +16,6 @@ import {
   summarizeMacOSEvidence,
 } from '../../../src/adapters/macos/scan.js';
 import {
-  MACOS_CAPTURE_SCHEMA_VERSION,
-  MACOS_PLATFORM,
-  MACOS_UNIT,
   MacOSCaptureAdapterError,
   type MacOSCaptureErrorCode,
 } from '../../../src/adapters/macos/types.js';
@@ -42,9 +39,9 @@ describe('macOS helper-client subprocess boundary & error contracts', () => {
       expect(args).toEqual(['version', '--compact']);
       return {
         stdout: JSON.stringify({
-          schemaVersion: MACOS_CAPTURE_SCHEMA_VERSION,
-          platform: MACOS_PLATFORM,
-          unit: MACOS_UNIT,
+          schemaVersion: '1.0.0',
+          platform: 'macos',
+          unit: 'pt',
         }),
         stderr: '',
         exitCode: 0,

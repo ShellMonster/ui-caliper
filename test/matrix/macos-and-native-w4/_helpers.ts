@@ -1,17 +1,14 @@
 import { buildMacOSSnapshot } from '../../../src/adapters/macos/mapper/snapshot.js';
 import { parseMacOSCaptureResponse } from '../../../src/adapters/macos/protocol/parse.js';
-import {
-  MACOS_CAPTURE_SCHEMA_VERSION,
-  MACOS_PLATFORM,
-  MACOS_UNIT,
-  type MacOSAdaptOptions,
-  type MacOSAXNodeSnapshot,
-  type MacOSAXRoleCategory,
-  type MacOSCaptureResponse,
-  type MacOSCaptureSnapshot,
-  type MacOSDisplayMetadata,
-  type MacOSScreenshotInfo,
-  type MacOSWindowMetadata,
+import type {
+  MacOSAdaptOptions,
+  MacOSAXNodeSnapshot,
+  MacOSAXRoleCategory,
+  MacOSCaptureResponse,
+  MacOSCaptureSnapshot,
+  MacOSDisplayMetadata,
+  MacOSScreenshotInfo,
+  MacOSWindowMetadata,
 } from '../../../src/adapters/macos/types.js';
 import type { ParsedNativeTypography } from '../../../src/adapters/native-typography.js';
 import { makeBoxRect, round2 } from '../../../src/core/geometry.js';
@@ -192,9 +189,9 @@ export function makeMacOSPayload(opts: MacPayloadOptions): MacOSCaptureResponse 
     coordinateSpace: { globalOriginPt: origin, localOriginPt: { x: 0, y: 0 }, globalYAxis: 'down', scaleFactor: scale },
   };
   return {
-    schemaVersion: MACOS_CAPTURE_SCHEMA_VERSION,
-    platform: MACOS_PLATFORM,
-    unit: MACOS_UNIT,
+    schemaVersion: '1.0.0',
+    platform: 'macos',
+    unit: 'pt',
     status: opts.status ?? 'ok',
     capturedAt: '2026-06-01T12:00:00.000Z',
     permissions: { accessibility: true, screenRecording: true },

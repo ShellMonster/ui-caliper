@@ -10,7 +10,6 @@ import {
   computeSharedFrameOpticalOcclusions,
   isModalBackdropLayerKind,
   isNativeBackdropCoverageRect,
-  MAX_SIBLING_BACKDROP_PROPAGATION_BUDGET,
   type NativeLayerOcclusionNode,
 } from '../../../src/adapters/native-layer-occlusions.js';
 import type { VisualAtom } from '../../../src/core/types/atom.js';
@@ -261,7 +260,7 @@ describe('native-layer-occlusions.ts stacking propagation, band merge, backdrop 
     const plan = computeSharedFrameOpticalOcclusionPlan(manyNodes, vp, true);
     expect(plan.siblingBackdropPropagationTruncated).toBe(true);
     const overflowCount = plan.overflowByLayer.filter(
-      (o) => o !== undefined && o.limit === MAX_SIBLING_BACKDROP_PROPAGATION_BUDGET,
+      (o) => o !== undefined && o.limit === 256,
     ).length;
     expect(overflowCount).toBeGreaterThan(0);
 

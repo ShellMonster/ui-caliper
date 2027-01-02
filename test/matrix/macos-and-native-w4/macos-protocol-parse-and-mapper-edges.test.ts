@@ -10,26 +10,17 @@ import {
 import { parseMacOSCaptureResponse } from '../../../src/adapters/macos/protocol/parse.js';
 import {
   assertConsistentRect,
-  ORIGIN_EPSILON,
-  RECT_EPSILON,
   validateClippedLocalPtAgainstWindow,
   validateMacOSTargetEvidence,
 } from '../../../src/adapters/macos/protocol/target.js';
-import {
-  MACOS_CAPTURE_SCHEMA_VERSION,
-  MAX_MACOS_DISPLAYS,
-  MAX_MACOS_WARNINGS,
-  MacOSCaptureAdapterError,
-} from '../../../src/adapters/macos/types.js';
+import { MacOSCaptureAdapterError } from '../../../src/adapters/macos/types.js';
 import { box, makeMacOSPayload } from './_helpers.js';
 
 describe('macOS protocol parser (parse.ts) strict bounds, size budgets, and schema enforcement', () => {
   it('enforces maxBytes across string, Buffer, and object inputs including UTF-8 escapes, surrogates, circular refs, and bigint', () => {
     const valid = makeMacOSPayload({ children: [] });
     const validJson = JSON.stringify(valid);
-    expect(parseMacOSCaptureResponse(Buffer.from(validJson, 'utf8')).schemaVersion).toBe(
-      MACOS_CAPTURE_SCHEMA_VERSION,
-    );
+    expect(parseMacOSCaptureResponse(Buffer.from(validJson, 'utf8')).schemaVersion).toBe('1.0.0');
 
     // String & Buffer byte budget
     expect(() => parseMacOSCaptureResponse(validJson, { maxBytes: 1024 })).toThrow(MacOSCaptureAdapterError);
@@ -119,18 +110,18 @@ describe('macOS protocol parser (parse.ts) strict bounds, size budgets, and sche
           ...base.window!,
           coordinateSpace: {
             ...base.window!.coordinateSpace,
-            globalOriginPt: { x: 100 + ORIGIN_EPSILON + 0.1, y: 60 },
+            globalOriginPt: { x: 100.61, y: 60 },
           },
         },
       }),
     ).toThrow(/globalOriginPt/);
 
-    // Displays & warnings hard limits
-    const tooManyDisplays = Array.from({ length: MAX_MACOS_DISPLAYS + 1 }, () => base.displays[0]);
+    // Displays (max 32) & warnings (max 256) hard limits
+    const tooManyDisplays = Array.from({ length: 33 }, () => base.displays[0]);
     expect(() => parseMacOSCaptureResponse({ ...base, displays: tooManyDisplays })).toThrow(
       /displays count/,
     );
-    const tooManyWarnings = Array.from({ length: MAX_MACOS_WARNINGS + 1 }, (_, i) => ({
+    const tooManyWarnings = Array.from({ length: 257 }, (_, i) => ({
       code: `w${i}`,
       message: 'warn',
     }));
@@ -174,10 +165,10 @@ describe('macOS target geometry & evidence validation (target.ts)', () => {
 
     // Exact boundary within RECT_EPSILON (0.06): 0.05 passes, 0.08 fails
     assertConsistentRect({ ...good, right: good.right + 0.05 }, 'edge-ok');
-    expect(() => assertConsistentRect({ ...good, right: good.right + RECT_EPSILON + 0.02 }, 'r')).toThrow(/right/);
-    expect(() => assertConsistentRect({ ...good, bottom: good.bottom + RECT_EPSILON + 0.02 }, 'b')).toThrow(/bottom/);
-    expect(() => assertConsistentRect({ ...good, midX: good.midX + RECT_EPSILON + 0.02 }, 'mx')).toThrow(/midX/);
-    expect(() => assertConsistentRect({ ...good, midY: good.midY + RECT_EPSILON + 0.02 }, 'my')).toThrow(/midY/);
+    expect(() => assertConsistentRect({ ...good, right: good.right + 0.08 }, 'r')).toThrow(/right/);
+    expect(() => assertConsistentRect({ ...good, bottom: good.bottom + 0.08 }, 'b')).toThrow(/bottom/);
+    expect(() => assertConsistentRect({ ...good, midX: good.midX + 0.08 }, 'mx')).toThrow(/midX/);
+    expect(() => assertConsistentRect({ ...good, midY: good.midY + 0.08 }, 'my')).toThrow(/midY/);
     expect(() => assertConsistentRect({ ...good, width: -1 }, 'neg-w')).toThrow(/non-negative/);
     expect(() => assertConsistentRect({ ...good, right: 5, width: 100 }, 'inv')).toThrow(/inverted/);
     expect(() => assertConsistentRect({ ...good, left: Number.NaN }, 'nan')).toThrow(/finite/);
