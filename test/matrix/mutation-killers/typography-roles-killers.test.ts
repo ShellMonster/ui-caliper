@@ -6,7 +6,6 @@ import {
   isCompleteTypographyCoverage,
   isEyebrowHeadingCandidate,
   isPureUppercaseAscii,
-  MAX_TYPOGRAPHY_SAMPLES,
   sanitizeTypographySamples,
   typographySampleFromAtom,
   validateTypographyCoverageShape,
@@ -149,8 +148,8 @@ describe('mutation killers: typography-roles.ts', () => {
       validateTypographyCoverageShape({
         state: 'measured',
         truncated: false,
-        samplesCollected: MAX_TYPOGRAPHY_SAMPLES,
-        samplesRetained: MAX_TYPOGRAPHY_SAMPLES,
+        samplesCollected: 512,
+        samplesRetained: 512,
         rolesCovered: ['button-solid'],
       }),
     ).toBeNull();
@@ -158,8 +157,8 @@ describe('mutation killers: typography-roles.ts', () => {
       validateTypographyCoverageShape({
         state: 'measured',
         truncated: false,
-        samplesCollected: MAX_TYPOGRAPHY_SAMPLES + 1,
-        samplesRetained: MAX_TYPOGRAPHY_SAMPLES,
+        samplesCollected: 513,
+        samplesRetained: 512,
         rolesCovered: ['button-solid'],
       }),
     ).not.toBeNull();

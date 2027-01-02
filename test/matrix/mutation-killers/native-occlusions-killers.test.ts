@@ -3,7 +3,6 @@ import {
   computeAtomsUnionRect,
   computeSharedFrameOpticalOcclusionPlan,
   isNativeBackdropCoverageRect,
-  MAX_SIBLING_BACKDROP_PROPAGATION_BUDGET,
   MIN_VISIBLE_BACKDROP_ALPHA,
   type NativeLayerOcclusionNode,
 } from '../../../src/adapters/native-layer-occlusions.js';
@@ -166,9 +165,14 @@ describe('mutation killers: adapters/native-layer-occlusions.ts', () => {
     const hPlan = computeSharedFrameOpticalOcclusionPlan(hNodes, vp, true);
     expect(hPlan.occlusionsByLayer[0]).toEqual([makeRect(100, 100, 300, 200)]);
 
-    // Exact > 32 rects path in pruneSubsumedRects (L209-325): 40 unique rects where 1 big container subsumes 35 inner rects
-    const manyAtoms: VisualAtom[] = [makeAtom('BIG', makeRect(0, 0, 300, 300))];
-    for (let i = 0; i < 35; i++) {
+    // Exact > 32 rects path in pruneSubsumedRects (L192, L194, L209-325):
+    // 1 big container (0..300 x 0..300) subsumes 35 inner rects INCLUDING top-flush (top===0) and bottom-flush (bottom===300) rects!
+    const manyAtoms: VisualAtom[] = [
+      makeAtom('BIG', makeRect(0, 0, 300, 300)),
+      makeAtom('FLUSH-TOP', makeRect(10, 0, 40, 20)),
+      makeAtom('FLUSH-BOT', makeRect(10, 280, 40, 300)),
+    ];
+    for (let i = 0; i < 33; i++) {
       manyAtoms.push(makeAtom(`IN-${i}`, makeRect(5 + i * 5, 5 + i * 5, 10 + i * 5, 10 + i * 5)));
     }
     for (let i = 0; i < 5; i++) {
@@ -243,7 +247,27 @@ describe('mutation killers: adapters/native-layer-occlusions.ts', () => {
     expect(layerOvPlan.overflowByLayer[2]).toEqual({ count: 257, limit: 256, scope: 'layer' });
     expect(layerOvPlan.overflowByLayer[1]).toEqual({ count: 257, limit: 256, scope: 'sibling-propagation' });
 
-    // 2b. Exact 256 rects (128 + 128 across 2 earlier siblings) must NOT overflow (kills L576 > -> >= and L586 > -> >=!)
+    // 2b. Exact 256 rects in a single sibling (1 earlier sibling) AND exact 128+128 across 2 earlier siblings must NOT overflow (kills L576 > -> >= and L586 > -> >=!)
+    const rects256 = makeStaggeredRects(256, 0, 0);
+    const exactSingle256Plan = computeSharedFrameOpticalOcclusionPlan(
+      [
+        { parentLayerIndex: null, role: 'base', atoms: [] },
+        { parentLayerIndex: 0, role: 'embedded', siblingDrawOrder: { parentKey: 'eq1', childIndex: 0 }, atoms: [] },
+        {
+          parentLayerIndex: 0,
+          role: 'embedded',
+          siblingDrawOrder: { parentKey: 'eq1', childIndex: 1 },
+          backdropRects: rects256,
+          atoms: [],
+        },
+      ],
+      vp,
+      true,
+    );
+    expect(exactSingle256Plan.siblingBackdropPropagationTruncated).toBe(false);
+    expect(exactSingle256Plan.overflowByLayer[1]).toBeUndefined();
+    expect(exactSingle256Plan.occlusionsByLayer[1]?.length).toBe(256);
+
     const rects128 = makeStaggeredRects(128, 0, 0);
     const exact256Plan = computeSharedFrameOpticalOcclusionPlan(
       [
@@ -291,14 +315,62 @@ describe('mutation killers: adapters/native-layer-occlusions.ts', () => {
     expect(fullClearsOverflow.overflowByLayer[1]).toBeUndefined();
     expect(fullClearsOverflow.occlusionsByLayer[1]).toEqual([makeRect(0, 0, 2000, 2000)]);
 
-    // 3. Multi-sibling cumulative ref budget > MAX_SIBLING_BACKDROP_PROPAGATION_BUDGET (256):
-    // 4 siblings: sib3 has 130 staggered rects; sib2 gets 130 (total=130 <= 256), sib1 would get 130 (total=260 > 256 -> budgetExceeded!), sib0 hits budgetExceeded!
+    // 2d. Kill L612 M-106 (`if (budgetExceeded) continue`):
+    // sib3 has 257 rects (left-half [0..1000] + 256 tiny staggered rects inside right-half x>=1001) -> triggers budgetExceeded on sib2.
+    // sib2 has right-half [1000..2000]. Real code hits L612 `continue` so suffixFull stays false;
+    // under M-106 (L612 disabled), sib2 merges right-half with left-half+256 tiny rects -> compacts to full-viewport and sets suffixFull=true!
+    // Then sib1 (which carries an explicit full-viewport rect) gets short-circuited by L603 `if (suffixFull) continue` and NEVER resets budgetExceeded=false,
+    // causing sib0 to falsely keep overflowByLayer[1] instead of receiving [fullViewport]!
+    const halfPlus256 = [makeRect(0, 0, 1000, 2000), ...makeStaggeredRects(256, 1002, 2)];
+    const m106Plan = computeSharedFrameOpticalOcclusionPlan(
+      [
+        { parentLayerIndex: null, role: 'base', atoms: [] },
+        { parentLayerIndex: 0, role: 'embedded', siblingDrawOrder: { parentKey: 'm106', childIndex: 0 }, atoms: [] },
+        {
+          parentLayerIndex: 0,
+          role: 'embedded',
+          siblingDrawOrder: { parentKey: 'm106', childIndex: 1 },
+          backdropRects: [makeRect(0, 0, 2000, 2000)],
+          atoms: [],
+        },
+        {
+          parentLayerIndex: 0,
+          role: 'embedded',
+          siblingDrawOrder: { parentKey: 'm106', childIndex: 2 },
+          backdropRects: [makeRect(1000, 0, 2000, 2000)],
+          atoms: [],
+        },
+        {
+          parentLayerIndex: 0,
+          role: 'embedded',
+          siblingDrawOrder: { parentKey: 'm106', childIndex: 3 },
+          backdropRects: halfPlus256,
+          atoms: [],
+        },
+      ],
+      vp,
+      true,
+    );
+    expect(m106Plan.overflowByLayer[1]).toBeUndefined();
+    expect(m106Plan.occlusionsByLayer[1]).toEqual([makeRect(0, 0, 2000, 2000)]);
+
+    // 3. Multi-sibling cumulative ref budget > 256 (kills L588 MUT-TRUNC & L612 continue!):
+    // sib3 has 130 staggered rects; sib2 gets 130 (total=130 <= 256); sib1 triggers budgetExceeded (total=260 > 256)
+    // AND carries 10 distinct own backdropRects. Under real code L612 skips merging sib1's 10 rects into suffixRects,
+    // so sib0's reported overflow count stays 260 (under M-101/M-106 sib1's 10 rects leak into suffixRects -> 270!).
     const rects130 = makeStaggeredRects(130, 0, 0);
+    const rects10Extra = makeStaggeredRects(10, 1000, 1000);
     const sibBudgetPlan = computeSharedFrameOpticalOcclusionPlan(
       [
         { parentLayerIndex: null, role: 'base', atoms: [] },
         { parentLayerIndex: 0, role: 'embedded', siblingDrawOrder: { parentKey: 'p', childIndex: 0 }, atoms: [] },
-        { parentLayerIndex: 0, role: 'embedded', siblingDrawOrder: { parentKey: 'p', childIndex: 1 }, atoms: [] },
+        {
+          parentLayerIndex: 0,
+          role: 'embedded',
+          siblingDrawOrder: { parentKey: 'p', childIndex: 1 },
+          backdropRects: rects10Extra,
+          atoms: [],
+        },
         { parentLayerIndex: 0, role: 'embedded', siblingDrawOrder: { parentKey: 'p', childIndex: 2 }, atoms: [] },
         {
           parentLayerIndex: 0,
@@ -315,16 +387,45 @@ describe('mutation killers: adapters/native-layer-occlusions.ts', () => {
     expect(sibBudgetPlan.occlusionsByLayer[3]?.length).toBe(130);
     expect(sibBudgetPlan.overflowByLayer[2]).toEqual({
       count: 260,
-      limit: MAX_SIBLING_BACKDROP_PROPAGATION_BUDGET,
+      limit: 256,
       scope: 'sibling-propagation',
     });
     expect(sibBudgetPlan.overflowByLayer[1]).toEqual({
       count: 260,
-      limit: MAX_SIBLING_BACKDROP_PROPAGATION_BUDGET,
+      limit: 256,
       scope: 'sibling-propagation',
     });
 
-    // 4. Descendant combining inherited (130) + own (130) = 260 > 256 triggers L689-690 overflow!
+    // 4. Descendant combining inherited + own: exact 128 + 128 = 256 must NOT overflow (kills L689 > -> >=!),
+    // while 130 + 130 = 260 > 256 MUST overflow (L689-690)!
+    const rects128b = makeStaggeredRects(128, 600, 600);
+    const exactDesc256Plan = computeSharedFrameOpticalOcclusionPlan(
+      [
+        { parentLayerIndex: null, role: 'base', atoms: [] },
+        { parentLayerIndex: 0, role: 'embedded', siblingDrawOrder: { parentKey: 'outerEq', childIndex: 0 }, atoms: [] },
+        {
+          parentLayerIndex: 0,
+          role: 'embedded',
+          siblingDrawOrder: { parentKey: 'outerEq', childIndex: 1 },
+          backdropRects: rects128,
+          atoms: [],
+        },
+        { parentLayerIndex: 1, role: 'embedded', siblingDrawOrder: { parentKey: 'innerEq', childIndex: 0 }, atoms: [] },
+        {
+          parentLayerIndex: 1,
+          role: 'embedded',
+          siblingDrawOrder: { parentKey: 'innerEq', childIndex: 1 },
+          backdropRects: rects128b,
+          atoms: [],
+        },
+      ],
+      vp,
+      true,
+    );
+    expect(exactDesc256Plan.siblingBackdropPropagationTruncated).toBe(false);
+    expect(exactDesc256Plan.overflowByLayer[3]).toBeUndefined();
+    expect(exactDesc256Plan.occlusionsByLayer[3]?.length).toBe(256);
+
     const rects130b = makeStaggeredRects(130, 600, 600);
     const combinedDescPlan = computeSharedFrameOpticalOcclusionPlan(
       [

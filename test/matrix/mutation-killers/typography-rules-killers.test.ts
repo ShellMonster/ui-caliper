@@ -84,11 +84,12 @@ describe('mutation killers: typography/peer-drift.ts', () => {
         makeSample('ae3', 0, 80, 12.5 * (1.12 - EPS), { isSelected: true }),
       ]).findings,
     ).toHaveLength(0);
+    // Single-sample group must emit 0 findings and 0 verdicts (kills peer-drift.ts:87 M-028/M-031)
+    const soloRes = runPD([makeSample('solo', 10, 10, 14, { groupContainerId: 'solo-grp' })]);
+    expect(soloRes.findings).toHaveLength(0);
+    expect(soloRes.verdicts).toHaveLength(0);
     // Exact 0-fontSize guard emits 0 verdicts (kills L72 <= -> <)
-    const zeroFsRes = runPD([
-      makeSample('z0a', 10, 50, 0, { groupContainerId: 'z0-grp' }),
-      makeSample('z0b', 140, 50, 0, { groupContainerId: 'z0-grp' }),
-    ]);
+    const zeroFsRes = runPD([makeSample('z0a', 10, 50, 0, { groupContainerId: 'z0-grp' }), makeSample('z0b', 140, 50, 0, { groupContainerId: 'z0-grp' })]);
     expect(zeroFsRes.findings).toHaveLength(0);
     expect(zeroFsRes.verdicts).toHaveLength(0);
 

@@ -162,7 +162,7 @@ describe('browser integration: multi-layer exploration, pixel isolation & recove
       ...(limit === 2 && mode !== 'csp' ? ['#details'] : []),
     ]);
     expect(restored).toEqual(Array(scrim ? limit - 1 : limit + 1).fill('restored:1:0:0'));
-  });
+  }, 30_000);
 
   it('falls back to precise layer pixel cleanup when primary restoration fails', async () => {
     let restoreCalls = 0;

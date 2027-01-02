@@ -233,14 +233,24 @@ describe('mutation killers: spacing/collision.ts', () => {
   });
 
   it('enforces exact overlap bounds (2x4=8 vs 2x3=6), split-button width<=48 (L300), and heading line-box crowded bounds (L369-416)', () => {
-    // Exact overlap 2x4 = 8 -> flagged; 2x3 = 6 -> NOT flagged; 1.9x10 -> NOT flagged (kills L285)
+    // Exact overlap 2x4 = 8 AND transposed 4x2 = 8 -> flagged; 2x3 = 6 and 4x1.9 -> NOT flagged (kills L285 M-093/M-094)
     expect(
       analyzeSpacingAndGeometry([makeAtom('o1', 20, 20, 60, 32), makeAtom('o2', 78, 48, 60, 32)], VP).findings.filter(
         (f) => f.rule === 'element-overlap',
       ),
     ).toHaveLength(1);
     expect(
+      analyzeSpacingAndGeometry([makeAtom('o5', 20, 20, 60, 32), makeAtom('o6', 76, 50, 60, 32)], VP).findings.filter(
+        (f) => f.rule === 'element-overlap',
+      ),
+    ).toHaveLength(1);
+    expect(
       analyzeSpacingAndGeometry([makeAtom('o3', 20, 20, 60, 32), makeAtom('o4', 78, 49, 60, 32)], VP).findings.filter(
+        (f) => f.rule === 'element-overlap',
+      ),
+    ).toHaveLength(0);
+    expect(
+      analyzeSpacingAndGeometry([makeAtom('o7', 20, 20, 60, 32), makeAtom('o8', 76, 51, 60, 32)], VP).findings.filter(
         (f) => f.rule === 'element-overlap',
       ),
     ).toHaveLength(0);
@@ -282,14 +292,31 @@ describe('mutation killers: spacing/collision.ts', () => {
       analyzeSpacingAndGeometry([hd, peerTopLine], VP).findings.filter((f) => f.rule === 'element-crowded'),
     ).toHaveLength(1);
 
+    // E3 negative cases beside short 2nd line (right=80): peer at left=101 has 21px real gap -> MUST NOT flag crowded!
+    // pbl (top=221, h=19) kills L384 M-113 (sign flip would select line 1 right=100 -> false gap=1px).
+    // pblTouch (top=220, h=20) touches line 1 bottom with exact overlap 0, killing L384 M-112 (> 0 -> >= 0).
+    const peerBottomLine = makeAtom('pbl', 101, 221, 60, 19);
+    const peerTouchLine1 = makeAtom('pblTouch', 101, 220, 60, 20);
+    expect(
+      analyzeSpacingAndGeometry([hd, peerBottomLine], VP).findings.filter((f) => f.rule === 'element-crowded'),
+    ).toHaveLength(0);
+    expect(
+      analyzeSpacingAndGeometry([hd, peerTouchLine1], VP).findings.filter((f) => f.rule === 'element-crowded'),
+    ).toHaveLength(0);
+
     // Exact vOy = 0.5 * minH (h=20 -> 0.5*20=10): top1=300..320, top2=310..330 -> vOy=10 exact, gap=1 -> crowded! (kills L369)
     const v1 = makeAtom('v1', 20, 300, 60, 20);
     const v2 = makeAtom('v2', 81, 310, 60, 20);
     expect(analyzeSpacingAndGeometry([v1, v2], VP).findings.filter((f) => f.rule === 'element-crowded')).toHaveLength(1);
 
-    // Explicit visualRect with exact gapX = 0 and layout ox = 1 (0 < ox < 2 so no overlap, kills L415, L416)
+    // Explicit visualRect with exact gapX = 0 and layout ox = 1 (0 < ox < 2 so no overlap, kills L416)
     const ev1 = makeAtom('ev1', 20, 400, 61, 32, { visualRect: makeRect(20, 400, 60, 32) });
     const ev2 = makeAtom('ev2', 80, 400, 61, 32, { visualRect: makeRect(80, 400, 60, 32) });
     expect(analyzeSpacingAndGeometry([ev1, ev2], VP).findings.filter((f) => f.rule === 'element-crowded')).toHaveLength(1);
+
+    // Layout rects touching at exact ox === 0 while visualRects overlap by 1px (gapX = -1 in [-1.5, 0)) -> MUST flag crowded (kills L415 M-118 ox <= 0 -> < 0)
+    const ev3 = makeAtom('ev3', 20, 460, 60, 32, { visualRect: makeRect(20, 460, 61, 32) });
+    const ev4 = makeAtom('ev4', 80, 460, 60, 32, { visualRect: makeRect(80, 460, 60, 32) });
+    expect(analyzeSpacingAndGeometry([ev3, ev4], VP).findings.filter((f) => f.rule === 'element-crowded')).toHaveLength(1);
   });
 });

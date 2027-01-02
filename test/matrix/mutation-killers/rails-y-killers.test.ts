@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { analyzeRailGrid } from '../../../src/core/rails/analyze.js';
 import { buildYDecision, evaluateYShards } from '../../../src/core/rails/y.js';
-import { MAX_ROW_CONFLICTS_PER_SHARD, resolveRowConflicts } from '../../../src/core/rails/row-conflicts.js';
+import { resolveRowConflicts } from '../../../src/core/rails/row-conflicts.js';
 import { normalizeRailOptions } from '../../../src/core/rails/canonical.js';
 import type { VisualAtom } from '../../../src/core/types/atom.js';
 import type { PixelRail } from '../../../src/core/types/l0/rail.js';
@@ -383,7 +383,7 @@ describe('mutation killers: rails/y.ts', () => {
     const a2 = makeAtom('a2', 120, 130, 80, 30); // top = 130 === a1.bottom
     const opts = normalizeRailOptions();
     const activeWindowStats = { limit: 64, examined: 0, truncatedQueries: 0 };
-    const rowConflictStats = { limit: MAX_ROW_CONFLICTS_PER_SHARD, examined: 0, truncatedQueries: 0 };
+    const rowConflictStats = { limit: 1200, examined: 0, truncatedQueries: 0 };
     const rTop = new Map([['a1', makeRail('YT-1', 100)], ['a2', makeRail('YT-2', 130)]]);
     const rBot = new Map([['a1', makeRail('YB-1', 130)], ['a2', makeRail('YB-2', 160)]]);
     const rMid = new Map([['a1', makeRail('YM-1', 115)], ['a2', makeRail('YM-2', 145)]]);
@@ -440,7 +440,7 @@ describe('mutation killers: rails/y.ts', () => {
       atomById: new Map([['c1', c1], ['c2', c2]]),
       ancestorSets: new Map(),
       activeWindowStats: { limit: 64, examined: 0, truncatedQueries: 0 },
-      rowConflictStats: { limit: MAX_ROW_CONFLICTS_PER_SHARD, examined: 0, truncatedQueries: 0 },
+      rowConflictStats: { limit: 1200, examined: 0, truncatedQueries: 0 },
       ledger: fullLedger as never,
     });
     expect(fullLedger.findingsTruncated).toBe(true);
@@ -459,7 +459,7 @@ describe('mutation killers: rails/y.ts', () => {
       rBotD.set(a.id, makeRail(`YB-${i}`, a.rect.bottom));
       rMidD.set(a.id, makeRail(`YM-${i}`, a.rect.midY));
     }
-    const capStats = { limit: MAX_ROW_CONFLICTS_PER_SHARD, examined: 0, truncatedQueries: 0 };
+    const capStats = { limit: 1200, examined: 0, truncatedQueries: 0 };
     const noopLedger = { findings: [], findingsTruncated: false, findingAttempts: 0, addFinding: () => {} };
     evaluateYShards({
       atoms: denseRow,
@@ -471,7 +471,7 @@ describe('mutation killers: rails/y.ts', () => {
       rowConflictStats: capStats,
       ledger: noopLedger as never,
     });
-    expect(capStats.examined).toBe(MAX_ROW_CONFLICTS_PER_SHARD * 2);
+    expect(capStats.examined).toBe(2400);
     expect(capStats.truncatedQueries).toBeGreaterThan(0);
   });
 });
