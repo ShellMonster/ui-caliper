@@ -44,25 +44,76 @@ export function encodeRgbaToPng(width: number, height: number, rgba: Uint8Clampe
     throw new RangeError(`RGBA length ${rgba.length} does not match ${width}x${height}x4`);
   }
 
+  let allOpaque = true;
+  let allGray = true;
+  for (let i = 0; i < rgba.length; i += 4) {
+    if (rgba[i + 3] !== 255) {
+      allOpaque = false;
+      break;
+    }
+    if (allGray && (rgba[i] !== rgba[i + 1] || rgba[i] !== rgba[i + 2])) {
+      allGray = false;
+    }
+  }
+  const bpp = allOpaque ? (allGray ? 1 : 3) : 4;
+  const colorType = allOpaque ? (allGray ? 0 : 2) : 6;
+
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // color type RGBA
+  ihdr[9] = colorType; // 0=Gray, 2=RGB when fully opaque, 6=RGBA otherwise
   ihdr[10] = 0; // compression deflate
   ihdr[11] = 0; // filter adaptive
   ihdr[12] = 0; // interlace none
 
-  const stride = width * 4;
+  const stride = width * bpp;
+  const packed = allOpaque ? Buffer.alloc(stride * height) : null;
+  if (packed) {
+    if (allGray) {
+      for (let src = 0, dst = 0; src < rgba.length; src += 4, dst++) {
+        packed[dst] = rgba[src];
+      }
+    } else {
+      for (let src = 0, dst = 0; src < rgba.length; src += 4, dst += 3) {
+        packed[dst] = rgba[src];
+        packed[dst + 1] = rgba[src + 1];
+        packed[dst + 2] = rgba[src + 2];
+      }
+    }
+  }
+  const srcBytes = packed ?? rgba;
   const raw = Buffer.alloc((stride + 1) * height);
+  const subBuf = Buffer.alloc(stride);
+  const upBuf = Buffer.alloc(stride);
   for (let y = 0; y < height; y++) {
     const rowOut = y * (stride + 1);
-    raw[rowOut] = 0; // Filter type 0 (None)
     const rowIn = y * stride;
-    raw.set(rgba.subarray(rowIn, rowIn + stride), rowOut + 1);
+    let scoreSub = 0;
+    let scoreUp = y === 0 ? Number.POSITIVE_INFINITY : 0;
+    for (let i = 0; i < stride; i++) {
+      const cur = srcBytes[rowIn + i];
+      const left = i >= bpp ? srcBytes[rowIn + i - bpp] : 0;
+      const dSub = (cur - left) & 0xff;
+      subBuf[i] = dSub;
+      scoreSub += dSub < 128 ? dSub : 256 - dSub;
+      if (y > 0) {
+        const up = srcBytes[rowIn - stride + i];
+        const dUp = (cur - up) & 0xff;
+        upBuf[i] = dUp;
+        scoreUp += dUp < 128 ? dUp : 256 - dUp;
+      }
+    }
+    if (scoreUp <= scoreSub) {
+      raw[rowOut] = 2; // Filter type 2 (Up)
+      raw.set(upBuf, rowOut + 1);
+    } else {
+      raw[rowOut] = 1; // Filter type 1 (Sub)
+      raw.set(subBuf, rowOut + 1);
+    }
   }
 
-  const compressed = deflateSync(raw, { level: 6 });
+  const compressed = deflateSync(raw, { level: 9 });
   return Buffer.concat([
     PNG_SIG,
     makeChunk('IHDR', ihdr),

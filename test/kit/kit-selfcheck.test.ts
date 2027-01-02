@@ -326,6 +326,91 @@ describe('test/kit SSOT self-check suite', () => {
       expect(noScrim.groundTruth.wcagContrastRatio!).toBeLessThan(1.5);
       expect(withScrim.groundTruth.wcagContrastRatio!).toBeGreaterThan(4.5);
     });
+
+    it('renders extended multi-script/icon glyphs, effects, specular lips, shadows, watermarks, and CoreText/FreeType aaGamma', () => {
+      // Unrounded WCAG 4.5:1 precision & APCA polarity asymmetry
+      const failWcag = wcagContrastRatio([121, 118, 119], [255, 255, 255]);
+      const passWcag = wcagContrastRatio([121, 117, 121], [255, 255, 255]);
+      expect(failWcag).toBeGreaterThan(4.49);
+      expect(failWcag).toBeLessThan(4.5);
+      expect(passWcag).toBeGreaterThan(4.5);
+      const bowLc = apcaContrastLc([40, 40, 40], [220, 220, 220]);
+      const wobLc = apcaContrastLc([220, 220, 220], [40, 40, 40]);
+      expect(bowLc).toBeGreaterThan(60);
+      expect(wobLc).toBeLessThan(-60);
+      expect(Math.abs(bowLc)).not.toBeCloseTo(Math.abs(wobLc), 1);
+
+      // Extended templates: O80B cavity coords, short numeric badge, dense vs sparse CJK, eccentric icons
+      const o80b = renderControlPillPng({
+        canvasWidth: 160, canvasHeight: 60, fill: [255, 255, 255, 1],
+        template: 'O80B', textColor: [15, 23, 42, 1], ssaaFactor: 4,
+      });
+      expect(o80b.groundTruth.hasEnclosedCavityHalo).toBe(true);
+      expect(o80b.groundTruth.glyphs[0].enclosedCavityCenters?.length).toBeGreaterThanOrEqual(6);
+
+      const v24 = renderControlPillPng({
+        canvasWidth: 120, canvasHeight: 52, fill: [15, 23, 42, 1],
+        template: 'v2.4', textColor: [255, 255, 255, 1], ssaaFactor: 4,
+      });
+      expect(v24.groundTruth.glyphs[0].isShortNumericBadge).toBe(true);
+
+      const cjkDense = renderControlPillPng({
+        canvasWidth: 140, canvasHeight: 56, fill: [255, 255, 255, 1],
+        template: 'cjk-dense', textColor: [15, 23, 42, 1], ssaaFactor: 4,
+      });
+      const cjkSparse = renderControlPillPng({
+        canvasWidth: 140, canvasHeight: 56, fill: [255, 255, 255, 1],
+        template: 'cjk-sparse', textColor: [15, 23, 42, 1], ssaaFactor: 4,
+      });
+      expect(cjkDense.groundTruth.glyphs[0].fillDensity).toBeGreaterThan(
+        cjkSparse.groundTruth.glyphs[0].fillDensity * 1.5,
+      );
+
+      for (const tpl of ['99+', 'Ágjp', 'arabic-rtl', 'play-triangle', 'search-magnifier', 'bell-dot'] as const) {
+        const out = renderControlPillPng({
+          canvasWidth: 120, canvasHeight: 56, boxWidth: 44, boxHeight: 44, textWidth: 26, textHeight: 26,
+          fill: [255, 255, 255, 1], template: tpl, textColor: [15, 23, 42, 1], ssaaFactor: 4,
+        });
+        expect(out.groundTruth.glyphs).toHaveLength(1);
+        expect(out.groundTruth.glyphs[0].fillDensity).toBeGreaterThan(0.05);
+      }
+
+      // CoreText aaGamma=1.8 thickens fractional dark-on-light glyph fringes relative to FreeType aaGamma=2.2
+      const ft = renderControlPillPng({
+        canvasWidth: 120, canvasHeight: 56, fill: [255, 255, 255, 1],
+        template: 'play-triangle', textColor: [15, 23, 42, 1], ssaaFactor: 4, aaGamma: 2.2,
+      });
+      const ct = renderControlPillPng({
+        canvasWidth: 120, canvasHeight: 56, fill: [255, 255, 255, 1],
+        template: 'play-triangle', textColor: [15, 23, 42, 1], ssaaFactor: 4, aaGamma: 1.8,
+      });
+      let darkerInCoreText = 0;
+      for (let i = 0; i < ft.rgba.length; i += 4) {
+        if (ct.rgba[i] < ft.rgba[i]) darkerInCoreText++;
+      }
+      expect(darkerInCoreText).toBeGreaterThan(8);
+
+      // Soft outer shadow, specular lip, multi-stop & radial gradients, and diagonal watermark
+      const fx = renderSynthScene({
+        width: 140, height: 80, ssaaFactor: 4, background: [248, 250, 252, 1],
+        watermark: { angleDeg: 35, periodPx: 14, stripeWidthPx: 2, color: [15, 23, 42, 0.07] },
+        boxes: [{
+          id: 'fx-card', x: 20, y: 16, width: 100, height: 48, radii: 8,
+          gradient: {
+            angleDeg: 0, from: [255, 255, 255, 1], to: [241, 245, 249, 1],
+            stops: [{ offset: 0, color: [255, 255, 255, 1] }, { offset: 0.5, color: [248, 250, 252, 1] }, { offset: 1, color: [226, 232, 240, 1] }],
+          },
+          radialGradient: { cx: 0.5, cy: 0.5, radius: 0.5, stops: [{ offset: 0, color: [59, 130, 246, 0.1] }, { offset: 1, color: [59, 130, 246, 0] }] },
+          outerShadow: { offsetY: 2, blur: 10, color: [15, 23, 42, 0.12] },
+          specularLip: { heightPx: 1, side: 'top', color: [255, 255, 255, 0.85] },
+        }],
+        glyphs: [{ id: 'g', template: 'HE', x: 40, y: 30, width: 60, height: 20, color: [15, 23, 42, 1], containerBoxId: 'fx-card' }],
+      });
+      expect(fx.groundTruth.aaGamma).toBe(2.2);
+      expect(fx.groundTruth.wcagContrastRatio!).toBeGreaterThan(10);
+      // Verify outer shadow actually darkened pixels below the card bottom (y=65)
+      expect(fx.rgba[(66 * 140 + 70) * 4]).toBeLessThan(248);
+    });
   });
 
   describe('4. Strong Contracts & Determinism / Hostile Trap Toolkit', () => {

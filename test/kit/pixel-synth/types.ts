@@ -8,11 +8,56 @@ export interface CornerRadii {
   readonly bl: number;
 }
 
+export interface GradientStop {
+  /** Normalized stop position in [0, 1]. */
+  readonly offset: number;
+  readonly color: RgbaColor;
+}
+
 export interface LinearGradientSpec {
   /** Angle in degrees (0 = left-to-right, 90 = top-to-bottom). */
   readonly angleDeg: number;
   readonly from: RgbaColor;
   readonly to: RgbaColor;
+  /** Optional multi-stop list overriding `from`/`to` when >= 2 stops are provided. */
+  readonly stops?: readonly GradientStop[];
+}
+
+export interface RadialGradientSpec {
+  /** Normalized center X in [0, 1] relative to box width. */
+  readonly cx: number;
+  /** Normalized center Y in [0, 1] relative to box height. */
+  readonly cy: number;
+  /** Normalized radius relative to box dimensions (e.g. 0.5 = half box). */
+  readonly radius: number;
+  readonly stops: readonly GradientStop[];
+}
+
+export interface OuterShadowSpec {
+  readonly offsetX?: number;
+  readonly offsetY?: number;
+  /** Analytical Gaussian blur radius in logical/pixel units matching canvas coordinates. */
+  readonly blur: number;
+  readonly spread?: number;
+  readonly color: RgbaColor;
+}
+
+export interface SpecularLipSpec {
+  /** Inner lip thickness in canvas pixels (e.g. 1 at 1x, 2 at 2x, 3 at 3x). */
+  readonly heightPx?: number;
+  readonly color: RgbaColor;
+  readonly side?: 'top' | 'bottom' | 'left' | 'right';
+}
+
+export interface WatermarkPatternSpec {
+  /** Stripe angle in degrees (default 35). */
+  readonly angleDeg?: number;
+  /** Repeating period in canvas pixels. */
+  readonly periodPx: number;
+  /** Stripe thickness in canvas pixels. */
+  readonly stripeWidthPx: number;
+  /** Low-opacity watermark color (e.g. 5%-9% alpha). */
+  readonly color: RgbaColor;
 }
 
 export interface RoundedBoxSpec {
@@ -24,13 +69,29 @@ export interface RoundedBoxSpec {
   readonly radii?: number | CornerRadii;
   readonly fill?: RgbaColor;
   readonly gradient?: LinearGradientSpec;
+  readonly radialGradient?: RadialGradientSpec;
+  readonly outerShadow?: OuterShadowSpec;
+  readonly specularLip?: SpecularLipSpec;
   readonly stroke?: {
     readonly color: RgbaColor;
     readonly width: number;
   };
 }
 
-export type GlyphTemplateId = 'HE' | 'xoe' | 'gjpqy' | '12' | 'cjk' | 'play-icon';
+export type BaseGlyphTemplateId = 'HE' | 'xoe' | 'gjpqy' | '12' | 'cjk' | 'play-icon';
+
+export type GlyphTemplateId =
+  | BaseGlyphTemplateId
+  | 'O80B'
+  | 'v2.4'
+  | '99+'
+  | 'Ágjp'
+  | 'cjk-dense'
+  | 'cjk-sparse'
+  | 'arabic-rtl'
+  | 'play-triangle'
+  | 'search-magnifier'
+  | 'bell-dot';
 
 export interface GlyphRunSpec {
   readonly id?: string;
@@ -72,10 +133,14 @@ export interface SynthSceneSpec {
   readonly background: RgbaColor;
   /** Subsamples per pixel axis (default 8 => 8x8 = 64 SSAA samples/pixel). */
   readonly ssaaFactor?: number;
+  /** Cross-OS anti-aliasing gamma curve (default 2.2 FreeType/sRGB; 1.8 models macOS CoreText). */
+  readonly aaGamma?: number;
   readonly boxes?: readonly RoundedBoxSpec[];
   readonly glyphs?: readonly GlyphRunSpec[];
   readonly scrims?: readonly ScrimOverlaySpec[];
   readonly glareStickers?: readonly DarkGlareStickerSpec[];
+  /** Optional diagonal low-opacity periodic watermark rendered across the canvas. */
+  readonly watermark?: WatermarkPatternSpec;
 }
 
 export interface AnalyticalBox {
@@ -106,12 +171,18 @@ export interface GlyphGroundTruth {
   readonly apcaLc: number;
   readonly hasEnclosedCavityHalo: boolean;
   readonly hasDescender: boolean;
+  readonly isShortNumericBadge: boolean;
+  /** Ratio of solid glyph ink area to nominal glyph bounding box area in [0, 1]. */
+  readonly fillDensity: number;
+  /** Canvas-space coordinates of enclosed background cavities inside glyph counters, if any. */
+  readonly enclosedCavityCenters?: readonly { readonly x: number; readonly y: number }[];
 }
 
 export interface SynthGroundTruth {
   readonly width: number;
   readonly height: number;
   readonly ssaaFactor: number;
+  readonly aaGamma: number;
   readonly inkBounds: AnalyticalBox | null;
   readonly inkCentroid: { readonly x: number; readonly y: number } | null;
   /** Signed vertical centroid offset relative to the primary box center (positive = lower). */

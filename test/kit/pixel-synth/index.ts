@@ -3,8 +3,12 @@ import type {
   CornerRadii,
   GlyphTemplateId,
   LinearGradientSpec,
+  OuterShadowSpec,
+  RadialGradientSpec,
   RgbaColor,
+  SpecularLipSpec,
   SynthRenderOutput,
+  WatermarkPatternSpec,
 } from './types.js';
 
 export * from './types.js';
@@ -22,8 +26,28 @@ export {
 export type { LinearRgba } from './color-math.js';
 export { GLYPH_TEMPLATES } from './glyphs.js';
 export type { GlyphTemplateDescriptor } from './glyphs.js';
+export { EXTENDED_GLYPH_TEMPLATES } from './glyphs-extended.js';
+export type {
+  ExtendedGlyphTemplateDescriptor,
+  ExtendedGlyphTemplateId,
+  NormalizedPoint,
+} from './glyphs-extended.js';
+export {
+  compileLinearGradient,
+  compileOuterShadow,
+  compileRadialGradient,
+  compileSpecularLip,
+  compileWatermark,
+  evalCompiledLinearGradient,
+  evalCompiledRadialGradient,
+  evalOuterShadowAlpha,
+  hitWatermarkStripe,
+  isInsideSpecularLip,
+  shapeGlyphAaCoverage,
+  linearToDisplaySrgbChannel,
+} from './effects.js';
 export { encodeRgbaToPng } from './png-encode.js';
-export { sdRoundedBoxCorners, renderSynthScene } from './renderer.js';
+export { ALL_GLYPH_TEMPLATES, sdRoundedBoxCorners, renderSynthScene } from './renderer.js';
 
 export interface ControlPillSynthOptions {
   readonly canvasWidth?: number;
@@ -36,6 +60,9 @@ export interface ControlPillSynthOptions {
   readonly radii?: number | CornerRadii;
   readonly fill?: RgbaColor;
   readonly gradient?: LinearGradientSpec;
+  readonly radialGradient?: RadialGradientSpec;
+  readonly outerShadow?: OuterShadowSpec;
+  readonly specularLip?: SpecularLipSpec;
   readonly stroke?: { readonly color: RgbaColor; readonly width: number };
   readonly template: GlyphTemplateId;
   readonly textColor: RgbaColor;
@@ -44,6 +71,8 @@ export interface ControlPillSynthOptions {
   readonly textOffsetX?: number;
   readonly textOffsetY?: number;
   readonly ssaaFactor?: number;
+  readonly aaGamma?: number;
+  readonly watermark?: WatermarkPatternSpec;
 }
 
 /**
@@ -67,6 +96,8 @@ export function renderControlPillPng(options: ControlPillSynthOptions): SynthRen
     height: canvasHeight,
     background: options.canvasBg ?? [255, 255, 255, 1],
     ssaaFactor: options.ssaaFactor ?? 8,
+    aaGamma: options.aaGamma,
+    watermark: options.watermark,
     boxes: [
       {
         id: 'primary-control',
@@ -77,6 +108,9 @@ export function renderControlPillPng(options: ControlPillSynthOptions): SynthRen
         radii: options.radii ?? boxHeight / 2,
         fill: options.fill,
         gradient: options.gradient,
+        radialGradient: options.radialGradient,
+        outerShadow: options.outerShadow,
+        specularLip: options.specularLip,
         stroke: options.stroke,
       },
     ],

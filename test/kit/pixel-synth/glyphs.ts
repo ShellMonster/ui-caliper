@@ -1,4 +1,4 @@
-import type { GlyphTemplateId } from './types.js';
+import type { BaseGlyphTemplateId, GlyphTemplateId } from './types.js';
 
 export interface GlyphTemplateDescriptor {
   readonly id: GlyphTemplateId;
@@ -150,7 +150,7 @@ function hitPlayIcon(u: number, v: number): boolean {
   return Math.abs(v - midY) <= halfSpan;
 }
 
-export const GLYPH_TEMPLATES: Readonly<Record<GlyphTemplateId, GlyphTemplateDescriptor>> = {
+export const GLYPH_TEMPLATES: Readonly<Record<BaseGlyphTemplateId, GlyphTemplateDescriptor>> = {
   HE: { id: 'HE', hasEnclosedCavityHalo: false, hasDescender: false, hitTest: hitHE },
   xoe: { id: 'xoe', hasEnclosedCavityHalo: true, hasDescender: false, hitTest: hitXoe },
   gjpqy: { id: 'gjpqy', hasEnclosedCavityHalo: true, hasDescender: true, hitTest: hitGjpqy },
