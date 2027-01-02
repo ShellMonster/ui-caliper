@@ -1,4 +1,10 @@
-import { hasPerceptibleControlSurface, isTransparentBg } from '../../../page-shared/paint.js';
+import {
+  hasPerceptibleControlSurface,
+  isTransparentBg,
+  parseCssRgba,
+  resolveEffectiveOpaqueBg,
+  rgbColorDist,
+} from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import { MIN_VISIBLE_OPACITY, type CandidateElement, type ExtractorContext } from '../context.js';
 
@@ -189,8 +195,11 @@ export function resolveInputVisualShell(
     (Number.parseFloat(style.borderTopWidth) || 0) > 0 &&
     (Number.parseFloat(style.borderBottomWidth) || 0) > 0 &&
     style.borderTopStyle !== 'none';
+  if (hasBorder) return { visualEl: el, visualRect: rect };
+  const inputBgRgba = parseCssRgba(style.backgroundColor);
   const hasInputBg = !isTransparentBg(style.backgroundColor);
-  if (hasBorder || hasInputBg) return { visualEl: el, visualRect: rect };
+  const isCombobox = (el.getAttribute('role') ?? '').trim().toLowerCase() === 'combobox';
+  const minShellHeight = isCombobox ? 20 : 24;
 
   let anc: HTMLElement | null = el.parentElement;
   let climbDepth = 0;
@@ -221,7 +230,25 @@ export function resolveInputVisualShell(
       ((Number.parseFloat(ps.borderBottomWidth) || 0) >= 0.5 && ps.borderBottomStyle !== 'none');
     const ancHasBg = !isTransparentBg(ps.backgroundColor);
     const ancHasShadow = ps.boxShadow !== 'none' && ps.boxShadow.length > 4;
-    if ((ancHasBorder || ancHasBg || ancHasShadow) && pr.height >= 24 && pr.height <= 72) {
+    let shellBgCompatible = !hasInputBg;
+    if (hasInputBg && (ancHasBorder || ancHasShadow || (ancHasBg && hasPerceptibleControlSurface(anc, ps, getStyle)))) {
+      const shellBg = resolveEffectiveOpaqueBg(anc, getStyle);
+      const a = inputBgRgba ? inputBgRgba[3] : 0;
+      const effInputBg: [number, number, number] = inputBgRgba
+        ? [
+            Math.round(inputBgRgba[0] * a + shellBg[0] * (1 - a)),
+            Math.round(inputBgRgba[1] * a + shellBg[1] * (1 - a)),
+            Math.round(inputBgRgba[2] * a + shellBg[2] * (1 - a)),
+          ]
+        : shellBg;
+      shellBgCompatible = rgbColorDist(effInputBg, shellBg) < 8;
+    }
+    if (
+      shellBgCompatible &&
+      (ancHasBorder || ancHasBg || ancHasShadow) &&
+      pr.height >= minShellHeight &&
+      pr.height <= 72
+    ) {
       // Single bounded TreeWalker pruning `display:none` / `[hidden]` / `aria-hidden` subtrees
       // via FILTER_REJECT so hidden disabled inputs never bloat `visibleInputs` or burn O(N) reads.
       const maxShellWalk = Math.min(64, Math.max(1, ctx.maxDomNodesVisited));
@@ -305,7 +332,7 @@ export function resolveInputVisualShell(
       if (visibleInputs.length === 1 && !hasBlockContent && !hasWideButton) {
         const singleWidthOk =
           pr.width <= Math.max(rect.width * 2.5, rect.width + 160) ||
-          (rect.width < 40 && ancHasFourBorders && pr.width <= Math.min(vw * 0.9, 960));
+          ((rect.width < 40 || isCombobox) && ancHasFourBorders && pr.width <= Math.min(vw * 0.9, 960));
         if (singleWidthOk) {
           return { visualEl: anc, visualRect: pr };
         }

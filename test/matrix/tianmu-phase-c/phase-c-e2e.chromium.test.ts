@@ -248,12 +248,20 @@ describe('Phase C Chromium E2E (#4, #9, #13)', () => {
         await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
       );
       const bySelector = new Map(extracted.atoms.map((a) => [a.selector, a]));
-      expect(bySelector.get('#sel-native')!.controlTag).toBe('select');
-      expect(bySelector.get('#sel-visible-combo')!.controlTag).toBe('combobox');
-      expect(bySelector.get('#sel-visible-combo')!.role).toBe('combobox');
-      expect(bySelector.get('#sel-proxy-combo')!.controlTag).toBe('combobox');
-      expect(bySelector.get('#sel-proxy-combo')!.role).toBe('combobox');
-      expect(bySelector.get('#plain-text')!.controlTag).toBe('input');
+      const nativeAtom = bySelector.get('#sel-native');
+      const visibleComboAtom = bySelector.get('#sel-visible-combo');
+      const proxyAtom = bySelector.get('#sel-proxy-combo');
+      const plainInputAtom = bySelector.get('#plain-text');
+      expect(nativeAtom).toBeDefined();
+      expect(visibleComboAtom).toBeDefined();
+      expect(proxyAtom).toBeDefined();
+      expect(plainInputAtom).toBeDefined();
+      expect(nativeAtom!.controlTag).toBe('select');
+      expect(visibleComboAtom!.controlTag).toBe('combobox');
+      expect(visibleComboAtom!.role).toBe('combobox');
+      expect(proxyAtom!.controlTag).toBe('combobox');
+      expect(proxyAtom!.role).toBe('combobox');
+      expect(plainInputAtom!.controlTag).toBe('input');
 
       const view = await analyzeOpenPage(page, VIEWPORT, {
         checkPillOptical: false,
@@ -269,6 +277,99 @@ describe('Phase C Chromium E2E (#4, #9, #13)', () => {
         .map((id) => view.analysis.decisions.find((d) => d.atomId === id)!.selector)
         .sort();
       expect(flaggedSelectors).toEqual(['#sel-proxy-combo', '#sel-visible-combo']);
+    } finally {
+      await page.close();
+    }
+  });
+
+  it('#9B-B1: resolves combobox visual shell even without background:transparent or explicit input height', async () => {
+    const page = await openOfflinePage(browser);
+    try {
+      const spec: LayoutSpec = {
+        version: 2,
+        conventions: {
+          controlHeights: [
+            {
+              id: 'select-height-32',
+              platform: 'web',
+              role: 'select',
+              allowedVisualHeights: [32],
+              tolerance: 0.5,
+            },
+          ],
+        },
+      };
+
+      // Variant 1: 32px bordered white shell + inner input with UA white bg (no background:transparent)
+      // Must measure 32px (0 L2 violations) and share column bucket with stacked native <select>
+      await page.setContent(`
+        <style>
+          * { box-sizing: border-box; margin: 0; padding: 0; }
+          body { font-family: sans-serif; background: #fff; padding: 24px; }
+          .col { display: flex; flex-direction: column; gap: 12px; width: 200px; }
+          .native-select { width: 180px; height: 32px; border: 1px solid #ccc; border-radius: 6px; background: #fff; }
+          .custom-select { display: flex; align-items: center; width: 180px; height: 32px; border: 1px solid #ccc; border-radius: 6px; background: #fff; padding: 0 10px; }
+        </style>
+        <div class="col">
+          <select id="col-native-1" class="native-select"><option>A</option></select>
+          <select id="col-native-2" class="native-select"><option>B</option></select>
+          <div id="col-combo-32" class="custom-select">
+            <input type="search" role="combobox" style="border:0;width:100%;height:100%" value="C" />
+          </div>
+        </div>
+      `);
+      const v1Extracted = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      const v1Map = new Map(v1Extracted.atoms.map((a) => [a.selector, a]));
+      const v1Combo = v1Map.get('#col-combo-32');
+      const v1Native = v1Map.get('#col-native-1');
+      expect(v1Combo).toBeDefined();
+      expect(v1Native).toBeDefined();
+      expect(v1Combo!.controlTag).toBe('combobox');
+      expect(v1Combo!.role).toBe('combobox');
+      expect(v1Combo!.rect.height).toBe(32);
+      expect(v1Combo!.directParentId).toBe(v1Native!.directParentId);
+
+      const v1View = await analyzeOpenPage(page, VIEWPORT, {
+        checkPillOptical: false,
+        analyzerOptions: { layoutSpec: spec },
+      });
+      expect(v1View.analysis.specSkips ?? []).toEqual([]);
+      expect(v1View.analysis.specViolations ?? []).toEqual([]);
+
+      // Variant 2: 36px bordered shell + bare inner `<input type="search" role="combobox" style="border:0">` (~17px UA height)
+      // Must resolve to 36px shell as controlTag:'combobox' and trigger L2 measured:36, delta:4
+      await page.setContent(`
+        <style>
+          * { box-sizing: border-box; margin: 0; padding: 0; }
+          body { font-family: sans-serif; background: #fff; padding: 24px; }
+          .custom-select { display: flex; align-items: center; width: 180px; height: 36px; border: 1px solid #ccc; border-radius: 6px; background: #fff; padding: 0 10px; }
+        </style>
+        <div id="bare-combo-36" class="custom-select">
+          <input type="search" role="combobox" style="border:0" value="A" />
+        </div>
+      `);
+      const v2Extracted = decodeDomExtractResult(
+        await page.evaluate(extractVisualAtomsInBrowser<true>, { returnJsonString: true as const }),
+      );
+      const v2Combo = v2Extracted.atoms.find((a) => a.selector === '#bare-combo-36');
+      expect(v2Combo).toBeDefined();
+      expect(v2Combo!.controlTag).toBe('combobox');
+      expect(v2Combo!.role).toBe('combobox');
+      expect(v2Combo!.rect.height).toBe(36);
+
+      const v2View = await analyzeOpenPage(page, VIEWPORT, {
+        checkPillOptical: false,
+        analyzerOptions: { layoutSpec: spec },
+      });
+      expect(v2View.analysis.specSkips ?? []).toEqual([]);
+      expect(v2View.analysis.specViolations).toHaveLength(1);
+      expect(v2View.analysis.specViolations![0]).toMatchObject({
+        ruleId: 'select-height-32',
+        measured: 36,
+        delta: 4,
+      });
     } finally {
       await page.close();
     }
