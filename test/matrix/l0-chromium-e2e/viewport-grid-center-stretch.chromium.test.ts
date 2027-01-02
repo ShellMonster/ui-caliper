@@ -61,13 +61,23 @@ describe('L0 Chromium E2E (RealChr=0 Closure): #013 viewport-margin-asymmetry, #
         },
         {
           id: 'vp-docked-sidebar-hn',
-          html: `<div style="display:flex;min-height:800px;">
-            <aside id="dock-nav" style="position:fixed;left:0;top:0;width:220px;height:800px;background:#0f172a;color:#fff;padding:20px;">
-              <a href="#a" style="color:#fff;display:block;margin-bottom:12px;">Dashboard</a>
+          html: `<div style="min-height:800px;">
+            <aside id="dock-nav" style="position:fixed;left:0;top:0;width:220px;height:500px;background:#0f172a;color:#fff;padding:24px 16px;">
+              <article id="dock-card" style="width:188px;height:240px;background:#1e293b;border:1px solid #334155;border-radius:8px;padding:24px;color:#fff;">
+                <a href="#a" style="color:#fff;display:block;">Dashboard</a>
+              </article>
             </aside>
-            <main style="margin-left:260px;padding:24px 0;">
-              <article id="workspace-card" style="width:990px;height:240px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:24px;">
-                <h2>Workspace</h2>
+            <main style="padding-top:24px;">
+              <div style="margin-left:244px;display:flex;gap:20px;">
+                <article id="workspace-card-1" style="width:494px;height:240px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:24px;">
+                  <h2>Workspace A</h2>
+                </article>
+                <article id="workspace-card-2" style="width:494px;height:240px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:24px;">
+                  <h2>Workspace B</h2>
+                </article>
+              </div>
+              <article id="full-band" style="margin:260px 0 0 40px;width:1208px;height:160px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:24px;">
+                <h2>Docked Page Footer Band</h2>
               </article>
             </main>
           </div>`,
@@ -120,9 +130,10 @@ describe('L0 Chromium E2E (RealChr=0 Closure): #013 viewport-margin-asymmetry, #
       tolerance: 0.5,
     });
 
-    // Hard-Negative 1: Docked fixed sidebar suppresses viewport-margin-asymmetry
+    // Hard-Negative 1: Docked fixed sidebar (height 500 >= 0.6*800, left 0, width 220)
+    // suppresses viewport-margin-asymmetry even though #full-band has leftMargin=40, rightMargin=32 (diff=+8)
     expectCleanWithExecutionProof(results.get('vp-docked-sidebar-hn')!.analysis, {
-      expectedTargets: ['#workspace-card'],
+      expectedTargets: ['#workspace-card-1', '#workspace-card-2', '#full-band'],
       forbidRules: ['viewport-margin-asymmetry'],
     });
 
@@ -160,9 +171,10 @@ describe('L0 Chromium E2E (RealChr=0 Closure): #013 viewport-margin-asymmetry, #
         },
         {
           id: 'grid-bento-span2-hn',
-          html: `<div style="padding:32px;display:grid;grid-template-columns:repeat(3, 280px);gap:20px;">
+          html: `<div style="padding:32px;display:grid;grid-template-columns:232px 232px 232px 240px;gap:16px;">
             <article id="bento-wide" style="grid-column:span 2;height:160px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:16px;"><h3>Hero Metric</h3></article>
-            <article id="bento-side" style="height:160px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:16px;"><h3>Side Metric</h3></article>
+            <article id="bento-col1" style="height:160px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:16px;"><h3>Side A</h3></article>
+            <article id="bento-col2" style="height:160px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:16px;"><h3>Side B</h3></article>
           </div>`,
         },
         {
@@ -221,9 +233,10 @@ describe('L0 Chromium E2E (RealChr=0 Closure): #013 viewport-margin-asymmetry, #
       },
     );
 
-    // Hard-Negative: Bento span 2 (580 vs 280, ratio > 1.25) => 0 FP
+    // Hard-Negative: 3-card Bento row (480px span-2 + 232px + 240px, ratio 2.07 > 1.25)
+    // relies strictly on maxW / minW > 1.25 to exempt the whole row (otherwise 232 vs median 240 = -8px fires)
     expectCleanWithExecutionProof(results.get('grid-bento-span2-hn')!.analysis, {
-      expectedTargets: ['#bento-wide', '#bento-side'],
+      expectedTargets: ['#bento-wide', '#bento-col1', '#bento-col2'],
       forbidRules: ['grid-column-width-drift'],
     });
 
@@ -291,7 +304,7 @@ describe('L0 Chromium E2E (RealChr=0 Closure): #013 viewport-margin-asymmetry, #
             <aside id="left-rail" style="width:220px;height:360px;background:#0f172a;color:#fff;padding:20px;border-radius:8px;">
               <a href="#dash" style="color:#fff;display:block;margin-bottom:12px;">Dashboard</a>
             </aside>
-            <article id="work-card" style="width:520px;height:360px;background:#fff;border:1px solid #cbd5e1;border-radius:8px;padding:32px 0 32px 110px;">
+            <article id="work-card" style="width:520px;height:360px;background:#fff;outline:1px solid #cbd5e1;border:0;border-radius:8px;padding:32px 0 32px 168px;">
               <button id="col-b1" style="display:block;width:160px;height:36px;margin-bottom:16px;background:#1e293b;color:#fff;border:0;border-radius:6px;">Action One</button>
               <button id="col-b2" style="display:block;width:160px;height:36px;margin-bottom:16px;background:#1e293b;color:#fff;border:0;border-radius:6px;">Action Two</button>
               <button id="col-b3" style="display:block;width:160px;height:36px;background:#1e293b;color:#fff;border:0;border-radius:6px;">Action Three</button>

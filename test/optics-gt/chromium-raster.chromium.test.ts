@@ -102,6 +102,24 @@ describe('L-C Track C2 (Live Chromium): Real FreeType/CoreText rasterization vs 
             <button id="o80b-glow" style="width:176px;height:42px;background:#ffffff;color:#cbd5e1;border:1px solid #94a3b8;border-radius:6px;font-size:18px;line-height:40px;letter-spacing:1px;text-shadow:0 0 2px #e2e8f0;">O80B</button>
           </div>`,
         },
+        {
+          id: 'halo-protective-live',
+          html: `<div style="width:320px;height:220px;background:#f8fafc;display:flex;align-items:center;justify-content:center;">
+            <button id="halo-prot-btn" style="width:152px;height:40px;background:#f8fafc;color:#ffffff;border:1px solid #cbd5e1;border-radius:0;font-size:15px;line-height:15px;padding:19px 10px 6px 10px;display:block;text-align:center;text-shadow:-2px 0 0 #0f172a,2px 0 0 #0f172a,0 -2px 0 #0f172a,0 2px 0 #0f172a,-2px -2px 0 #0f172a,2px -2px 0 #0f172a,-2px 2px 0 #0f172a,2px 2px 0 #0f172a;">HE</button>
+          </div>`,
+        },
+        {
+          id: 'halo-open-cavities-live',
+          html: `<div style="width:320px;height:220px;background:#e2e8f0;display:flex;align-items:center;justify-content:center;">
+            <button id="halo-open-btn" style="width:168px;height:40px;background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:0;font-size:16px;line-height:16px;padding:19px 10px 5px 10px;display:block;text-align:center;">HHHHHHHH</button>
+          </div>`,
+        },
+        {
+          id: 'halo-single-o-live',
+          html: `<div style="width:320px;height:220px;background:#e2e8f0;display:flex;align-items:center;justify-content:center;">
+            <button id="halo-single-o-btn" style="width:184px;height:40px;background:#ffffff;color:#0f172a;border:1px solid #cbd5e1;border-radius:0;font-size:14px;line-height:14px;padding:19px 8px 7px 8px;display:block;text-align:center;">LLLLLL<span style="display:inline-block;width:9px;height:11px;border:2px solid #94a3b8;background:#ffffff;vertical-align:-1px;margin:0 1px;"></span>LLLLLL</button>
+          </div>`,
+        },
       ],
       {
         viewport: CHIP_VP,
@@ -123,7 +141,7 @@ describe('L-C Track C2 (Live Chromium): Real FreeType/CoreText rasterization vs 
     expect(badApca).toHaveLength(0);
 
     const lowView = results.get('o80b-low')!;
-    expectFindingContract(lowView.analysis.findings, {
+    const [lowFinding] = expectFindingContract(lowView.analysis.findings, {
       rule: 'low-contrast-text',
       subject: '#o80b-glow',
       axis: 'optical',
@@ -131,7 +149,47 @@ describe('L-C Track C2 (Live Chromium): Real FreeType/CoreText rasterization vs 
       signedDelta: -3.02,
       tolerance: 0.35,
     });
+    expect(lowFinding.opticalMetrics?.haloContrastRatio).toBeDefined();
+    expect(lowFinding.opticalMetrics!.haloContrastRatio!).toBeGreaterThan(1.0);
+    expect(lowFinding.opticalMetrics!.haloContrastRatio!).toBeLessThan(2.5);
     expect(lowView.analysis.coverage?.optical.contrastPassedAtomIds ?? []).toEqual([]);
+
+    // Protective dark text-shadow halo elevates Halo contrast well above distant white-on-#f8fafc (< 1.1)
+    expect(wcagContrastRatio([255, 255, 255], [248, 250, 252])).toBeLessThan(1.1);
+    const [protFinding] = expectFindingContract(results.get('halo-protective-live')!.analysis.findings, {
+      rule: 'pill-text-vertical-asymmetry',
+      subject: '#halo-prot-btn',
+      axis: 'optical',
+      severity: 'error',
+      signedDelta: 12,
+      tolerance: 3.0,
+    });
+    expect(protFinding.opticalMetrics?.haloContrastRatio).toBeDefined();
+    expect(protFinding.opticalMetrics!.haloContrastRatio!).toBeGreaterThanOrEqual(5.0);
+
+    // Compact 15px open cavities ("HUnHUn") hit x ± 3px stems; vertical enclosure check keeps dark fg
+    const [openFinding] = expectFindingContract(results.get('halo-open-cavities-live')!.analysis.findings, {
+      rule: 'pill-text-vertical-asymmetry',
+      subject: '#halo-open-btn',
+      axis: 'optical',
+      severity: 'error',
+      signedDelta: 12,
+      tolerance: 3.0,
+    });
+    expect(openFinding.opticalMetrics?.haloContrastRatio).toBeDefined();
+    expect(openFinding.opticalMetrics!.haloContrastRatio!).toBeGreaterThanOrEqual(10.0);
+
+    // Single muted 4-way enclosed counter (< 45% bins) stays below 45% useEnclosed gate
+    const [singleOFinding] = expectFindingContract(results.get('halo-single-o-live')!.analysis.findings, {
+      rule: 'pill-text-vertical-asymmetry',
+      subject: '#halo-single-o-btn',
+      axis: 'optical',
+      severity: 'error',
+      signedDelta: 15,
+      tolerance: 3.0,
+    });
+    expect(singleOFinding.opticalMetrics?.haloContrastRatio).toBeDefined();
+    expect(singleOFinding.opticalMetrics!.haloContrastRatio!).toBeGreaterThanOrEqual(10.0);
   });
 
   it('validates descenders, short numeric pills, 9999px capsule SDF, ghost buttons, soft-shadow cards, and clip exclusion live in Chromium', async () => {

@@ -105,7 +105,7 @@ describe('L-C Track C2 (Pure Node): Frozen real-raster optical micro-chips & SSA
     const entries = readdirSync(CHIPS_DIR).sort();
     const pngFiles = entries.filter((f) => f.endsWith('.png'));
     const jsonFiles = entries.filter((f) => f.endsWith('.json'));
-    expect(pngFiles.length).toBeGreaterThanOrEqual(12);
+    expect(pngFiles.length).toBeGreaterThanOrEqual(15);
     expect(jsonFiles.length).toBe(pngFiles.length);
 
     let totalBytes = 0;
@@ -248,7 +248,54 @@ describe('L-C Track C2 (Pure Node): Frozen real-raster optical micro-chips & SSA
       tolerance: 0.3,
     });
     expect(lowFinding.opticalMetrics?.contrastRatio).toBeLessThan(2.0);
+    expect(lowFinding.opticalMetrics?.haloContrastRatio).toBeDefined();
+    expect(lowFinding.opticalMetrics!.haloContrastRatio!).toBeGreaterThan(1.0);
+    expect(lowFinding.opticalMetrics!.haloContrastRatio!).toBeLessThan(2.5);
     expect(lowRun.analysis.coverage?.optical.contrastPassedAtomIds ?? []).toEqual([]);
+
+    // Protective dark text-shadow halo wrapping white text on #f8fafc (distant WCAG < 1.1)
+    // must report elevated Halo contrast >= 5.0 via public opticalMetrics.haloContrastRatio
+    expect(wcagContrastRatio([255, 255, 255], [248, 250, 252])).toBeLessThan(1.1);
+    const protectiveRun = runChipAnalysis('halo-protective', { opticalV2: true });
+    const [protectiveFinding] = expectFindingContract(protectiveRun.analysis.findings, {
+      rule: 'pill-text-vertical-asymmetry',
+      subject: '#chip-btn',
+      axis: 'optical',
+      severity: 'error',
+      signedDelta: 12,
+      tolerance: 3.0,
+    });
+    expect(protectiveFinding.opticalMetrics?.haloContrastRatio).toBeDefined();
+    expect(protectiveFinding.opticalMetrics!.haloContrastRatio!).toBeGreaterThanOrEqual(5.0);
+
+    // Compact 16px open-cavity glyphs ("HHHHHHHH") whose vertical stems sit at x ± 3px (rMin + 1)
+    // across >= 45% of bins must be rejected by checkVerticallyEnclosedByHalo so consensusFg stays
+    // dark ink and haloContrastRatio stays >= 10.0 (never collapsing to white-on-white ~1.0 or null).
+    const openCavityRun = runChipAnalysis('halo-open-cavities', { opticalV2: true });
+    const [openCavityFinding] = expectFindingContract(openCavityRun.analysis.findings, {
+      rule: 'pill-text-vertical-asymmetry',
+      subject: '#chip-btn',
+      axis: 'optical',
+      severity: 'error',
+      signedDelta: 12,
+      tolerance: 3.0,
+    });
+    expect(openCavityFinding.opticalMetrics?.haloContrastRatio).toBeDefined();
+    expect(openCavityFinding.opticalMetrics!.haloContrastRatio!).toBeGreaterThanOrEqual(10.0);
+
+    // Single muted 4-way enclosed counter (< 45% bins) inside 14px dark-text LLLLLL...LLLLLL
+    // must stay below the 45% useEnclosed gate so haloContrastRatio remains >= 10.0 (not <= 2.6).
+    const singleORun = runChipAnalysis('halo-single-o', { opticalV2: true });
+    const [singleOFinding] = expectFindingContract(singleORun.analysis.findings, {
+      rule: 'pill-text-vertical-asymmetry',
+      subject: '#chip-btn',
+      axis: 'optical',
+      severity: 'error',
+      signedDelta: 15,
+      tolerance: 3.0,
+    });
+    expect(singleOFinding.opticalMetrics?.haloContrastRatio).toBeDefined();
+    expect(singleOFinding.opticalMetrics!.haloContrastRatio!).toBeGreaterThanOrEqual(10.0);
   });
 
   it('verifies descender compensation, shifted uppercase asymmetry, short numeric pill, full capsule SDF, ghost button, card surfaces, and clip mutual exclusion', () => {

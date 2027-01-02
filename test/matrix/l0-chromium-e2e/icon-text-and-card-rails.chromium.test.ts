@@ -21,6 +21,7 @@ const BASE_CSS = '* { box-sizing: border-box; margin: 0; padding: 0; } body { ba
 
 const SQUARE_ICON_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style="display:block;flex:0 0 auto;"><rect x="2" y="2" width="12" height="12" fill="#ffffff"/></svg>`;
 const PLAY_TRIANGLE_SVG = `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style="display:block;flex:0 0 auto;"><polygon points="2,2 14,8 2,14" fill="#ffffff"/></svg>`;
+const UP_TRIANGLE_SVG = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" style="display:block;flex:0 0 auto;"><polygon points="3,17 10,3 17,17" fill="#ffffff"/></svg>`;
 
 afterAll(async () => {
   await closeSharedBrowser();
@@ -61,6 +62,23 @@ describe('L0 Chromium E2E: #028 icon-text-misalign, #029 icon-text-gap-drift, #0
           html: `<div style="padding:40px;display:flex;gap:16px;">
             <button id="ico-play-ok" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;width:148px;height:40px;background:#0f172a;color:#ffffff;border:0;border-radius:6px;font-size:16px;line-height:16px;">
               ${PLAY_TRIANGLE_SVG}<span>DEPLOY</span>
+            </button>
+          </div>`,
+        },
+        {
+          id: 'icon-up-triangle-y-centroid-tp',
+          html: `<div style="padding:40px;display:flex;gap:16px;">
+            <button id="ico-up-tri" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;width:148px;height:40px;background:#0f172a;color:#ffffff;border:0;border-radius:6px;font-size:16px;line-height:16px;">
+              <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" style="display:block;flex:0 0 auto;transform:translateY(5px);"><polygon points="3,17 10,3 17,17" fill="#ffffff"/></svg>
+              <span>DEPLOY</span>
+            </button>
+          </div>`,
+        },
+        {
+          id: 'icon-up-triangle-aligned-clean',
+          html: `<div style="padding:40px;display:flex;gap:16px;">
+            <button id="ico-up-ok" style="display:inline-flex;align-items:center;justify-content:center;gap:8px;width:148px;height:40px;background:#0f172a;color:#ffffff;border:0;border-radius:6px;font-size:16px;line-height:16px;">
+              ${UP_TRIANGLE_SVG}<span>DEPLOY</span>
             </button>
           </div>`,
         },
@@ -107,6 +125,32 @@ describe('L0 Chromium E2E: #028 icon-text-misalign, #029 icon-text-gap-drift, #0
     // Centered play triangle ▶ stays clean
     expectCleanWithExecutionProof(results.get('icon-triangle-centered-clean')!.analysis, {
       expectedTargets: ['#ico-play-ok'],
+      requireOpticalExecuted: true,
+      forbidRules: ['icon-text-misalign'],
+    });
+
+    // Vertically asymmetric upward triangle ▲ shifted downward: 2D visual centroid y sits
+    // strictly below geometric iconRect.midY (+2px intrinsic triangle centroid offset)
+    const [upTriFinding] = expectFindingContract(
+      results.get('icon-up-triangle-y-centroid-tp')!.analysis.findings.filter(
+        (f) => f.rule === 'icon-text-misalign',
+      ),
+      {
+        rule: 'icon-text-misalign',
+        subject: '#ico-up-tri',
+        axis: 'optical',
+        signedDelta: -5,
+        tolerance: 3.0,
+      },
+    );
+    expect(upTriFinding.opticalMetrics?.iconRect).toBeDefined();
+    expect(upTriFinding.opticalMetrics?.iconVisualCentroid).toBeDefined();
+    expect(upTriFinding.opticalMetrics!.iconVisualCentroid!.y).toBeGreaterThan(
+      upTriFinding.opticalMetrics!.iconRect!.midY + 0.8,
+    );
+
+    expectCleanWithExecutionProof(results.get('icon-up-triangle-aligned-clean')!.analysis, {
+      expectedTargets: ['#ico-up-ok'],
       requireOpticalExecuted: true,
       forbidRules: ['icon-text-misalign'],
     });
