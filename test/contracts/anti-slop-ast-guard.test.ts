@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -12,7 +12,7 @@ const {
   CHROMIUM_SHARDS,
   LEGACY_CHROMIUM_TEST_FILES,
   LEGACY_CHROMIUM_WEIGHTS_SEC,
-  SHARD_BASE_OVERHEAD_SEC,
+  LEGACY_NON_STRICT_TEST_FILES,
   SHARD_NAMES,
   balanceChromiumShards,
   estimateWeightFromSource,
@@ -69,8 +69,7 @@ describe('W2-4.A Deterministic LPT CI Shard Balancing (scripts/lib/shard-weights
     expect(Object.keys(plan.groups)).toEqual([...SHARD_NAMES]);
 
     // 1) Exact partition invariant: flat sorted union === allFiles, every shard non-empty
-    const flat = Object.values(plan.groups).flat().sort();
-    expect(flat).toEqual(allFiles);
+    expect(Object.values(plan.groups).flat().sort()).toEqual(allFiles);
     for (const shard of SHARD_NAMES as readonly string[]) {
       expect(plan.groups[shard].length, `shard ${shard} must be non-empty`).toBeGreaterThan(0);
     }
@@ -88,13 +87,14 @@ describe('W2-4.A Deterministic LPT CI Shard Balancing (scripts/lib/shard-weights
     expect(Math.min(...fileCounts)).toBeGreaterThanOrEqual(8);
     expect(Math.max(...totalLoads) - Math.min(...totalLoads)).toBeLessThanOrEqual(6);
 
-    // 4) `layers` (+20s evaluation) and `interfaces` (+7s smoke) have pre-deducted overhead
-    expect(plan.loads.layers.overheadSec).toBe(SHARD_BASE_OVERHEAD_SEC.layers);
-    expect(plan.loads.interfaces.overheadSec).toBe(SHARD_BASE_OVERHEAD_SEC.interfaces);
+    // 4) Independent literal assertions (no R-07 self-verification against imported constants)
+    expect(plan.loads.layers.overheadSec).toBe(20);
+    expect(plan.loads.interfaces.overheadSec).toBe(7);
     expect(plan.loads.layers.testWeightSec).toBeLessThan(plan.loads.integration.testWeightSec);
     expect(plan.loads.interfaces.testWeightSec).toBeLessThan(plan.loads.integration.testWeightSec);
     expect(LEGACY_CHROMIUM_TEST_FILES.size).toBe(51);
     expect(Object.keys(LEGACY_CHROMIUM_WEIGHTS_SEC).length).toBe(69);
+    expect(LEGACY_NON_STRICT_TEST_FILES.size).toBe(156);
   });
 
   it('auto-routes future unmerged W2-1/W2-2 *.chromium.test.ts and *.integration.test.ts files without hardcoding filenames', () => {
@@ -127,28 +127,27 @@ describe('W2-4.A Deterministic LPT CI Shard Balancing (scripts/lib/shard-weights
       'test/matrix/l0-rails/pure-node.test.ts',
     ]);
 
-    // Higher test registration density yields strictly higher deterministic AST weight
     const heavyW = plan.fileWeights['test/matrix/l0-chromium-e2e/card-drift.chromium.test.ts'];
     const lightW = plan.fileWeights['test/optics-gt/freetype-coretext.chromium.test.ts'];
     expect(heavyW).toBeGreaterThan(lightW);
     expect(estimateWeightFromSource(sources['test/matrix/l0-chromium-e2e/card-drift.chromium.test.ts'])).toBe(heavyW);
   });
 
-  it('produces byte-identical shard assignments regardless of input permutation and rejects unrouted track paths', () => {
+  it('produces byte-identical shard assignments regardless of permutation and rejects duplicate or unrouted paths', () => {
     const base = [...Object.keys(LEGACY_CHROMIUM_WEIGHTS_SEC)];
-    const reversed = [...base].reverse();
-    const rotated = [...base.slice(17), ...base.slice(0, 17)];
-
     const r1 = balanceChromiumShards(base);
-    const r2 = balanceChromiumShards(reversed);
-    const r3 = balanceChromiumShards(rotated);
-
+    const r2 = balanceChromiumShards([...base].reverse());
+    const r3 = balanceChromiumShards([...base.slice(17), ...base.slice(0, 17)]);
     expect(JSON.stringify(r1)).toBe(JSON.stringify(r2));
     expect(JSON.stringify(r1)).toBe(JSON.stringify(r3));
 
-    expect(() =>
-      partitionTestFiles(['test/track2/unknown-bucket/foo.test.ts']),
-    ).toThrow(/Unrouted track test/);
+    // Reject duplicate files across exact, `./`, and Windows `\` path variants (kills MUT-8)
+    expect(() => balanceChromiumShards(['test/a.chromium.test.ts', 'test/a.chromium.test.ts'])).toThrow(/Duplicate/);
+    expect(() => balanceChromiumShards(['test/a.chromium.test.ts', './test/a.chromium.test.ts'])).toThrow(/Duplicate/);
+    expect(() => balanceChromiumShards(['test/a.chromium.test.ts', 'test\\a.chromium.test.ts'])).toThrow(/Duplicate/);
+    expect(() => partitionTestFiles(['test/a.test.ts', './test/a.test.ts'])).toThrow(/Duplicate/);
+    expect(() => partitionTestFiles(['test/a.test.ts', 'test\\a.test.ts'])).toThrow(/Duplicate/);
+    expect(() => partitionTestFiles(['test/track2/unknown-bucket/foo.test.ts'])).toThrow(/Unrouted track test/);
   });
 });
 
@@ -194,49 +193,70 @@ it('waits blindly', async () => {
 `,
     },
     {
-      name: '4. NO_HARD_SLEEP catches new Promise(setTimeout), custom sleep(), and timers/promises alias',
+      name: '4. NO_HARD_SLEEP catches setTimeout, sleep(), timers/promises named/namespace/default imports, and self.setTimeout',
       file: 'test/contracts/bad-sleep.test.ts',
       expectedRule: 'NO_HARD_SLEEP',
-      expectedMinCount: 3,
+      expectedMinCount: 6,
       code: `
 import { setTimeout as delay } from 'node:timers/promises';
+import * as tp from 'node:timers/promises';
+import timersDefault from 'timers/promises';
 import { expect, it } from 'vitest';
 const sleep = async (_ms: number) => {};
 it('sleeps repeatedly', async () => {
   await new Promise((r) => setTimeout(r, 50));
   await sleep(25);
   await delay(10);
+  await tp.setTimeout(10);
+  await timersDefault.setTimeout(10);
+  self.setTimeout(() => {}, 10);
   expect(true).toBe(true);
 });
 `,
     },
     {
-      name: '5. NO_CONDITIONAL_ASSERT catches if (findings.length > 0) { expect(...) } silent skip',
+      name: '5. NO_CONDITIONAL_ASSERT catches if-without-else and empty else-if chain escapes',
       file: 'test/matrix/l0-spacing/bad-if-assert.test.ts',
       expectedRule: 'NO_CONDITIONAL_ASSERT',
-      expectedMinCount: 1,
+      expectedMinCount: 3,
       code: `
 import { expect, it } from 'vitest';
-it('silently passes when findings is empty', () => {
+it('silently passes on empty findings', () => {
   const findings: Array<{ deltaPx: number }> = [];
-  if (findings.length > 0) {
-    expect(findings[0].deltaPx).toBe(4);
-  }
+  if (findings.length > 0) { expect(findings[0].deltaPx).toBe(4); }
+});
+it('escapes via empty else-if without else', () => {
+  const findings: number[] = [];
+  if (findings.length > 0) { expect(findings[0]).toBe(1); } else if (findings.length < 0) {}
+});
+it('escapes via empty middle else-if with trailing else', () => {
+  const findings: number[] = [];
+  if (findings.length > 0) { expect(findings[0]).toBe(1); }
+  else if (findings.length === 0) {}
+  else { expect(findings.length).toBeLessThan(0); }
 });
 `,
     },
     {
-      name: '6. NO_CONDITIONAL_ASSERT catches loop-only assertions over runtime findings array',
-      file: 'test/matrix/l0-spacing/bad-loop-assert.test.ts',
+      name: '6. NO_CONDITIONAL_ASSERT catches short-circuit &&/||/??, unbalanced ternary ?:, loop-only, and .forEach() escapes',
+      file: 'test/matrix/l0-spacing/bad-shortcircuit-foreach.test.ts',
       expectedRule: 'NO_CONDITIONAL_ASSERT',
-      expectedMinCount: 1,
+      expectedMinCount: 5,
       code: `
 import { expect, it } from 'vitest';
-it('passes with zero checks when runtime array is empty', () => {
+it('escapes via short-circuit and ternary', () => {
+  const findings: number[] = [];
+  findings.length > 0 && expect(findings[0]).toBe(1);
+  findings.length === 0 || expect(findings[0]).toBe(2);
+  findings.length > 0 ? expect(findings[0]).toBe(3) : undefined;
+});
+it('escapes via runtime loop', () => {
   const findings = (() => [] as Array<{ rule: string }>)();
-  for (const f of findings) {
-    expect(f.rule).toBe('element-overlap');
-  }
+  for (const f of findings) { expect(f.rule).toBe('element-overlap'); }
+});
+it('escapes via runtime forEach', () => {
+  const findings: Array<{ rule: string }> = [];
+  findings.forEach((f) => expect(f.rule).toBe('x'));
 });
 `,
     },
@@ -261,10 +281,7 @@ it('vacuously passes when finding is undefined', () => {
       expectedMinCount: 2,
       code: `
 import { expect, it } from 'vitest';
-it('has zero assertions', () => {
-  const sum = 1 + 2;
-  void sum;
-});
+it('has zero assertions', () => { const sum = 1 + 2; void sum; });
 it('only asserts existence', () => {
   const res = { items: [] as number[] };
   expect(res).toBeDefined();
@@ -299,7 +316,6 @@ import { expect, it } from 'vitest';
 it('launches browser inside node shard', async () => {
   const browser = await chromium.launch();
   await withSharedPage(async () => {});
-  expect(browser).toBeDefined();
   expect(typeof browser.close).toBe('function');
 });
 `,
@@ -315,33 +331,48 @@ it('launches browser inside node shard', async () => {
     }
   });
 
-  it('enforces NEW_TEST_MAX_550_LINES knife-edge boundary (550 passes, 551 fails) across new domains and evaluation/real-corpus', () => {
+  it('enforces independent 550/551 knife-edge line cap and zero-new-exemption strictness on brand-new *.test.ts / *.integration.test.ts', () => {
+    expect(MAX_NEW_TEST_LINES).toBe(550);
     const header = `import { expect, it } from 'vitest';\nit('ok', () => { expect(1).toBe(1); });\n`;
-    const padTo = (targetLines: number): string => {
-      const baseLines = 2;
-      return header + '// pad\n'.repeat(targetLines - baseLines);
-    };
+    const padTo = (n: number): string => header + '// pad\n'.repeat(n - 2);
 
-    const atLimit = auditSourceText(padTo(MAX_NEW_TEST_LINES), 'test/matrix/l0-rails/at-limit.test.ts') as Violation[];
-    expect(atLimit).toEqual([]);
-
-    const overLimit = auditSourceText(
-      padTo(MAX_NEW_TEST_LINES + 1),
-      'test/matrix/l0-rails/over-limit.test.ts',
-    ) as Violation[];
-    expect(overLimit).toHaveLength(1);
-    expect(overLimit[0]).toMatchObject({
+    // Independent literals 550 vs 551 (kills MUT-1a: MAX_NEW_TEST_LINES 550 -> 551)
+    expect(auditSourceText(padTo(550), 'test/matrix/l0-rails/at-limit.test.ts')).toEqual([]);
+    const overTest = auditSourceText(padTo(551), 'test/matrix/l0-rails/over-limit.test.ts') as Violation[];
+    expect(overTest).toHaveLength(1);
+    expect(overTest[0]).toMatchObject({
       rule: 'NEW_TEST_MAX_550_LINES',
       file: 'test/matrix/l0-rails/over-limit.test.ts',
-      line: MAX_NEW_TEST_LINES + 1,
+      line: 551,
     });
 
-    const corpusOver = auditSourceText(
-      '// pad\n'.repeat(MAX_NEW_TEST_LINES + 5),
-      'evaluation/real-corpus/manifest.ts',
-    ) as Violation[];
+    expect(auditSourceText('// pad\n'.repeat(550), 'evaluation/real-corpus/ok.ts')).toEqual([]);
+    const corpusOver = auditSourceText('// pad\n'.repeat(551), 'evaluation/real-corpus/over.ts') as Violation[];
     expect(corpusOver).toHaveLength(1);
-    expect(corpusOver[0].rule).toBe('NEW_TEST_MAX_550_LINES');
+    expect(corpusOver[0]).toMatchObject({
+      rule: 'NEW_TEST_MAX_550_LINES',
+      file: 'evaluation/real-corpus/over.ts',
+      line: 551,
+    });
+
+    // B-3: Any brand-new root *.test.ts or *.integration.test.ts outside frozen 156 legacy set gets ALL strict rules
+    const slop =
+      `import { it, expect } from 'vitest';\n` +
+      `it('slop', async () => {\n` +
+      `  await new Promise((r) => setTimeout(r, 100));\n` +
+      `  const arr: number[] = [];\n` +
+      `  if (arr.length > 0) expect(arr[0]).toBe(1);\n` +
+      `});\n` +
+      `it('empty', () => {});\n` +
+      '// pad\n'.repeat(550);
+
+    for (const newPath of ['test/foo.integration.test.ts', 'test/brand-new.test.ts']) {
+      const rules = new Set((auditSourceText(slop, newPath) as Violation[]).map((v) => v.rule));
+      expect(rules.has('NO_HARD_SLEEP'), newPath).toBe(true);
+      expect(rules.has('NO_CONDITIONAL_ASSERT'), newPath).toBe(true);
+      expect(rules.has('NO_HOLLOW_TEST'), newPath).toBe(true);
+      expect(rules.has('NEW_TEST_MAX_550_LINES'), newPath).toBe(true);
+    }
   });
 
   it('produces zero false positives on legitimate it.each, fail-fast throw guards, contract helpers, and *.chromium.test.ts', () => {
@@ -364,9 +395,10 @@ describe('valid contract suite', () => {
     }
   });
 
-  it('allows type-only playwright references in node tests', () => {
+  it('allows type-only playwright references and static non-empty forEach in node tests', () => {
     const maybePage: Page | null = null;
     expect(maybePage).toBeNull();
+    (['a', 'b'] as const).forEach((x) => expect(x.length).toBe(1));
   });
 });
 `;
@@ -376,7 +408,6 @@ describe('valid contract suite', () => {
 import { chromium } from 'playwright';
 import { withSharedPage } from '../../kit/browser-pool/index.js';
 import { expect, it } from 'vitest';
-
 it('runs in Chromium shard without triggering NO_UNROUTED_CHROMIUM_LAUNCH', async () => {
   const b = await chromium.launch();
   await withSharedPage(async () => {});
@@ -389,15 +420,13 @@ it('runs in Chromium shard without triggering NO_UNROUTED_CHROMIUM_LAUNCH', asyn
     ).toEqual([]);
   });
 
-  it('audits a temp workspace via CLI returning exit 1 on violations and passes with 0 violations on the real repo', () => {
+  it('audits real workspace with 0 violations and exits 1 on violating temp workspace even when invoked via symlink', () => {
     expect(QUALITY_RULES).toHaveLength(7);
 
-    // 1) Real workspace must pass cleanly with zero violations
     const realReport = auditWorkspace(REPO_ROOT) as { filesScanned: number; violations: Violation[] };
     expect(realReport.filesScanned).toBeGreaterThanOrEqual(200);
     expect(realReport.violations).toEqual([]);
 
-    // 2) Temp workspace with deliberate violation must exit non-zero and report file:line + rule code
     const tmp = mkdtempSync(join(tmpdir(), 'caliper-ast-guard-'));
     try {
       mkdirSync(join(tmp, 'test/contracts'), { recursive: true });
@@ -405,21 +434,27 @@ it('runs in Chromium shard without triggering NO_UNROUTED_CHROMIUM_LAUNCH', asyn
         join(tmp, 'test/contracts/broken.test.ts'),
         `import { expect, it } from 'vitest';\nit.skip('bad', () => { expect(1).toBe(1); });\n`,
       );
-      let exitCode = 0;
-      let combinedOutput = '';
-      try {
-        execFileSync(process.execPath, [QUALITY_SCRIPT, '--root', tmp], {
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
-      } catch (err) {
-        const e = err as { status?: number; stdout?: string; stderr?: string };
-        exitCode = e.status ?? 1;
-        combinedOutput = `${e.stdout ?? ''}\n${e.stderr ?? ''}`;
+      // B-1: invoke CLI through a symlink path to prove realpathSync entry detection never false-greens
+      const symlinkScript = join(tmp, 'check-test-quality-link.mjs');
+      symlinkSync(QUALITY_SCRIPT, symlinkScript);
+
+      for (const entryPath of [QUALITY_SCRIPT, symlinkScript]) {
+        let exitCode = 0;
+        let combinedOutput = '';
+        try {
+          execFileSync(process.execPath, [entryPath, '--root', tmp], {
+            encoding: 'utf8',
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+        } catch (err) {
+          const e = err as { status?: number; stdout?: string; stderr?: string };
+          exitCode = e.status ?? 1;
+          combinedOutput = `${e.stdout ?? ''}\n${e.stderr ?? ''}`;
+        }
+        expect(exitCode, `entry=${entryPath}`).toBe(1);
+        expect(combinedOutput, `entry=${entryPath}`).toContain('test/contracts/broken.test.ts:2');
+        expect(combinedOutput, `entry=${entryPath}`).toContain('[NO_SKIP_OR_ONLY]');
       }
-      expect(exitCode).toBe(1);
-      expect(combinedOutput).toContain('test/contracts/broken.test.ts:2');
-      expect(combinedOutput).toContain('[NO_SKIP_OR_ONLY]');
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

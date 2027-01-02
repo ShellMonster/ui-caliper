@@ -174,6 +174,48 @@ export const LEGACY_CHROMIUM_WEIGHTS_SEC = Object.freeze({
   'test/track3/ipc/standards-browser-vm.test.ts': 2,
 });
 
+/**
+ * Frozen stems of the 87 pre-existing pure-Node `.test.ts` files outside the new
+ * Wave 1+ strict directories. Combined with the 69 keys in `LEGACY_CHROMIUM_WEIGHTS_SEC`,
+ * this freezes the exact 156 legacy non-strict `.test.ts` files (zero new exemptions).
+ */
+const LEGACY_NODE_TEST_BASES = [
+  'android-control-states', 'architecture-ssot', 'astra-a1-core-correctness-perf', 'astra-a1-form-perf',
+  'astra-a2-image-native-perf', 'astra-b1-p0-evidence-calibration', 'capture-evidence', 'crops-cli-mcp',
+  'finding-evidence', 'html-optical-skip', 'icon-text-optics', 'interface-coverage',
+  'ios-control-states', 'layers', 'layout-integrity-rules', 'macos-adapter',
+  'mobile-and-optical', 'native-bounds-evidence', 'native-layer-evidence', 'native-layout-regression',
+  'native-occlusion-limit-fallback', 'native-state-matrix', 'performance-gate', 'quality-eval-selfcheck',
+  'rails', 'report-capture-coverage', 'spacing-and-mobile-rules', 'spatial-collision',
+  'step-c-part1-review-regressions', 'step-c-part1-round2-regressions', 'step-c-part2-review-node',
+  'step-c1-wire-and-catalog', 'step-c3-cli-sdk-options', 'step-p1-center-drift-bounds',
+  'step-p2-spatial-bounds', 'step-p3-hot-path-bounds', 'track1/node/audit-group-a',
+  'track1/node/coverage-cdp-proxy', 'track1/node/coverage-infra', 'track1/node/coverage-regressions',
+  'track1/node/coverage-rules', 'track1/node/round2-core-polish', 'track1/node/round3-micro-sweep-node',
+  'track2/node/action-text', 'track2/node/attribution', 'track2/node/audit-group-b-node',
+  'track2/node/compare-perf', 'track2/node/compare', 'track2/node/mcp-diff-identity',
+  'track2/node/mcp-diff', 'track2/node/optical-v2', 'track2/node/round2-runtime-node',
+  'track3/node/advisories', 'track3/node/audit-group-c', 'track3/node/consistency',
+  'track3/node/dogfood-fixes-node', 'track3/node/isolation', 'track3/node/round2-ssot-cli-diff',
+  'track3/node/tokens-v2', 'v0100-pr1-review-fixes', 'v0100-pr1-review-r2',
+  'v0100-pr1-review-r3', 'v0100-pr1-review-r4', 'v0100-pr1-typography',
+  'v0100-pr2-native-and-heights', 'v0100-pr2-review-fixes', 'v0100-pr2-review-r2',
+  'v0100-pr3-consistency-sweep', 'v0100-pr3-r2-regressions', 'v0100-pr4-blind-review-regressions',
+  'v0100-pr4-dynamic-and-cross-state', 'v0100-pr4-r2-blind-review', 'v0100-pr4-standards-and-glare',
+  'v0100-pr5-calibration', 'v0101-native-fp-regressions', 'v0101-r1-blind-review-regressions',
+  'v0101-r2-blind-review-regressions', 'v0101-r3-blind-review-regressions', 'v0102-audit-bugfixes',
+  'v092-pr1-core-p1', 'v092-pr1-core-p2', 'v092-pr1-review-fixes',
+  'v092-pr1-review-r4', 'v092-pr2-adapters-node', 'v092-pr3-diff-interfaces-node',
+  'v092-pr3-review-fixes-node', 'v092-pr4-corpus-benchmark',
+];
+
+export const LEGACY_NON_STRICT_TEST_FILES = Object.freeze(
+  new Set([
+    ...Object.keys(LEGACY_CHROMIUM_WEIGHTS_SEC),
+    ...LEGACY_NODE_TEST_BASES.map((base) => `test/${base}.test.ts`),
+  ]),
+);
+
 export function normalizeRelPath(filePath) {
   return String(filePath).replace(/\\/g, '/').replace(/^\.\//, '');
 }
