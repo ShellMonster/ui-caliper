@@ -288,6 +288,7 @@ export function evaluateAllXEdges(input: EvaluateXRailsInput): XEdgeDecisionMaps
       return;
     }
 
+    const atomFlow = flowRunByAtomId.get(atom.id);
     const minCoord = coord - opts.xCaptureRadiusPx;
     const maxCoord = coord + opts.xCaptureRadiusPx;
     let leftIdx = upperBoundRail(rails, coord - opts.nearMissMinPx) - 1;
@@ -349,6 +350,22 @@ export function evaluateAllXEdges(input: EvaluateXRailsInput): XEdgeDecisionMaps
         const sameRegion = atom.regionId === other.regionId;
         // Cross-region matching MUST strictly match subKind for controls (never match input vs button across cards!)
         if (!isPeerCompatible(atom, other, !sameRegion, true)) continue;
+
+        // Cross-group mid-flow anchor guard: never use a floating non-leading item (`runIndex >= 1`)
+        // from another form or independent horizontal control group as an X-rail anchor unless both
+        // rows are isomorphic equal-length control sequences at the same slot.
+        const otherFlow = flowRunByAtomId.get(other.id);
+        if (otherFlow !== undefined && otherFlow.runIndex >= 1) {
+          const differentFormOrGroup =
+            (atom.formId ?? '') !== (other.formId ?? '') ||
+            (atom.formId === undefined && atom.controlGroupId !== other.controlGroupId);
+          const isIsomorphicFlowPair =
+            atomFlow !== undefined &&
+            atomFlow.runIndex === otherFlow.runIndex &&
+            atomFlow.runLength === otherFlow.runLength &&
+            atom.subKind === other.subKind;
+          if (differentFormOrGroup && !isIsomorphicFlowPair) continue;
+        }
 
         // Controls stacked vertically outside a regular 2D matrix/grid only align to the grid's
         // outer left/right silhouette edges, never to its internal column tracks.
@@ -504,7 +521,6 @@ export function evaluateAllXEdges(input: EvaluateXRailsInput): XEdgeDecisionMaps
         atom.isRightAlignedText !== true &&
         (Math.abs(atom.rect.left - bestAnchor.anchorAtom.rect.left) <= opts.alignTolerancePx ||
           edgeDecisionMap.left.get(atom.id)?.status === 'aligned');
-      const atomFlow = flowRunByAtomId.get(atom.id);
       const anchorFlow = flowRunByAtomId.get(bestAnchor.anchorAtom.id);
       let sharedContainerWidth = viewport.width;
       if (atom.ancestorAtomIds.length > 0 && bestAnchor.anchorAtom.ancestorAtomIds.length > 0) {

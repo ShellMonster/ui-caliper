@@ -40,6 +40,38 @@ export function resolveMainWorkspaceCanvas(
   return undefined;
 }
 
+function isVisibleFlowElement(
+  ctx: ExtractorContext,
+  el: HTMLElement,
+): { readonly rect: DOMRect; readonly style: CSSStyleDeclaration } | null {
+  if (SKIP_TAGS.has(el.tagName) || el.hidden) return null;
+  const style = ctx.getStyle(el);
+  if (
+    style.display === 'none' ||
+    style.visibility === 'hidden' ||
+    style.position === 'absolute' ||
+    style.position === 'fixed'
+  ) {
+    return null;
+  }
+  const rect = ctx.getRect(el);
+  return rect.width >= 2 && rect.height >= 2 ? { rect, style } : null;
+}
+
+function classifyFlexStretch(containerStyle: CSSStyleDeclaration, childStyle: CSSStyleDeclaration) {
+  const isFlex = containerStyle.display === 'flex' || containerStyle.display === 'inline-flex';
+  const isColFlex =
+    isFlex &&
+    (containerStyle.flexDirection === 'column' || containerStyle.flexDirection === 'column-reverse');
+  const isGridOrRowFlex =
+    containerStyle.display === 'grid' || containerStyle.display === 'inline-grid' || (isFlex && !isColFlex);
+  const stretched =
+    childStyle.alignSelf === 'stretch' ||
+    (childStyle.alignSelf === 'auto' &&
+      (containerStyle.alignItems === 'stretch' || containerStyle.alignItems === 'normal'));
+  return { isColFlex, isGridOrRowFlex, stretched };
+}
+
 export function resolveFlexStretched(
   ctx: ExtractorContext,
   item: CandidateElement,
@@ -48,23 +80,40 @@ export function resolveFlexStretched(
   if (item.kind !== 'card' || !item.el.parentElement) return undefined;
   const pEl = item.el.parentElement;
   const ps = ctx.getStyle(pEl);
-  const isColFlex =
-    (ps.display === 'flex' || ps.display === 'inline-flex') &&
-    (ps.flexDirection === 'column' || ps.flexDirection === 'column-reverse');
-  const isGridOrRowFlex =
-    ps.display === 'grid' ||
-    ps.display === 'inline-grid' ||
-    ((ps.display === 'flex' || ps.display === 'inline-flex') && !isColFlex);
-  if (isColFlex && (Number.parseFloat(st.flexGrow) || 0) > 0) {
-    return true;
+  const direct = classifyFlexStretch(ps, st);
+  if (direct.isColFlex && (Number.parseFloat(st.flexGrow) || 0) > 0) return true;
+  if (direct.isGridOrRowFlex && pEl.children.length >= 2 && direct.stretched) return true;
+
+  // Single-child column wrapper pass-through (1 level up to a stretching row/grid with equal-height peer).
+  const outer = pEl.parentElement;
+  if (!outer || outer.children.length < 2) return undefined;
+  const pRect = ctx.getRect(pEl);
+  if (Math.abs(pRect.height - item.rect.height) > 2) return undefined;
+
+  let visibleInWrapper = 0;
+  for (let wi = 0, wMax = Math.min(pEl.children.length, 16); wi < wMax; wi++) {
+    if (isVisibleFlowElement(ctx, pEl.children[wi] as HTMLElement) && ++visibleInWrapper > 1) {
+      return undefined;
+    }
   }
-  if (
-    isGridOrRowFlex &&
-    pEl.children.length >= 2 &&
-    (st.alignSelf === 'stretch' ||
-      (st.alignSelf === 'auto' && (ps.alignItems === 'stretch' || ps.alignItems === 'normal')))
-  ) {
-    return true;
+  if (visibleInWrapper !== 1) return undefined;
+
+  const outerStretch = classifyFlexStretch(ctx.getStyle(outer), ps);
+  if (!outerStretch.isGridOrRowFlex || !outerStretch.stretched) return undefined;
+
+  for (let oi = 0, oMax = Math.min(outer.children.length, 32); oi < oMax; oi++) {
+    const sib = outer.children[oi] as HTMLElement;
+    if (sib === pEl) continue;
+    const vis = isVisibleFlowElement(ctx, sib);
+    if (!vis) continue;
+    const hOverlap = Math.min(vis.rect.right, pRect.right) - Math.max(vis.rect.left, pRect.left);
+    if (
+      hOverlap <= 2 &&
+      Math.abs(vis.rect.top - pRect.top) <= 2 &&
+      Math.abs(vis.rect.bottom - pRect.bottom) <= 2
+    ) {
+      return true;
+    }
   }
   return undefined;
 }
@@ -89,24 +138,12 @@ export function measureCardContentBounds(
   const cardBorderB = Number.parseFloat(st.borderBottomWidth) || 0;
   const cardBgRgba = parseCssRgba(st.backgroundColor);
 
-  const validDirectChildren: Array<{ el: HTMLElement; rect: DOMRect; style: CSSStyleDeclaration }> =
-    [];
-  const children = item.el.children;
-  const maxDirect = Math.min(children.length, 40);
-  for (let ci = 0; ci < maxDirect; ci++) {
-    const ch = children[ci] as HTMLElement;
-    if (SKIP_TAGS.has(ch.tagName) || ch.hidden) continue;
-    const cs = getStyle(ch);
-    if (
-      cs.display === 'none' ||
-      cs.visibility === 'hidden' ||
-      cs.position === 'absolute' ||
-      cs.position === 'fixed'
-    ) {
-      continue;
-    }
-    const cr = getRect(ch);
-    if (cr.width < 2 || cr.height < 2) continue;
+  const validDirectChildren: Array<{ el: HTMLElement; rect: DOMRect; style: CSSStyleDeclaration }> = [];
+  for (let ci = 0, maxDirect = Math.min(item.el.children.length, 40); ci < maxDirect; ci++) {
+    const ch = item.el.children[ci] as HTMLElement;
+    const vis = isVisibleFlowElement(ctx, ch);
+    if (!vis) continue;
+    const { rect: cr, style: cs } = vis;
     if (
       cr.left < item.rect.left - 2 ||
       cr.right > item.rect.right + 2 ||
@@ -118,33 +155,71 @@ export function measureCardContentBounds(
     validDirectChildren.push({ el: ch, rect: cr, style: cs });
   }
 
-  const measureBarInnerBounds = (barEl: HTMLElement) => {
-    let minL = Number.POSITIVE_INFINITY;
-    let minT = Number.POSITIVE_INFINITY;
-    let maxR = Number.NEGATIVE_INFINITY;
-    let maxB = Number.NEGATIVE_INFINITY;
-    const bCh = barEl.children;
-    const bMax = Math.min(bCh.length, 16);
-    for (let bi = 0; bi < bMax; bi++) {
-      const inner = bCh[bi] as HTMLElement;
+  type BoundsAcc = { minL: number; minT: number; maxR: number; maxB: number; found: boolean };
+  const makeBoundsAcc = (): BoundsAcc => ({
+    minL: Number.POSITIVE_INFINITY,
+    minT: Number.POSITIVE_INFINITY,
+    maxR: Number.NEGATIVE_INFINITY,
+    maxB: Number.NEGATIVE_INFINITY,
+    found: false,
+  });
+  const expandBounds = (acc: BoundsAcc, l: number, t: number, r: number, b: number) => {
+    if (l < acc.minL) acc.minL = l;
+    if (t < acc.minT) acc.minT = t;
+    if (r > acc.maxR) acc.maxR = r;
+    if (b > acc.maxB) acc.maxB = b;
+    acc.found = true;
+  };
+
+  let sharedTextRange: Range | undefined;
+  const includeDirectTextBounds = (
+    hostEl: HTMLElement,
+    clip: { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number },
+    acc: BoundsAcc,
+  ) => {
+    try {
+      let tScanned = 0;
+      for (let node = hostEl.firstChild; node && tScanned < 16; node = node.nextSibling) {
+        if (node.nodeType !== Node.TEXT_NODE || !node.nodeValue || node.nodeValue.trim().length === 0) {
+          continue;
+        }
+        tScanned++;
+        sharedTextRange ??= document.createRange();
+        sharedTextRange.selectNodeContents(node);
+        const rects = sharedTextRange.getClientRects();
+        for (let ri = 0, maxRects = Math.min(rects.length, 16); ri < maxRects; ri++) {
+          const tr = rects[ri];
+          if (
+            tr.width < 2 || tr.height < 4 ||
+            tr.left < clip.left - 2 || tr.right > clip.right + 2 ||
+            tr.top < clip.top - 2 || tr.bottom > clip.bottom + 2
+          ) {
+            continue;
+          }
+          expandBounds(acc, tr.left, tr.top, tr.right, tr.bottom);
+        }
+      }
+    } catch {
+      // Ignore range errors
+    }
+  };
+
+  const measureBarInnerBounds = (barEl: HTMLElement, barRect: DOMRect): BoundsAcc => {
+    const acc = makeBoundsAcc();
+    for (let bi = 0, bMax = Math.min(barEl.children.length, 16); bi < bMax; bi++) {
+      const inner = barEl.children[bi] as HTMLElement;
       if (SKIP_TAGS.has(inner.tagName) || inner.hidden) continue;
       const is = getStyle(inner);
       if (is.display === 'none' || is.visibility === 'hidden') continue;
       const ir = getRect(inner);
       if (ir.width < 2 || ir.height < 2) continue;
-      if (ir.left < minL) minL = ir.left;
-      if (ir.top < minT) minT = ir.top;
-      if (ir.right > maxR) maxR = ir.right;
-      if (ir.bottom > maxB) maxB = ir.bottom;
+      expandBounds(acc, ir.left, ir.top, ir.right, ir.bottom);
     }
-    return { minL, minT, maxR, maxB };
+    includeDirectTextBounds(barEl, barRect, acc);
+    return acc;
   };
 
-  let cMinL = Number.POSITIVE_INFINITY;
-  let cMinT = Number.POSITIVE_INFINITY;
-  let cMaxR = Number.NEGATIVE_INFINITY;
-  let cMaxB = Number.NEGATIVE_INFINITY;
-  let foundChild = false;
+  const cardBounds = makeBoundsAcc();
 
   let rawMinT = Number.POSITIVE_INFINITY;
   let rawMaxB = Number.NEGATIVE_INFINITY;
@@ -279,7 +354,7 @@ export function measureCardContentBounds(
         const padT = Number.parseFloat(cs.paddingTop) || 0;
         const padL = Number.parseFloat(cs.paddingLeft) || 0;
         const padR = Number.parseFloat(cs.paddingRight) || 0;
-        const inner = measureBarInnerBounds(ch);
+        const inner = measureBarInnerBounds(ch, cr);
         effT = Math.max(cr.top + padT, Number.isFinite(inner.minT) ? inner.minT : cr.top + padT);
         effL = Math.max(cr.left + padL, Number.isFinite(inner.minL) ? inner.minL : cr.left + padL);
         effR = Math.min(cr.right - padR, Number.isFinite(inner.maxR) ? inner.maxR : cr.right - padR);
@@ -300,60 +375,25 @@ export function measureCardContentBounds(
       if (isFlushFooter) {
         const padL = Number.parseFloat(cs.paddingLeft) || 0;
         const padR = Number.parseFloat(cs.paddingRight) || 0;
-        const inner = measureBarInnerBounds(ch);
+        const inner = measureBarInnerBounds(ch, cr);
         effB = Math.min(cr.bottom - padB, Number.isFinite(inner.maxB) ? inner.maxB : cr.bottom - padB);
         effL = Math.max(cr.left + padL, Number.isFinite(inner.minL) ? inner.minL : cr.left + padL);
         effR = Math.min(cr.right - padR, Number.isFinite(inner.maxR) ? inner.maxR : cr.right - padR);
       }
     }
 
-    if (effL < cMinL) cMinL = effL;
-    if (effT < cMinT) cMinT = effT;
-    if (effR > cMaxR) cMaxR = effR;
-    if (effB > cMaxB) cMaxB = effB;
-    foundChild = true;
+    expandBounds(cardBounds, effL, effT, effR, effB);
   }
 
-  try {
-    let rng: Range | undefined;
-    let tScanned = 0;
-    for (let node = item.el.firstChild; node && tScanned < 16; node = node.nextSibling) {
-      if (node.nodeType === Node.TEXT_NODE && node.nodeValue && node.nodeValue.trim().length > 0) {
-        tScanned++;
-        rng ??= document.createRange();
-        rng.selectNodeContents(node);
-        const rects = rng.getClientRects();
-        const maxRects = Math.min(rects.length, 16);
-        for (let ri = 0; ri < maxRects; ri++) {
-          const tr = rects[ri];
-          if (tr.width < 2 || tr.height < 4) continue;
-          if (
-            tr.left < item.rect.left - 2 ||
-            tr.right > item.rect.right + 2 ||
-            tr.top < item.rect.top - 2 ||
-            tr.bottom > item.rect.bottom + 2
-          ) {
-            continue;
-          }
-          if (tr.left < cMinL) cMinL = tr.left;
-          if (tr.top < cMinT) cMinT = tr.top;
-          if (tr.right > cMaxR) cMaxR = tr.right;
-          if (tr.bottom > cMaxB) cMaxB = tr.bottom;
-          foundChild = true;
-        }
-      }
-    }
-  } catch {
-    // Ignore range errors
-  }
+  includeDirectTextBounds(item.el, item.rect, cardBounds);
 
   const contentBounds =
-    foundChild && cMaxR > cMinL && cMaxB > cMinT
+    cardBounds.found && cardBounds.maxR > cardBounds.minL && cardBounds.maxB > cardBounds.minT
       ? {
-          left: round2(cMinL),
-          top: round2(cMinT),
-          right: round2(cMaxR),
-          bottom: round2(cMaxB),
+          left: round2(cardBounds.minL),
+          top: round2(cardBounds.minT),
+          right: round2(cardBounds.maxR),
+          bottom: round2(cardBounds.maxB),
         }
       : undefined;
 
