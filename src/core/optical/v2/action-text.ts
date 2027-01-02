@@ -18,7 +18,9 @@ import type { LayoutFinding, OpticalV2Metrics } from '../../types/l0/finding.js'
 import type { ExtractedPageContext } from '../../types/observation.js';
 import type { Witness } from '../../types/paint.js';
 import {
+  isThinStrokeCjkAaVerifiedPass,
   LARGE_TEXT_CONTRAST,
+  measureLineBackdropUniformity,
   minimumContrastForFont,
   NORMAL_TEXT_CONTRAST,
   reportedContrastRatio,
@@ -202,64 +204,13 @@ export function computeUnionMaskCoverageRatio(
   return clamp(computeClippedUnionArea(rect, masks) / area, 0, 1);
 }
 
-/**
- * Estimates the local painted backdrop strictly INSIDE the clamped text line ROI,
- * skipping any physical pixels covered by `excludeMasks`.
- */
-function estimateLineInteriorBackground(
-  img: PixelImage,
-  x0: number,
-  y0: number,
-  x1: number,
-  y1: number,
-  excludeMasks?: readonly BadgeMask[],
-): Rgb | null {
-  const samples: Rgb[] = [];
-  const buckets = new Map<number, { count: number; samples: Rgb[] }>();
-  const hasMasks = Boolean(excludeMasks && excludeMasks.length > 0);
-
-  const addSample = (x: number, y: number) => {
-    if (hasMasks && isInBadgeMask(excludeMasks!, x, y)) return;
-    const rgb = rgbAt(img, x, y);
-    samples.push(rgb);
-    const key = ((rgb[0] >> 3) << 10) | ((rgb[1] >> 3) << 5) | (rgb[2] >> 3);
-    const entry = buckets.get(key);
-    if (entry) {
-      entry.count++;
-      entry.samples.push(rgb);
-    } else {
-      buckets.set(key, { count: 1, samples: [rgb] });
-    }
-  };
-
-  const w = x1 - x0;
-  const h = y1 - y0;
-  const stepX = Math.max(1, Math.floor(w / 24));
-  const stepY = Math.max(1, Math.floor(h / 12));
-
-  for (let y = y0; y < y1; y += stepY) {
-    for (let x = x0; x < x1; x += stepX) {
-      addSample(x, y);
-    }
-  }
-  for (let x = x0; x < x1; x += stepX) {
-    addSample(x, y0);
-    addSample(x, y1 - 1);
-  }
-
-  if (samples.length < 4) return null;
-
-  let bestBucket: { count: number; samples: Rgb[] } | null = null;
-  for (const bucket of buckets.values()) {
-    if (!bestBucket || bucket.count > bestBucket.count) {
-      bestBucket = bucket;
-    }
-  }
-
-  if (!bestBucket) return null;
-  const modeSeed = medianRgb(bestBucket.samples);
-  const cluster = samples.filter((rgb) => rgbDist(rgb, modeSeed) <= 18);
-  return medianRgb(cluster.length > 0 ? cluster : bestBucket.samples);
+interface ActionLineCjkMeta {
+  readonly text: string;
+  readonly labelTruncated?: boolean;
+  readonly fontSizePx: number;
+  readonly fontWeight: number;
+  readonly colorRgb?: Rgb;
+  readonly cssBgRgb?: Rgb;
 }
 
 function evaluateSingleActionLine(
@@ -275,6 +226,7 @@ function evaluateSingleActionLine(
     readonly computeHaloContrast?: ActionTextEvalOptions['computeHaloContrast'];
     readonly occlusionMasks?: readonly BoxRect[];
     readonly excludeMasks?: readonly BadgeMask[];
+    readonly cjkMeta?: ActionLineCjkMeta;
   },
 ): ActionLineMeasurement {
   const s = scaleFactor;
@@ -366,8 +318,17 @@ function evaluateSingleActionLine(
   const underlineTrim = lineH >= Math.round(10 * s) ? Math.max(1, Math.floor(lineH * 0.14)) : 0;
   const glyphY1 = Math.max(y0 + 3, y1 - underlineTrim);
 
-  const bgRgb = estimateLineInteriorBackground(img, x0, y0, x1, y1, activeMasks);
-  if (!bgRgb) {
+  const backdrop = measureLineBackdropUniformity(
+    img,
+    x0,
+    y0,
+    x1,
+    y1,
+    s,
+    activeMasks,
+    opts.cjkMeta?.colorRgb,
+  );
+  if (!backdrop) {
     return {
       lineIndex,
       lineRect,
@@ -377,6 +338,7 @@ function evaluateSingleActionLine(
       reason: 'excluded-by-mask',
     };
   }
+  const bgRgb = backdrop.bgRgb;
 
   const hasMasks = Boolean(activeMasks && activeMasks.length > 0);
   const binPeaks: Array<{ dist: number; rgb: Rgb } | undefined> = new Array(ACTION_TEXT_BIN_COUNT);
@@ -472,7 +434,23 @@ function evaluateSingleActionLine(
     : undefined;
 
   const reported = reportedContrastRatio(rawRatio);
-  const state: 'passed' | 'failed' = rawRatio >= minWcag ? 'passed' : 'failed';
+  const rawPassed = rawRatio >= minWcag;
+  const cjkAaPassed =
+    !rawPassed &&
+    opts.cjkMeta !== undefined &&
+    isThinStrokeCjkAaVerifiedPass({
+      text: opts.cjkMeta.text,
+      labelTruncated: opts.cjkMeta.labelTruncated,
+      fontSizePx: opts.cjkMeta.fontSizePx,
+      fontWeight: opts.cjkMeta.fontWeight,
+      colorRgb: opts.cjkMeta.colorRgb,
+      cssBgRgb: opts.cjkMeta.cssBgRgb,
+      measuredFgRgb: fgRgb,
+      measuredBgRgb: bgRgb,
+      bgUniformSolid: backdrop.bgUniformSolid,
+      minWcag,
+    });
+  const state: 'passed' | 'failed' = rawPassed || cjkAaPassed ? 'passed' : 'failed';
 
   return {
     lineIndex,
@@ -557,6 +535,17 @@ export function evaluateActionTextWitness(
   }
 
   const minWcag = minimumActionContrastRatio(witness.size, witness.weight, unit);
+  const cjkMeta: ActionLineCjkMeta | undefined =
+    witness.subject.label && witness.colorRgb
+      ? {
+          text: witness.subject.label,
+          labelTruncated: witness.subject.labelTruncated,
+          fontSizePx: witness.size,
+          fontWeight: witness.weight,
+          colorRgb: witness.colorRgb,
+          cssBgRgb: witness.cssBgRgb,
+        }
+      : undefined;
   const lineResults = boundedLines.rects.map((lineRect, idx) =>
     evaluateSingleActionLine(lineRect, witness.subject.rect, idx, img, scaleFactor, minWcag, {
       inkDiffThreshold,
@@ -564,6 +553,7 @@ export function evaluateActionTextWitness(
       computeHaloContrast: options.computeHaloContrast,
       occlusionMasks: options.occlusionMasks,
       excludeMasks: options.excludeMasks,
+      cjkMeta,
     }),
   );
 

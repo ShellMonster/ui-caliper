@@ -382,6 +382,50 @@ export function resolveControlIcons(
   return { hasLeadingIcon: foundLeftIcon, hasTrailingIcon: foundRightIcon, forceLeftAligned };
 }
 
+function resolveDockedSidePaneRect(
+  ctx: ExtractorContext,
+  el: HTMLElement,
+  asideEl: HTMLElement | null,
+): DOMRect | null {
+  const { rootScope, vw, vh, getRect } = ctx;
+  if (asideEl) return getRect(asideEl);
+  const isDockedSideRect = (r: DOMRect): boolean =>
+    r.height >= vh * 0.55 &&
+    r.width >= 40 &&
+    r.width <= Math.min(420, vw * 0.4) &&
+    (r.left <= 24 || r.right >= vw - 24);
+  const navEl = getComposedClosest(el, 'nav, [role="navigation"]') as HTMLElement | null;
+  if (navEl && navEl !== rootScope) {
+    const nr = getRect(navEl);
+    if (isDockedSideRect(nr)) return nr;
+  }
+  let cur: Element | null = el.parentElement;
+  let hops = 0;
+  while (
+    cur &&
+    cur !== rootScope &&
+    cur !== document.body &&
+    cur !== document.documentElement &&
+    hops < 4
+  ) {
+    const cr = getRect(cur);
+    if (isDockedSideRect(cr)) return cr;
+    for (const sib of [cur.previousElementSibling, cur.nextElementSibling]) {
+      if (sib && sib !== rootScope && isDockedSideRect(getRect(sib))) {
+        return getRect(sib);
+      }
+    }
+    cur = cur.parentElement;
+    hops++;
+  }
+  for (const sib of [el.previousElementSibling, el.nextElementSibling]) {
+    if (sib && sib !== rootScope && isDockedSideRect(getRect(sib))) {
+      return getRect(sib);
+    }
+  }
+  return null;
+}
+
 export function resolveFloatingAndEdgeHandle(
   ctx: ExtractorContext,
   item: CandidateElement,
@@ -401,31 +445,45 @@ export function resolveFloatingAndEdgeHandle(
     item.kind !== 'control' ||
     closestPageHeader ||
     inPageHeader ||
-    inNavContainer ||
     item.rect.width > 200 ||
     item.rect.height > 88
   ) {
     return { isFloatingTool, isEdgeHandle };
   }
+  const isPositioned = st.position === 'absolute' || st.position === 'fixed';
+  const isVerticalEdgeEar =
+    item.rect.width <= 40 &&
+    item.rect.height <= 88 &&
+    item.rect.height > item.rect.width + 8 &&
+    !item.el.closest('ul, ol, [role="menu"], [role="menubar"], [role="tablist"]');
   if (
-    st.position === 'absolute' &&
+    (isPositioned || isVerticalEdgeEar) &&
     item.subKind === 'button' &&
     item.controlTag === 'icon-button' &&
     !isUnpaintedOverlay &&
-    item.hasDistinctSurface === true &&
-    asideEl !== null &&
     item.rect.width <= 40 &&
-    item.rect.height <= 40 &&
+    item.rect.height <= 88 &&
     !item.el.closest('form, table, [role="grid"], [role="toolbar"]')
   ) {
-    const asideRect = getRect(asideEl);
-    const straddlesRightBoundary =
-      item.rect.right >= asideRect.right - 6 && item.rect.left <= asideRect.right + 6;
-    const straddlesLeftBoundary =
-      item.rect.left <= asideRect.left + 6 && item.rect.right >= asideRect.left - 6;
-    if (straddlesRightBoundary || straddlesLeftBoundary) {
-      isEdgeHandle = true;
+    const paneRect = resolveDockedSidePaneRect(ctx, item.el, asideEl);
+    if (paneRect) {
+      const dockedLeft = paneRect.left <= 24 && paneRect.right < vw - 24;
+      const dockedRight = paneRect.right >= vw - 24 && paneRect.left > 24;
+      const nearRightBoundary =
+        item.rect.right >= paneRect.right - 8 && item.rect.left <= paneRect.right + 8;
+      const nearLeftBoundary =
+        item.rect.left <= paneRect.left + 8 && item.rect.right >= paneRect.left - 8;
+      if (
+        (dockedLeft && nearRightBoundary) ||
+        (dockedRight && nearLeftBoundary) ||
+        (!dockedLeft && !dockedRight && (nearRightBoundary || nearLeftBoundary))
+      ) {
+        isEdgeHandle = true;
+      }
     }
+  }
+  if (inNavContainer) {
+    return { isFloatingTool, isEdgeHandle };
   }
   let curFixed: HTMLElement | null = item.el;
   let fixedDepth = 0;

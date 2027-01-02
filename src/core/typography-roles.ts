@@ -372,6 +372,8 @@ export interface TypographyRoleContext {
   readonly inCardHeader?: boolean;
   readonly inOverlay?: boolean;
   readonly inTableHeader?: boolean;
+  readonly inTableCell?: boolean;
+  readonly tableCellPrimaryFontSize?: number;
   readonly inListRow?: boolean;
   readonly listRowPrimaryFontSize?: number;
   readonly slotIndex?: number;
@@ -414,6 +416,13 @@ export function classifyTypographyRole(ctx: TypographyRoleContext): TypographySe
     return 'table-header';
   }
   if (tag === 'td' || role === 'cell' || role === 'gridcell') {
+    if (
+      typeof ctx.tableCellPrimaryFontSize === 'number' &&
+      typeof ctx.fontSize === 'number' &&
+      ctx.tableCellPrimaryFontSize - ctx.fontSize >= 1.0 - 1e-6
+    ) {
+      return 'caption-meta';
+    }
     return 'field-value';
   }
 
@@ -490,6 +499,17 @@ export function classifyTypographyRole(ctx: TypographyRoleContext): TypographySe
 
   if (ctx.subKind === 'pill') {
     return ctx.hasDistinctSurface ? 'button-solid' : 'button-ghost';
+  }
+
+  if (ctx.inTableCell) {
+    if (
+      typeof ctx.tableCellPrimaryFontSize === 'number' &&
+      typeof ctx.fontSize === 'number' &&
+      ctx.tableCellPrimaryFontSize - ctx.fontSize >= 1.0 - 1e-6
+    ) {
+      return 'caption-meta';
+    }
+    return 'field-value';
   }
 
   const trimmedLen = ctx.text.trim().length;
@@ -700,6 +720,46 @@ export function typographySampleFromAtom(
       ? { leadingIconHeight: atom.iconTextHint.icon.height }
       : {}),
   };
+}
+
+export interface TableCellStackEntry {
+  readonly rect: BoxRect;
+  readonly fontSize: number;
+  readonly fontWeight?: number;
+  readonly textColorRgb?: readonly [number, number, number];
+  readonly tag?: string;
+}
+
+/**
+ * SSOT predicate determining whether a secondary text entry inside a single data cell
+ * (`td`, `[role="cell"]`, `[role="gridcell"]`) sits vertically below the primary line
+ * as subordinate metadata (`caption-meta`), excluding horizontally adjacent inline spans.
+ */
+export function isSecondaryTableCellStackEntry(
+  primary: TableCellStackEntry,
+  candidate: TableCellStackEntry,
+): boolean {
+  const verticallyBelow =
+    candidate.rect.top >= primary.rect.bottom - 4 ||
+    candidate.rect.midY - primary.rect.midY >= Math.min(primary.rect.height, candidate.rect.height) * 0.6;
+  if (!verticallyBelow) return false;
+  if (primary.fontSize - candidate.fontSize >= 1.0 - 1e-6) return true;
+  const tag = (candidate.tag ?? '').toLowerCase();
+  if (tag === 'small' || tag === 'time') return true;
+  if (Math.abs(primary.fontSize - candidate.fontSize) < 1.0) {
+    if ((primary.fontWeight ?? 400) - (candidate.fontWeight ?? 400) >= 100) return true;
+    if (primary.textColorRgb && candidate.textColorRgb) {
+      const dr = primary.textColorRgb[0] - candidate.textColorRgb[0];
+      const dg = primary.textColorRgb[1] - candidate.textColorRgb[1];
+      const db = primary.textColorRgb[2] - candidate.textColorRgb[2];
+      const dist = Math.hypot(dr, dg, db);
+      const chroma =
+        Math.max(candidate.textColorRgb[0], candidate.textColorRgb[1], candidate.textColorRgb[2]) -
+        Math.min(candidate.textColorRgb[0], candidate.textColorRgb[1], candidate.textColorRgb[2]);
+      if (dist >= 48 && chroma <= 32) return true;
+    }
+  }
+  return false;
 }
 
 /**

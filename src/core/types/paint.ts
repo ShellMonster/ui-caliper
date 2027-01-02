@@ -59,6 +59,8 @@ export type Witness = Readonly<{ subject: PaintRef; frameId: string }> &
         weight: number;
         wall: boolean;
         enabled: boolean;
+        colorRgb?: readonly [number, number, number];
+        cssBgRgb?: readonly [number, number, number];
       }>
     | Readonly<{
         kind: 'plot';

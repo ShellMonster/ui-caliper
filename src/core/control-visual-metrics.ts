@@ -1,4 +1,4 @@
-import { resolveHitRect, resolveVisualRect } from './evidence/bounds.js';
+import { resolveHitRect, resolveIntrinsicVisualRect } from './evidence/bounds.js';
 import { round2 } from './geometry.js';
 import type { VisualAtom } from './types/atom.js';
 import type { PlatformKind } from './types/base.js';
@@ -35,12 +35,30 @@ export function getPlatformCompactHeightMax(platform: PlatformKind): number {
 }
 
 /**
- * SSOT visual height reader used by L0, L1, L2, L3, overlay badges, and standards metrics.
+ * SSOT intrinsic visual height reader used by L0, L1, L2, L3, overlay badges, and standards metrics.
+ * Reads `visualRect ?? rect` so viewport/scroll-container clipping (`visibleRect`) never shrinks a
+ * control's measured intrinsic height.
  */
 export function resolveEffectiveVisualHeight(
   atom: Pick<VisualAtom, 'rect' | 'visualRect' | 'visibleRect' | 'boundsEvidence'>,
 ): number {
-  return round2(resolveVisualRect(atom as VisualAtom).rect.height);
+  return round2(resolveIntrinsicVisualRect(atom as VisualAtom).rect.height);
+}
+
+/**
+ * SSOT predicate identifying binary toggle and continuous range widgets whose intrinsic
+ * track height is structurally distinct from rectangular buttons, inputs, and selects.
+ */
+export function isToggleOrRangeWidget(
+  atom: Pick<VisualAtom, 'controlTag' | 'role'>,
+): boolean {
+  return (
+    atom.controlTag === 'switch' ||
+    atom.role === 'switch' ||
+    atom.controlTag === 'checkbox' ||
+    atom.controlTag === 'radio' ||
+    atom.controlTag === 'slider'
+  );
 }
 
 export function isFullWidthPrimaryCtaAtom(
@@ -51,7 +69,7 @@ export function isFullWidthPrimaryCtaAtom(
   if (atom.subKind !== 'button' && atom.controlTag !== 'button') return false;
   if (atom.inNavContainer) return false;
   if (!Number.isFinite(containerWidth) || containerWidth <= 0) return false;
-  const vis = resolveVisualRect(atom as VisualAtom).rect;
+  const vis = resolveIntrinsicVisualRect(atom as VisualAtom).rect;
   const lines = atom.lineCount ?? atom.wrappedLineCount ?? 1;
   return lines <= 1 && vis.width / containerWidth >= FULL_WIDTH_CTA_RATIO - 1e-6;
 }
@@ -72,7 +90,7 @@ export function resolveControlHeightMetrics(
   atom: VisualAtom,
   containerWidth: number,
 ): ControlHeightMetrics {
-  const visualRect = resolveVisualRect(atom).rect;
+  const visualRect = resolveIntrinsicVisualRect(atom).rect;
   const hitRect = resolveHitRect(atom).rect;
   return {
     visualRect,
@@ -96,10 +114,7 @@ export function isCompactInlineControlCandidate(
   options?: { readonly requireDistinctSurface?: boolean },
 ): boolean {
   if (atom.kind !== 'control' || atom.isDisabled || atom.isGraphicControl) return false;
-  if (atom.subKind === 'label' || atom.controlTag === 'text' || atom.controlTag === 'switch') {
-    return false;
-  }
-  if (atom.controlTag === 'checkbox' || atom.controlTag === 'radio' || atom.controlTag === 'slider') {
+  if (atom.subKind === 'label' || atom.controlTag === 'text' || isToggleOrRangeWidget(atom)) {
     return false;
   }
   if (atom.controlTag === 'icon-button' || atom.isCircularControl) return false;

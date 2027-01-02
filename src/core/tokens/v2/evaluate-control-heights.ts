@@ -1,4 +1,8 @@
-import { resolveEffectiveVisualHeight } from '../../control-visual-metrics.js';
+import {
+  isMultiLineControlAtom,
+  isToggleOrRangeWidget,
+  resolveEffectiveVisualHeight,
+} from '../../control-visual-metrics.js';
 import { round2 } from '../../geometry.js';
 import type { VisualAtom } from '../../types/atom.js';
 import type { LayoutScope } from '../../types/l2/spec.js';
@@ -21,6 +25,20 @@ function matchesControlRole(sampleRole: string, ruleRole: string): boolean {
 }
 
 function atomRoleForControlHeight(atom: VisualAtom): string {
+  if (atom.isEdgeHandle === true) return 'edge-handle';
+  if (atom.isFloatingTool === true) return 'floating-tool';
+  if (atom.isCornerDismissButton === true) return 'corner-dismiss';
+  if (
+    atom.controlTag === 'icon-button' ||
+    atom.isGraphicControl === true ||
+    atom.isCircularControl === true
+  ) {
+    return 'icon-button';
+  }
+  if (isToggleOrRangeWidget(atom)) {
+    return atom.controlTag ?? atom.role ?? 'toggle';
+  }
+  if (isMultiLineControlAtom(atom)) return 'multiline-control';
   if (atom.subKind === 'segmented' || atom.controlTag === 'segmented') return 'segmented-tab';
   if (
     atom.controlTag === 'select' ||
@@ -32,13 +50,13 @@ function atomRoleForControlHeight(atom: VisualAtom): string {
   }
   if (atom.subKind === 'field') return 'field-value';
   if (atom.subKind === 'button' || atom.controlTag === 'button') {
-    return atom.hasDistinctSurface === false ? 'button-ghost' : 'button-solid';
+    return atom.hasDistinctSurface === true ? 'button-solid' : 'button-ghost';
   }
   return atom.controlTag ?? atom.subKind ?? atom.kind;
 }
 
 /**
- * Evaluates `conventions.controlHeights` using the SSOT `resolveVisualRect` helper.
+ * Evaluates `conventions.controlHeights` using the SSOT `resolveIntrinsicVisualRect` helper.
  * Prefers `typographySamples` when present and falls back to retained control atoms
  * when native captures omit typography telemetry (never guesses font sizes).
  */

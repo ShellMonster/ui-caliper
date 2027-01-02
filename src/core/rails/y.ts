@@ -1,3 +1,4 @@
+import { isToggleOrRangeWidget } from '../control-visual-metrics.js';
 import { round2 } from '../geometry.js';
 import { pickLang } from '../i18n.js';
 import type { VisualAtom } from '../types/atom.js';
@@ -247,6 +248,11 @@ export function evaluateYShards(input: EvaluateYShardsInput): YShardEvalResult {
             !isNavLinkCrossForm &&
             (leftAtom.subKind === 'segmented') === (rightAtom.subKind === 'segmented') &&
             (leftAtom.controlTag === 'pill') === (rightAtom.controlTag === 'pill') &&
+            isToggleOrRangeWidget(leftAtom) === isToggleOrRangeWidget(rightAtom) &&
+            !(
+              (leftAtom.subKind === 'button' || rightAtom.subKind === 'button') &&
+              (leftAtom.hasDistinctSurface === false) !== (rightAtom.hasDistinctSurface === false)
+            ) &&
             !(
               leftAtom.subKind === 'button' &&
               rightAtom.subKind === 'button' &&

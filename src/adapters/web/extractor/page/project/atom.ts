@@ -7,7 +7,7 @@ import {
   isShadowRootInRealm,
 } from '../../../page-shared/composed.js';
 import { formatTruncatedLabelText } from '../../../page-shared/hash.js';
-import { parseCssRgba } from '../../../page-shared/paint.js';
+import { parseCssRgba, resolveUniformOpaqueTextStyle } from '../../../page-shared/paint.js';
 import { round2 } from '../../../page-shared/realm.js';
 import { MAX_TYPOGRAPHY_LINE_HEIGHT } from '../../wire/limits.js';
 import type { ExtractorContext } from '../context.js';
@@ -224,7 +224,7 @@ function createSweepIdentityResolver(
   };
 }
 
-function resolveUniformOpaqueTextStyle(
+function resolveAtomUniformOpaqueTextStyle(
   item: CandidateElement,
   st: CSSStyleDeclaration,
   rawText: string,
@@ -236,137 +236,9 @@ function resolveUniformOpaqueTextStyle(
 } {
   if (item.kind !== 'control' || rawText.length === 0) return {};
   if (item.buttonContent && item.buttonContent.complete === false) return {};
-  const hosts: Element[] = [];
-  const textNodes = item.buttonContent?.textNodes;
-  if (textNodes && textNodes.length > 0) {
-    if (textNodes.length > 32) return {};
-    for (let i = 0; i < textNodes.length; i++) {
-      const parent = textNodes[i].parentElement;
-      if (parent && !hosts.includes(parent)) hosts.push(parent);
-    }
-  } else if (item.el.tagName !== 'INPUT' && item.el.tagName !== 'SELECT') {
-    const doc = item.el.ownerDocument;
-    if (doc && typeof doc.createTreeWalker === 'function') {
-      const MAX_TEXT_STYLE_WALK_STEPS = 64;
-      const tw = doc.createTreeWalker(item.el, NodeFilter.SHOW_TEXT);
-      let seen = 0;
-      let steps = 0;
-      let walkExceeded = false;
-      while (steps < MAX_TEXT_STYLE_WALK_STEPS) {
-        steps++;
-        const node = tw.nextNode();
-        if (!node) break;
-        if (steps === MAX_TEXT_STYLE_WALK_STEPS) {
-          walkExceeded = true;
-          break;
-        }
-        if ((node.nodeValue ?? '').trim().length > 0) {
-          seen++;
-          if (seen > 32) return {};
-          const p = node.parentElement;
-          if (p) {
-            const ps = p === item.el ? st : getStyle(p);
-            if (ps.display !== 'none' && ps.visibility !== 'hidden' && !hosts.includes(p)) {
-              hosts.push(p);
-            }
-          }
-        }
-      }
-      if (walkExceeded) return {};
-    }
-    if (hosts.length === 0) hosts.push(item.el);
-  }
-  if (hosts.length === 0) return {};
-  if (st.backgroundImage && st.backgroundImage !== 'none') return {};
-
-  let agreedRgb: readonly [number, number, number] | undefined;
-  let dominantChars = -1;
-  let dominantFontSize: number | undefined;
-  let dominantFontWeight: number | undefined;
-  let minSeenFontSize = Number.POSITIVE_INFINITY;
-  let maxSeenFontSize = 0;
-  const hostCharCounts = new Map<Element, number>();
-  if (textNodes && textNodes.length > 0) {
-    for (let i = 0; i < textNodes.length; i++) {
-      const parent = textNodes[i].parentElement;
-      if (!parent) continue;
-      const len = (textNodes[i].nodeValue ?? '').trim().length;
-      hostCharCounts.set(parent, (hostCharCounts.get(parent) ?? 0) + len);
-    }
-  }
-  const checkedVisualAncestors = new Set<Element>();
-
-  for (let i = 0; i < hosts.length; i++) {
-    const host = hosts[i];
-    const hs = host === item.el ? st : getStyle(host);
-    if (hs.backgroundClip.includes('text')) return {};
-    if (hs.backgroundImage && hs.backgroundImage !== 'none') return {};
-    const fillStr = (hs as CSSStyleDeclaration & { webkitTextFillColor?: string }).webkitTextFillColor;
-    const rgba = parseCssRgba(fillStr && fillStr !== hs.color ? fillStr : hs.color);
-    if (!rgba || rgba[3] < 0.99) return {};
-    const rgb: readonly [number, number, number] = [rgba[0], rgba[1], rgba[2]];
-    if (!agreedRgb) {
-      agreedRgb = rgb;
-    } else if (
-      agreedRgb[0] !== rgb[0] ||
-      agreedRgb[1] !== rgb[1] ||
-      agreedRgb[2] !== rgb[2]
-    ) {
-      return {};
-    }
-    const fs = Number.parseFloat(hs.fontSize);
-    const fw = Number.parseInt(hs.fontWeight, 10);
-    if (Number.isFinite(fs) && fs > 0) {
-      if (fs < minSeenFontSize) minSeenFontSize = fs;
-      if (fs > maxSeenFontSize) maxSeenFontSize = fs;
-      const weightChars = hostCharCounts.get(host) ?? 0;
-      if (weightChars > dominantChars || dominantFontSize === undefined) {
-        dominantChars = weightChars;
-        dominantFontSize = fs;
-        dominantFontWeight = Number.isFinite(fw) ? fw : undefined;
-      }
-    } else if (dominantFontWeight === undefined && Number.isFinite(fw)) {
-      dominantFontWeight = fw;
-    }
-
-    // Check EVERY text host and EVERY ancestor all the way up through documentElement (<html>)
-    // for opacity===1, mixBlendMode==='normal', filter==='none', and no painted backgroundImage
-    // before/on the first opaque solid background layer.
-    let cur: Element | null = host;
-    let hops = 0;
-    let hitOpaqueBg = false;
-    while (cur) {
-      if (hops >= 64) return {};
-      const cs = cur === item.el ? st : getStyle(cur);
-      if (!hitOpaqueBg) {
-        if (cs.backgroundImage && cs.backgroundImage !== 'none') return {};
-        const bgRgba = parseCssRgba(cs.backgroundColor);
-        if (bgRgba && bgRgba[3] >= 0.99) hitOpaqueBg = true;
-      }
-      if (!checkedVisualAncestors.has(cur)) {
-        const op = Number.parseFloat(cs.opacity);
-        if (Number.isFinite(op) && op < 0.99) return {};
-        if (cs.mixBlendMode && cs.mixBlendMode !== 'normal') return {};
-        if (cs.filter && cs.filter !== 'none') return {};
-        checkedVisualAncestors.add(cur);
-      } else if (hitOpaqueBg) {
-        break;
-      }
-      cur = getComposedParent(cur);
-      hops++;
-    }
-  }
-  if (!agreedRgb) return {};
-
-  return {
-    textColorRgb: agreedRgb,
-    ...(dominantFontSize !== undefined && (maxSeenFontSize - minSeenFontSize <= 0.5 || dominantChars > 0)
-      ? { textFontSizePx: dominantFontSize }
-      : Number.isFinite(minSeenFontSize)
-        ? { textFontSizePx: minSeenFontSize }
-        : {}),
-    ...(dominantFontWeight !== undefined ? { textFontWeight: dominantFontWeight } : {}),
-  };
+  return resolveUniformOpaqueTextStyle(item.el, st, getStyle, {
+    textNodes: item.buttonContent?.textNodes,
+  });
 }
 
 export function projectAtoms(
@@ -429,7 +301,7 @@ export function projectAtoms(
     ).slice(0, 48);
     const st = getStyle(item.el);
     const primaryStyle = item.primaryControlEl ? getStyle(item.primaryControlEl) : st;
-    const uniformTextStyle = resolveUniformOpaqueTextStyle(item, st, rawText, getStyle);
+    const uniformTextStyle = resolveAtomUniformOpaqueTextStyle(item, st, rawText, getStyle);
     const elFontSizeNum = Number.parseFloat(primaryStyle.fontSize);
     const fontSizeNum = item.primaryControlEl
       ? elFontSizeNum
