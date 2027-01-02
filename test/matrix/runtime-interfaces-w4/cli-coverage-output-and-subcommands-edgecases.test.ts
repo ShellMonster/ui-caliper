@@ -197,13 +197,28 @@ describe('coverage-output: scanStatus, CLI JSON/text formatting, and exact MCP p
     const f1 = makeFinding('F-1', 'x-rail-left-drift', 'Drift 1');
     const f2 = makeFinding('F-2', 'x-rail-left-drift', 'Drift 2');
     const f3 = makeFinding('F-3', 'x-rail-left-drift', 'Drift 3');
+    const base1 = makeScanView().analysis;
+    const base2 = makeScanView().analysis;
     const v1 = makeScanView({
-      analysis: { ...makeScanView().analysis, findings: [f1, f2] },
+      analysis: {
+        ...base1,
+        findings: [f1, f2],
+        metrics: { ...base1.metrics, findingCount: 2, gridScore: 88 },
+      },
     });
     const v2 = makeScanView({
       url: 'http://127.0.0.1:4173/detail',
-      analysis: { ...makeScanView().analysis, findings: [f3] },
+      analysis: {
+        ...base2,
+        findings: [f3],
+        metrics: { ...base2.metrics, findingCount: 1, gridScore: 94 },
+      },
     });
+
+    type CompactViewSlice = {
+      readonly findings: readonly unknown[];
+      readonly metrics: { readonly findingCount: number; readonly gridScore: number };
+    };
 
     // Exact match: maxFindings === totalFindings (3) && offset === 0 -> truncated=false, no nextFindingOffset
     const exact = buildCompactMcpScanPayload([v1, v2], {
@@ -215,8 +230,14 @@ describe('coverage-output: scanStatus, CLI JSON/text formatting, and exact MCP p
     expect(exact.totalFindings).toBe(3);
     expect(exact.truncated).toBe(false);
     expect(exact.nextFindingOffset).toBeUndefined();
+    const exactViews = exact.views as readonly CompactViewSlice[];
+    expect(exactViews[0].findings).toHaveLength(2);
+    expect(exactViews[1].findings).toHaveLength(1);
+    expect(exactViews[0].metrics.findingCount).toBe(2);
+    expect(exactViews[1].metrics.findingCount).toBe(1);
 
     // One fewer than total: maxFindings === 2, offset === 0 -> truncated=true, nextFindingOffset=2
+    // Full per-view metrics.findingCount must stay invariant (2 and 1), never rewritten to slice length (2 and 0)
     const page1 = buildCompactMcpScanPayload([v1, v2], {
       fallbackPlatform: 'web',
       maxFindings: 2,
@@ -225,11 +246,14 @@ describe('coverage-output: scanStatus, CLI JSON/text formatting, and exact MCP p
     });
     expect(page1.truncated).toBe(true);
     expect(page1.nextFindingOffset).toBe(2);
-    const page1Views = page1.views as readonly { readonly findings: readonly unknown[] }[];
+    const page1Views = page1.views as readonly CompactViewSlice[];
     expect(page1Views[0].findings).toHaveLength(2);
     expect(page1Views[1].findings).toHaveLength(0);
+    expect(page1Views[0].metrics.findingCount).toBe(2);
+    expect(page1Views[1].metrics.findingCount).toBe(1);
 
     // Non-zero offset reaching exact end: offset=1, maxFindings=2 -> truncated=true, no nextFindingOffset
+    // View 0 slices to 1 finding on this page, yet metrics.findingCount MUST remain full view total 2 (kills M6)
     const tail = buildCompactMcpScanPayload([v1, v2], {
       fallbackPlatform: 'web',
       maxFindings: 2,
@@ -238,9 +262,13 @@ describe('coverage-output: scanStatus, CLI JSON/text formatting, and exact MCP p
     });
     expect(tail.truncated).toBe(true);
     expect(tail.nextFindingOffset).toBeUndefined();
-    const tailViews = tail.views as readonly { readonly findings: readonly unknown[] }[];
+    const tailViews = tail.views as readonly CompactViewSlice[];
     expect(tailViews[0].findings).toHaveLength(1);
     expect(tailViews[1].findings).toHaveLength(1);
+    expect(tailViews[0].metrics.findingCount).toBe(2);
+    expect(tailViews[1].metrics.findingCount).toBe(1);
+    expect(tailViews[0].metrics.gridScore).toBe(88);
+    expect(tailViews[1].metrics.gridScore).toBe(94);
 
     // Empty findings: offset=0 -> truncated=false
     const empty = buildCompactMcpScanPayload([makeScanView()], {

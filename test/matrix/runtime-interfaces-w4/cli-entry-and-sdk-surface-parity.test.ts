@@ -157,7 +157,11 @@ describe('CLI entry, help documentation contract, and SDK/CLI parity', () => {
     );
   });
 
-  it('exercises stdio MCP server JSON parse error (-32700), oversize line (> 1 MiB) rejection, and clean subsequent request recovery', async () => {
+  it('exercises stdio MCP server JSON parse error (-32700), exact 1 MiB byte-limit enforcement, and clean subsequent request recovery', async () => {
+    // Lock production constants against independent literals (no R-07 self-referential sizing)
+    expect(MAX_MCP_REQUEST_BYTES).toBe(1_048_576);
+    expect(MCP_PROTOCOL_VERSION).toBe('2024-11-05');
+
     const input = new PassThrough();
     const output = new PassThrough();
     const chunks: string[] = [];
@@ -169,10 +173,14 @@ describe('CLI entry, help documentation contract, and SDK/CLI parity', () => {
 
     // 1. Malformed JSON -> -32700
     input.write('{bad json\n');
-    // 2. Oversize payload (> MAX_MCP_REQUEST_BYTES) -> error response without terminating stream
-    const giantPayload = `{"jsonrpc":"2.0","id":2,"method":"ping","params":{"pad":"${'x'.repeat(MAX_MCP_REQUEST_BYTES + 64)}"}}\n`;
+    // 2. Oversize payload strictly exceeding literal 1 MiB (1_048_576 + 1 bytes) -> -32600 without terminating stream
+    const prefix = '{"jsonrpc":"2.0","id":2,"method":"ping","params":{"pad":"';
+    const suffix = '"}}';
+    const exactOverBytes = 1_048_577 - Buffer.byteLength(prefix, 'utf8') - Buffer.byteLength(suffix, 'utf8');
+    const giantPayload = `${prefix}${'x'.repeat(exactOverBytes)}${suffix}\n`;
+    expect(Buffer.byteLength(giantPayload, 'utf8') - 1).toBe(1_048_577);
     input.write(giantPayload);
-    // 3. Valid initialize + ping after recovery -> exact protocolVersion and empty result
+    // 3. Valid initialize + ping after recovery -> literal '2024-11-05' protocolVersion and empty result
     input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'initialize' })}\n`);
     input.write(`${JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'ping' })}\n`);
     input.end();
@@ -189,9 +197,8 @@ describe('CLI entry, help documentation contract, and SDK/CLI parity', () => {
     expect(lines).toHaveLength(4);
     expect((lines[0].error as { readonly code: number }).code).toBe(-32700);
     expect((lines[1].error as { readonly code: number }).code).toBe(-32600);
-    expect((lines[2].result as { readonly protocolVersion: string }).protocolVersion).toBe(
-      MCP_PROTOCOL_VERSION,
-    );
+    expect((lines[1].error as { readonly message: string }).message).toContain('1048576');
+    expect((lines[2].result as { readonly protocolVersion: string }).protocolVersion).toBe('2024-11-05');
     expect(lines[3]).toEqual({ jsonrpc: '2.0', id: 4, result: {} });
   });
 
@@ -286,13 +293,20 @@ describe('CLI entry, help documentation contract, and SDK/CLI parity', () => {
   });
 
   it('validates viewport preset resolution, custom WxH boundaries, stdio EOF/blank/notification framing, and compact view crop projections', async () => {
-    // Every built-in viewport preset resolves cleanly via parseViewportSpec
-    const presetNames = Object.keys(VIEWPORT_PRESETS);
-    expect(presetNames.length).toBeGreaterThanOrEqual(6);
-    const resolvedPresets = parseViewportSpec(presetNames);
-    expect(resolvedPresets).toHaveLength(presetNames.length);
-    for (let i = 0; i < presetNames.length; i++) {
-      expect(resolvedPresets[i].id).toBe(presetNames[i]);
+    // Independent literal baseline for built-in viewport presets (no R-07 Object.keys self-validation)
+    const expectedPresets = [
+      '13inch',
+      '14inch',
+      '27inch-1080p',
+      '27inch-2k',
+      'iphone-15',
+      'pixel-8',
+    ];
+    expect(Object.keys(VIEWPORT_PRESETS).sort()).toEqual([...expectedPresets].sort());
+    const resolvedPresets = parseViewportSpec(expectedPresets);
+    expect(resolvedPresets).toHaveLength(6);
+    for (let i = 0; i < expectedPresets.length; i++) {
+      expect(resolvedPresets[i].id).toBe(expectedPresets[i]);
     }
 
     // Custom WxH boundaries: valid min 200x200 and max 7680x4320 vs out-of-range rejections

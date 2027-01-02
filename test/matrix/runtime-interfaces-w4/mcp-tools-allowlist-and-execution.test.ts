@@ -50,31 +50,68 @@ afterEach(() => {
   }
 });
 
-describe('MCP schemas: bidirectional allowlist sync and dangerous-key exclusion', () => {
-  it('keeps MCP_TOOLS + MCP_DIFF_TOOL_SCHEMA properties 100% synced with MCP_ALLOWED_KEYS_BY_TOOL and SAFE_WEB_SCAN_ALLOWED_KEYS', () => {
+const EXPECTED_SAFE_WEB_SCAN_KEYS: readonly string[] = [
+  'advisories', 'allowHttpErrorStatus', 'allowServiceWorkers', 'budgetMs',
+  'captureCrops', 'checkPillOptical', 'colorScheme', 'concurrency',
+  'coverageMode', 'exploreLayers', 'extendedChecks', 'focusProbe',
+  'folds', 'fullPage', 'gridStep', 'guidelines', 'lang', 'layoutSpec',
+  'maxLayersPerPage', 'maxObservations', 'mobileEmulation', 'opticalV2',
+  'outDir', 'readySelector', 'responsiveSweep', 'rootCause', 'sharedSession',
+  'surface', 'themeSwitchProbe', 'timeoutMs', 'urls', 'viewports',
+  'waitAfterLoadMs', 'waitForFonts',
+];
+
+const EXPECTED_KEYS_BY_TOOL: Readonly<Record<string, readonly string[]>> = {
+  layout_probe_scan: [...EXPECTED_SAFE_WEB_SCAN_KEYS, 'findingOffset', 'maxFindings'].sort(),
+  layout_probe_mobile_scan: [
+    'advisories', 'captureCrops', 'checkPillOptical', 'density',
+    'findingOffset', 'gridStep', 'guidelines', 'iosDriver', 'lang',
+    'layoutSpec', 'maxFindings', 'minTouchTarget', 'outDir', 'platform',
+    'safeAreaBottom', 'safeAreaTop', 'screenshotPath', 'serial',
+    'timeoutMs', 'treePath', 'udid', 'wdaUrl',
+  ],
+  layout_probe_macos_scan: [
+    'advisories', 'bundleId', 'captureCrops', 'captureJsonPath',
+    'checkPillOptical', 'findingOffset', 'geometryRectMode', 'gridStep',
+    'guidelines', 'includeScreenshot', 'lang', 'layoutSpec', 'maxDepth',
+    'maxFindings', 'maxNodes', 'outDir', 'pid', 'redactInputValues',
+    'screenshotPath', 'timeoutMs', 'windowId', 'windowTitle',
+  ],
+  layout_probe_doctor: [],
+};
+
+const EXPECTED_DIFF_TOOL_KEYS: readonly string[] = [
+  'afterReportJsonPath', 'anchors', 'beforeReportJsonPath', 'changeOffset',
+  'direction', 'keyboardAfter', 'keyboardBefore', 'landmarkKeys',
+  'lang', 'maxChanges', 'mode', 'scan', 'scenario', 'statusFilter',
+];
+
+describe('MCP schemas: independent allowlist baselines and dangerous-key exclusion', () => {
+  it('matches MCP_TOOLS, MCP_ALLOWED_KEYS_BY_TOOL, SAFE_WEB_SCAN_ALLOWED_KEYS, and MCP_DIFF_TOOL_SCHEMA against independent literal baselines', () => {
     expect(MCP_TOOLS.map((t) => t.name)).toEqual([
       'layout_probe_scan',
       'layout_probe_mobile_scan',
       'layout_probe_macos_scan',
       'layout_probe_doctor',
     ]);
-    expect(MCP_ALLOWED_KEYS_BY_TOOL.size).toBe(MCP_TOOLS.length);
+    expect(MCP_ALLOWED_KEYS_BY_TOOL.size).toBe(4);
 
     for (const tool of MCP_TOOLS) {
-      const schemaKeys = Object.keys(tool.inputSchema.properties).sort();
-      const allowlistKeys = [...(MCP_ALLOWED_KEYS_BY_TOOL.get(tool.name) ?? [])].sort();
-      expect(allowlistKeys).toEqual(schemaKeys);
+      const expectedKeys = EXPECTED_KEYS_BY_TOOL[tool.name];
+      expect(Object.keys(tool.inputSchema.properties).sort()).toEqual(expectedKeys);
+      expect([...(MCP_ALLOWED_KEYS_BY_TOOL.get(tool.name) ?? [])].sort()).toEqual(expectedKeys);
     }
 
-    // SAFE_WEB_SCAN_ALLOWED_KEYS must exactly match layout_probe_scan minus pagination fields
-    const webScanProps = Object.keys(MCP_TOOLS[0].inputSchema.properties)
-      .filter((k) => k !== 'maxFindings' && k !== 'findingOffset')
-      .sort();
-    expect([...SAFE_WEB_SCAN_ALLOWED_KEYS].sort()).toEqual(webScanProps);
-    const diffScanProps = Object.keys(MCP_DIFF_TOOL_SCHEMA.inputSchema.properties.scan.properties).sort();
-    expect(diffScanProps).toEqual(webScanProps);
+    // Independent baseline lock on SAFE_WEB_SCAN_ALLOWED_KEYS and layout_probe_diff schema
+    expect([...SAFE_WEB_SCAN_ALLOWED_KEYS].sort()).toEqual(EXPECTED_SAFE_WEB_SCAN_KEYS);
+    expect(Object.keys(MCP_DIFF_TOOL_SCHEMA.inputSchema.properties).sort()).toEqual(
+      EXPECTED_DIFF_TOOL_KEYS,
+    );
+    expect(Object.keys(MCP_DIFF_TOOL_SCHEMA.inputSchema.properties.scan.properties).sort()).toEqual(
+      EXPECTED_SAFE_WEB_SCAN_KEYS,
+    );
 
-    // Privileged/unsafe keys must NEVER appear in MCP web scan allowlist
+    // Privileged/unsafe keys must NEVER appear in MCP web scan allowlist or pass assertAllowedMcpKeys
     const forbiddenWebKeys = [
       'cdpUrl',
       'storageState',
@@ -371,10 +408,11 @@ describe('MCP protocol.ts and handlers.ts JSON-RPC dispatch and own-property gua
     const badId = await handleMcpJsonRpc({ jsonrpc: '2.0', id: { nested: 1 }, method: 'ping' });
     expect((badId as { readonly error: { readonly code: number } }).error.code).toBe(-32600);
 
-    // initialize, ping, tools/list
+    // initialize, ping, tools/list (assert against independent literal protocol version '2024-11-05')
+    expect(MCP_PROTOCOL_VERSION).toBe('2024-11-05');
     const init = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 'i1', method: 'initialize' });
     const initRes = (init as { readonly result: { readonly protocolVersion: string; readonly serverInfo: { readonly name: string } } }).result;
-    expect(initRes.protocolVersion).toBe(MCP_PROTOCOL_VERSION);
+    expect(initRes.protocolVersion).toBe('2024-11-05');
     expect(initRes.serverInfo.name).toBe('ui-caliper');
 
     const ping = await handleMcpJsonRpc({ jsonrpc: '2.0', id: 'p1', method: 'ping' });
