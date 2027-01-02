@@ -1,5 +1,6 @@
 import {
   MAX_TYPOGRAPHY_SAMPLES,
+  promoteSoleMainH2PageTitle,
   readOwnDataPropOrThrow,
   sanitizeTypographySamples,
   typographySampleFromAtom,
@@ -92,6 +93,7 @@ export function analyzeTypographyRules(input: AnalyzeTypographyInput): AnalyzeTy
       const sample = typographySampleFromAtom(atom, unit, source);
       if (sample) derived.push(sample);
     }
+    promoteSoleMainH2PageTitle(derived, viewportHeight);
     samplesCollected = derived.length;
     truncated = typographyTruncated || samplesCollected > MAX_TYPOGRAPHY_SAMPLES;
     samples =

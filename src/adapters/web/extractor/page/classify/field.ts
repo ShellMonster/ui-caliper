@@ -1,6 +1,6 @@
-import { isTransparentBg } from '../../../page-shared/paint.js';
-import { toBoxRect } from '../../../page-shared/realm.js';
-import type { CandidateElement, ExtractorContext } from '../context.js';
+import { hasPerceptibleControlSurface, isTransparentBg } from '../../../page-shared/paint.js';
+import { round2, toBoxRect } from '../../../page-shared/realm.js';
+import { MIN_VISIBLE_OPACITY, type CandidateElement, type ExtractorContext } from '../context.js';
 
 export function tryClassifyFormLabel(
   el: HTMLElement,
@@ -32,6 +32,146 @@ export function tryClassifyFormLabel(
     return true;
   }
   return false;
+}
+
+const PROXY_SHELL_SKIP_TAGS = new Set([
+  'BODY',
+  'HTML',
+  'FORM',
+  'MAIN',
+  'NAV',
+  'HEADER',
+  'FOOTER',
+  'ASIDE',
+  'TABLE',
+  'THEAD',
+  'TBODY',
+  'TR',
+  'TD',
+  'TH',
+  'UL',
+  'OL',
+  'LI',
+  'ARTICLE',
+  'FIELDSET',
+]);
+
+/**
+ * Recognizes compact `[20, 72]px` visible select shells whose inner focus proxy
+ * `<input role="combobox">` is visually hidden via `opacity: 0` or `<= 2px` dimensions
+ * (e.g. non-searchable custom Select components). Strictly bounded to depth <= 3 and <= 16 nodes.
+ */
+export function tryClassifyProxyComboboxShell(
+  ctx: ExtractorContext,
+  el: HTMLElement,
+  rect: DOMRect,
+  style: CSSStyleDeclaration,
+  seenAtomElements: Set<HTMLElement>,
+  candidateElements: CandidateElement[],
+): boolean {
+  if (seenAtomElements.has(el) || PROXY_SHELL_SKIP_TAGS.has(el.tagName)) return false;
+  if (ctx.isContentContainer(el)) return false;
+  if (
+    rect.height < 20 ||
+    rect.height > 72 ||
+    rect.width < 24 ||
+    rect.width > Math.min(ctx.vw * 0.9, 960)
+  ) {
+    return false;
+  }
+  if (!hasPerceptibleControlSurface(el, style, ctx.getStyle, { requireTopAndBottomBorders: true })) {
+    return false;
+  }
+
+  let proxyInput: HTMLElement | null = null;
+  let fieldControlCount = 0;
+  let inspected = 0;
+  const stack: Array<{ readonly node: Element; readonly depth: number }> = [];
+  for (let c = el.lastElementChild; c; c = c.previousElementSibling) {
+    stack.push({ node: c, depth: 1 });
+  }
+
+  while (stack.length > 0 && inspected < 16) {
+    const cur = stack.pop()!;
+    inspected++;
+    const node = cur.node;
+    const tag = node.tagName;
+    if (
+      tag === 'TABLE' ||
+      tag === 'FORM' ||
+      tag === 'NAV' ||
+      tag === 'H1' ||
+      tag === 'H2' ||
+      tag === 'H3' ||
+      tag === 'UL' ||
+      tag === 'OL'
+    ) {
+      return false;
+    }
+    if ((node as HTMLElement).hidden) continue;
+    const ns = ctx.getStyle(node);
+    if (ns.display === 'none' || ns.visibility === 'hidden') continue;
+
+    const nodeRole = (node.getAttribute('role') ?? '').trim().toLowerCase();
+    if (tag === 'INPUT') {
+      const t = (node.getAttribute('type') ?? 'text').toLowerCase();
+      if (t !== 'hidden' && t !== 'checkbox' && t !== 'radio' && t !== 'button' && t !== 'submit' && t !== 'reset' && t !== 'image') {
+        fieldControlCount++;
+        if (fieldControlCount > 1) return false;
+        if (nodeRole === 'combobox') {
+          const nr = ctx.getRect(node);
+          const op = Number.parseFloat(ns.opacity);
+          const isHiddenProxy =
+            (Number.isFinite(op) && op < MIN_VISIBLE_OPACITY) ||
+            nr.width < 2 ||
+            nr.height < 2;
+          if (!isHiddenProxy) return false;
+          proxyInput = node as HTMLElement;
+        }
+      }
+      continue;
+    }
+    if (tag === 'SELECT' || tag === 'TEXTAREA') return false;
+    if (tag === 'BUTTON' || tag === 'A' || nodeRole === 'button' || nodeRole === 'tab') {
+      if (ctx.getRect(node).width > 36) return false;
+    }
+    if (cur.depth < 3) {
+      for (let c = node.lastElementChild; c; c = c.previousElementSibling) {
+        stack.push({ node: c, depth: cur.depth + 1 });
+      }
+    }
+  }
+
+  if (!proxyInput || fieldControlCount !== 1) return false;
+  // Ensure `el` is the tightest visible shell (no inner wrapper between `proxyInput` and `el` has chrome).
+  let anc: HTMLElement | null = proxyInput.parentElement;
+  while (anc && anc !== el) {
+    const as = ctx.getStyle(anc);
+    const ar = ctx.getRect(anc);
+    if (
+      ar.height >= 20 &&
+      ar.height <= 72 &&
+      ar.width >= 24 &&
+      hasPerceptibleControlSurface(anc, as, ctx.getStyle, { requireTopAndBottomBorders: true })
+    ) {
+      return false;
+    }
+    anc = anc.parentElement;
+  }
+
+  const ctrlRadius = round2(Number.parseFloat(style.borderTopLeftRadius) || 0);
+  seenAtomElements.add(el);
+  candidateElements.push({
+    el,
+    primaryControlEl: proxyInput,
+    kind: 'control',
+    subKind: 'field',
+    hasDistinctSurface: true,
+    borderRadiusPx: ctrlRadius || undefined,
+    controlTag: 'combobox',
+    rect: toBoxRect(rect),
+  });
+  return true;
 }
 
 /**

@@ -13,7 +13,11 @@ import type { SvgReader } from '../read/svg.js';
 import type { TextReader } from '../read/text.js';
 import { tryClassifyWrappedOrPill } from './action.js';
 import { tryClassifyCard } from './card.js';
-import { resolveInputVisualShell, tryClassifyFormLabel } from './field.js';
+import {
+  resolveInputVisualShell,
+  tryClassifyFormLabel,
+  tryClassifyProxyComboboxShell,
+} from './field.js';
 import { tryClassifyHeading } from './heading.js';
 import { tryClassifyTopNavLink } from './nav.js';
 import { tryClassifySegmented } from './segment.js';
@@ -237,6 +241,9 @@ export function classifyAndRecordElement(state: ClassifyState, el: HTMLElement):
   const isSelectOrCombo = el.tagName === 'SELECT' || role === 'combobox';
 
   if (!isButton && !isInput && !isSelectOrCombo) {
+    if (tryClassifyProxyComboboxShell(ctx, el, rect, style, seenAtomElements, candidateElements)) {
+      return;
+    }
     if (
       tryClassifyWrappedOrPill(
         ctx,
@@ -393,10 +400,10 @@ export function classifyAndRecordElement(state: ClassifyState, el: HTMLElement):
           : 'button'
       : el.tagName === 'SELECT'
         ? 'select'
-        : el.tagName === 'INPUT'
-          ? 'input'
-          : role === 'combobox'
-            ? 'combobox'
+        : role === 'combobox'
+          ? 'combobox'
+          : el.tagName === 'INPUT'
+            ? 'input'
             : 'field';
 
   seenAtomElements.add(visualEl);

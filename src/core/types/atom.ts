@@ -28,6 +28,8 @@ export interface VisualAtom {
   readonly text?: string;
   readonly selector: string;
   readonly testId?: string;
+  /** Canonical ancestor/self scope tokens resolved from declared `LayoutSpec` scopes (e.g. `selector:#app-main`, `testId:shell-body`). */
+  readonly scopeTokens?: readonly string[];
   /** Persistent in-page live DOM Element identity assigned across responsive sweep widths (never mutates DOM). */
   readonly domNodeId?: string;
   readonly regionId: string;

@@ -44,6 +44,7 @@ export interface CollectStyleTelemetryOptions {
   readonly getSelector?: (el: Element) => string;
   readonly scanBudget?: ScanBudget;
   readonly atomByElement?: WeakMap<Element, StyleSampleAtomIdentity>;
+  readonly getScopeTokens?: (el: Element) => readonly string[] | undefined;
 }
 
 const DEFAULT_MAX_NODES = WORKSPACE_MAX_NODES;
@@ -231,12 +232,15 @@ export function collectStyleTelemetry(
   const snapshot = options.snapshot ?? collectBoundedTree(root, maxNodes);
   const getSelector = options.getSelector ?? createFastSelectorBuilder(snapshot.elements);
   const atomByElement = options.atomByElement;
+  const getScopeTokens = options.getScopeTokens;
 
   const resolveSampleScopeTokens = (el: Element, styleId: string): readonly string[] | undefined => {
     const tokens = new Set<string>();
     const addToken = (tok: string): void => {
       if (tok.length > 0 && tok.length <= WIRE_MAX_STRING_LEN) tokens.add(tok);
     };
+    const declared = getScopeTokens?.(el);
+    if (declared) for (const tok of declared) addToken(tok);
     const atom = atomByElement?.get(el);
     if (atom) {
       addToken(atom.id);
@@ -247,23 +251,16 @@ export function collectStyleTelemetry(
       const testId = typeof el.getAttribute === 'function' ? el.getAttribute('data-testid') : null;
       if (testId && testId.length <= 256) addToken(`testId:${testId}`);
       if (atomByElement) {
-        let curP: Element | null = el.parentElement;
-        let hops = 0;
-        while (curP && hops < 6) {
+        for (let curP = el.parentElement, hops = 0; curP && hops < 6; curP = curP.parentElement, hops++) {
           const anc = atomByElement.get(curP);
-          if (anc?.regionId) {
-            addToken(`regionId:${anc.regionId}`);
-            break;
-          }
-          curP = curP.parentElement;
-          hops++;
+          if (anc?.regionId) { addToken(`regionId:${anc.regionId}`); break; }
         }
       }
     }
     if (tokens.size === 0) return undefined;
     addToken(styleId);
     addToken(`selector:${styleId}`);
-    return [...tokens].slice(0, 8);
+    return [...tokens].slice(0, 16);
   };
 
   const emptyHero: HeroSlotPresenceFact = {

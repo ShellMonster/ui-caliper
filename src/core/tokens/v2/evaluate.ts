@@ -328,7 +328,10 @@ function evaluateFormLabelsRule(
   }
 
   const matched = observations.filter(
-    (obs) => obs.pairCount >= 2 && matchesScope(rule.scope, obs.scopeTokens, input.scopeId),
+    (obs) =>
+      obs.pairCount >= 2 &&
+      (rule.includeFilterBars === true || obs.archetype !== 'inline-filter-bar') &&
+      matchesScope(rule.scope, obs.scopeTokens, input.scopeId),
   );
   if (matched.length === 0) {
     specSkips.push({ ruleId, metric: 'formLabels', reason: 'no-visible-form' });
@@ -425,7 +428,12 @@ function evaluateTypographyRolesRule(
     const matched = samples.filter((s) => {
       if (s.role !== rule.role || s.ambiguousMixedStyle || s.isDisabled) return false;
       if (!Number.isFinite(s.fontSize) || s.fontSize <= 0) return false;
-      const scopeTokens = [s.atomId ?? s.sampleId, `selector:${s.selector}`, ...(s.regionId ? [`regionId:${s.regionId}`] : [])];
+      const scopeTokens = [
+        s.atomId ?? s.sampleId,
+        `selector:${s.selector}`,
+        ...(s.regionId ? [`regionId:${s.regionId}`] : []),
+        ...(s.scopeTokens ?? []),
+      ];
       return matchesScope(rule.scope, scopeTokens, input.scopeId);
     });
     if (matched.length === 0) {
@@ -682,58 +690,19 @@ export function evaluateTokensV2(input: EvaluateTokensV2Input): EvaluateTokensV2
   const conventions = input.spec.conventions;
   if (conventions) {
     if (conventions.drawerActions) {
-      evaluateActionBarRule(
-        'drawerActions',
-        conventions.drawerActions,
-        input.actionBars ?? [],
-        input,
-        violations,
-        specSkips,
-        coveredConventions,
-      );
+      evaluateActionBarRule('drawerActions', conventions.drawerActions, input.actionBars ?? [], input, violations, specSkips, coveredConventions);
     }
     if (conventions.modalActions) {
-      evaluateActionBarRule(
-        'modalActions',
-        conventions.modalActions,
-        input.actionBars ?? [],
-        input,
-        violations,
-        specSkips,
-        coveredConventions,
-      );
+      evaluateActionBarRule('modalActions', conventions.modalActions, input.actionBars ?? [], input, violations, specSkips, coveredConventions);
     }
     if (conventions.formLabels) {
-      evaluateFormLabelsRule(
-        conventions.formLabels,
-        input.formLabels ?? [],
-        input,
-        violations,
-        specSkips,
-        coveredConventions,
-      );
+      evaluateFormLabelsRule(conventions.formLabels, input.formLabels ?? [], input, violations, specSkips, coveredConventions);
     }
-    if (conventions.controlHeights && conventions.controlHeights.length > 0) {
-      evaluateControlHeightsRule(
-        conventions.controlHeights,
-        input.typographySamples ?? [],
-        input,
-        violations,
-        specSkips,
-        proofCandidates,
-        matchesWidth,
-        matchesScope,
-      );
+    if (conventions.controlHeights?.length) {
+      evaluateControlHeightsRule(conventions.controlHeights, input.typographySamples ?? [], input, violations, specSkips, proofCandidates, matchesWidth, matchesScope);
     }
-    if (conventions.typographyRoles && conventions.typographyRoles.length > 0) {
-      evaluateTypographyRolesRule(
-        conventions.typographyRoles,
-        input.typographySamples ?? [],
-        input,
-        violations,
-        specSkips,
-        proofCandidates,
-      );
+    if (conventions.typographyRoles?.length) {
+      evaluateTypographyRolesRule(conventions.typographyRoles, input.typographySamples ?? [], input, violations, specSkips, proofCandidates);
     }
     if (conventions.siblingSpacing?.length) {
       evaluateSiblingSpacingRules(conventions.siblingSpacing, input, violations, specSkips, proofCandidates, matchesWidth, matchesScope);

@@ -2,7 +2,6 @@ import type {
   ActionBarPhysicalSlot,
   ContainerArchetype,
   ExtractedActionBarFact,
-  ExtractedFormLabelFact,
 } from '../../../../../core/advisories/types.js';
 import type { LayoutDirection } from '../../../../../core/types/base.js';
 import {
@@ -16,12 +15,10 @@ import { round2 } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
 import { isDisabledControl, isVisibleBox } from '../../../page-shared/state.js';
 import {
-  getSafeDocument,
   getViewportSize,
   isElementInViewport,
   isInertOrAriaHidden,
   safeElementMatches,
-  WIRE_CAP_FORM_PAIRS,
 } from './bounds.js';
 
 export { isVisibleBox };
@@ -43,7 +40,7 @@ function isEditableField(el: Element): boolean {
   return true;
 }
 
-function isRadioOrCheckboxControl(el: Element | null): boolean {
+export function isRadioOrCheckboxControl(el: Element | null): boolean {
   if (!el) return false;
   const tag = (el.tagName || '').toUpperCase();
   if (tag === 'INPUT') {
@@ -161,7 +158,7 @@ function resolveVisibleButtonPlacement(
   };
 }
 
-function parseCssPseudoText(raw: string | undefined): string {
+export function parseCssPseudoText(raw: string | undefined): string {
   if (!raw) return '';
   let s = raw.trim();
   if (!s || s === 'none' || s === 'normal' || s === '""' || s === "''") return '';
@@ -228,7 +225,7 @@ export type ExtractedActionBarWireFact = Omit<ExtractedActionBarFact, 'logicalSl
 const FIELD_SEL =
   'input:not([type="hidden"]):not([type="submit"]):not([type="button"]), select, textarea, [role="combobox"], [role="spinbutton"], [role="switch"], [role="textbox"], [role="searchbox"], [role="slider"], [role="checkbox"], [role="radio"]';
 const TABLE_SEL = 'table, [role="table"], [role="grid"]';
-const BTN_SEL =
+export const BTN_SEL =
   'button:not([role="switch"]):not([role="combobox"]):not([role="checkbox"]):not([role="radio"]), [role="button"], input[type="submit"], input[type="button"]';
 
 export function extractActionBarsFromContainer(
@@ -237,6 +234,7 @@ export function extractActionBarsFromContainer(
   boundedDescendants: readonly Element[],
   cache: ElementReadCache,
   getSelector: (el: Element) => string,
+  getScopeTokens?: (el: Element) => readonly string[] | undefined,
 ): ExtractedActionBarWireFact | null {
   // Never cast consensus votes from inert or aria-hidden containers/subtrees!
   if (isInertOrAriaHidden(container)) return null;
@@ -640,6 +638,8 @@ export function extractActionBarsFromContainer(
     archetype = 'page-form-footer';
   }
 
+  const scopeTokens = getScopeTokens?.(container);
+
   return {
     containerId: getSelector(container),
     containerKind,
@@ -652,134 +652,6 @@ export function extractActionBarsFromContainer(
     ...(isSplitBetween ? { isSplitBetween: true } : {}),
     buttonCount: chosen.row.length,
     atomIds: chosen.row.map((b) => getSelector(b.el)),
+    ...(scopeTokens && scopeTokens.length > 0 ? { scopeTokens } : {}),
   };
-}
-
-export function collectFormLabelGroups(
-  forms: readonly Element[],
-  descendantsByForm: ReadonlyMap<Element, readonly Element[]>,
-  cache: ElementReadCache,
-  getSelector: (el: Element) => string,
-): { readonly groups: ExtractedFormLabelFact[]; readonly truncated: boolean } {
-  const out: ExtractedFormLabelFact[] = [];
-  let truncated = false;
-
-  if (forms.length > 16) truncated = true;
-  for (const form of forms.slice(0, 16)) {
-    if (isInertOrAriaHidden(form)) continue;
-    const doc = getSafeDocument(form);
-    const formDir: LayoutDirection = cache.getStyle(form).direction === 'rtl' ? 'rtl' : 'ltr';
-    const members = descendantsByForm.get(form) ?? [];
-    const labels = members.filter((el) => {
-      if ((el.tagName || '').toUpperCase() !== 'LABEL') return false;
-      // Exclude option-wrapper <label> elements wrapping radio or checkbox controls
-      if (
-        typeof el.querySelector === 'function' &&
-        el.querySelector('input[type="radio"], input[type="checkbox"], [role="radio"], [role="checkbox"]')
-      ) {
-        return false;
-      }
-      const r = cache.getRect(el);
-      const s = cache.getStyle(el);
-      return isVisibleBox(r, s) && !isSrOnlyBox(r, s);
-    });
-    if (labels.length < 2) continue;
-
-    let horizontalCount = 0;
-    let verticalCount = 0;
-    let colonCount = 0;
-    let logicalEndAlignedCount = 0;
-    let logicalStartAlignedCount = 0;
-    const widths: number[] = [];
-    const atomIds: string[] = [];
-    let countedPairs = 0;
-
-    for (const label of labels) {
-      if (countedPairs >= WIRE_CAP_FORM_PAIRS) {
-        truncated = true;
-        break;
-      }
-      const lr = cache.getRect(label);
-      const ls = cache.getStyle(label);
-      const labelDir: LayoutDirection =
-        ls.direction === 'rtl' ? 'rtl' : ls.direction === 'ltr' ? 'ltr' : formDir;
-      const isRtl = labelDir === 'rtl';
-      const text = (label.textContent ?? '').trim();
-      if (!text) continue;
-
-      const forId = label.getAttribute('for');
-      const ctrl =
-        (forId && doc && typeof doc.getElementById === 'function' ? doc.getElementById(forId) : null) ??
-        (typeof label.querySelector === 'function' ? label.querySelector('input, select, textarea') : null) ??
-        label.nextElementSibling?.querySelector?.('input, select, textarea') ??
-        label.nextElementSibling;
-      if (!ctrl || isRadioOrCheckboxControl(ctrl)) continue;
-      const cr = cache.getRect(ctrl);
-      if (cr.width <= 0 || cr.height <= 0) continue;
-
-      let matched = false;
-      if (cr.top >= lr.bottom - 2 && cr.top - lr.bottom <= 24) {
-        verticalCount++;
-        matched = true;
-      } else if (Math.abs(lr.top + lr.height / 2 - (cr.top + cr.height / 2)) <= 16) {
-        horizontalCount++;
-        matched = true;
-        const align = ls.textAlign;
-        if (align === 'end' || (!isRtl && align === 'right') || (isRtl && align === 'left')) {
-          logicalEndAlignedCount++;
-        } else if (align === 'start' || (!isRtl && align === 'left') || (isRtl && align === 'right')) {
-          logicalStartAlignedCount++;
-        }
-      }
-      if (!matched) continue;
-
-      countedPairs++;
-      let hasColon = /[:：]\s*$/.test(text);
-      if (!hasColon) {
-        const afterStyle = cache.getStyle(label, '::after');
-        const afterOp = Number.parseFloat(afterStyle.opacity);
-        if (
-          afterStyle.display !== 'none' &&
-          afterStyle.visibility !== 'hidden' &&
-          (!Number.isFinite(afterOp) || afterOp >= 0.05) &&
-          /[:：]\s*$/.test(parseCssPseudoText(afterStyle.content))
-        ) {
-          hasColon = true;
-        }
-      }
-      if (hasColon) colonCount++;
-      widths.push(lr.width);
-      if (atomIds.length < 12) atomIds.push(getSelector(label));
-    }
-
-    const total = horizontalCount + verticalCount;
-    if (total < 2) continue;
-
-    let layout: ExtractedFormLabelFact['layout'] = 'unknown';
-    if (verticalCount / total >= 0.8) {
-      layout = 'vertical-top';
-    } else if (horizontalCount / total >= 0.8) {
-      const widthSpread = widths.length >= 2 ? Math.max(...widths) - Math.min(...widths) : 0;
-      if (logicalEndAlignedCount >= Math.ceil(horizontalCount * 0.8)) {
-        layout = 'horizontal-end';
-      } else if (logicalStartAlignedCount >= Math.ceil(horizontalCount * 0.8)) {
-        layout = widthSpread >= 12 || formDir === 'rtl' ? 'horizontal-start' : 'horizontal-neutral';
-      } else if (widthSpread < 12) {
-        layout = 'horizontal-neutral';
-      } else {
-        layout = 'horizontal-start';
-      }
-    } else {
-      layout = 'mixed';
-    }
-
-    out.push({
-      containerId: getSelector(form),
-      layout,
-      colonRatio: round2(colonCount / countedPairs),
-      pairCount: Math.min(total, WIRE_CAP_FORM_PAIRS),
-      atomIds,
-    });
-  }
-  return { groups: out, truncated };
 }

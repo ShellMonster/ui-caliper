@@ -220,14 +220,17 @@ export interface ExtractedActionBarFact {
   readonly isSplitBetween?: boolean;
   readonly buttonCount: number;
   readonly atomIds: readonly string[];
+  readonly scopeTokens?: readonly string[];
 }
 
 export interface ExtractedFormLabelFact {
   readonly containerId: string;
+  readonly archetype?: 'entry-form' | 'inline-filter-bar';
   readonly layout: 'horizontal-start' | 'horizontal-end' | 'horizontal-neutral' | 'vertical-top' | 'mixed' | 'unknown';
   readonly colonRatio: number;
   readonly pairCount: number;
   readonly atomIds: readonly string[];
+  readonly scopeTokens?: readonly string[];
 }
 
 export interface StandardsWorkspaceFacts {

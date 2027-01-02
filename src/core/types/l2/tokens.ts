@@ -88,6 +88,8 @@ export interface FormLabelsConventionRule {
   readonly width?: LayoutWidthRange;
   readonly layout?: Exclude<FormLabelLayoutKind, 'horizontal-neutral'>;
   readonly colon?: FormLabelColonPolicy;
+  /** When true, also evaluates compact horizontal inline filter bars; defaults to false (entry forms only). */
+  readonly includeFilterBars?: boolean;
 }
 
 export interface TypographyRoleConventionRule {

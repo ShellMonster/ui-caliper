@@ -106,29 +106,15 @@ function cloneOwnTypographySample(raw: unknown, path: string): TypographySample 
     throw new TypeError(`${path} must be an object`);
   }
   const read = <T>(key: string) => readOwnDataPropOrThrow<T>(raw, key, `${path}.${key}`);
-  const sampleId = read<string>('sampleId') as string;
-  const atomId = read<string>('atomId');
-  const source = read<TypographySample['source']>('source') as TypographySample['source'];
-  const unit = read<TypographySample['unit']>('unit') as TypographySample['unit'];
-  const fontScale = read<number>('fontScale');
-  const fontSize = read<number>('fontSize') as number;
-  const fontWeight = read<number>('fontWeight');
-  const lineHeight = read<number>('lineHeight');
   const rawRgb = read<unknown>('textColorRgb');
   const textColorRgb = rawRgb !== undefined ? cloneOwnRgbTuple(rawRgb, `${path}.textColorRgb`) : undefined;
-  const lineCount = read<number>('lineCount');
-  const firstLineBaseline = read<number>('firstLineBaseline');
   const rawLineRects = read<unknown>('lineRects');
   let lineRects: BoxRect[] | undefined;
   if (rawLineRects !== undefined) {
-    if (!Array.isArray(rawLineRects)) {
-      throw new TypeError(`${path}.lineRects must be an array`);
-    }
+    if (!Array.isArray(rawLineRects)) throw new TypeError(`${path}.lineRects must be an array`);
     lineRects = [];
     for (let i = 0; i < rawLineRects.length; i++) {
-      lineRects.push(
-        cloneOwnBoxRect(readOwnArrayItemOrThrow<unknown>(rawLineRects, i, `${path}.lineRects`), `${path}.lineRects[${i}]`),
-      );
+      lineRects.push(cloneOwnBoxRect(readOwnArrayItemOrThrow<unknown>(rawLineRects, i, `${path}.lineRects`), `${path}.lineRects[${i}]`));
     }
   }
   const rect = cloneOwnBoxRect(read<unknown>('rect'), `${path}.rect`);
@@ -136,64 +122,44 @@ function cloneOwnTypographySample(raw: unknown, path: string): TypographySample 
   const visualRect = rawVisualRect !== undefined ? cloneOwnBoxRect(rawVisualRect, `${path}.visualRect`) : undefined;
   const rawVisibleRect = read<unknown>('visibleRect');
   const visibleRect = rawVisibleRect !== undefined ? cloneOwnBoxRect(rawVisibleRect, `${path}.visibleRect`) : undefined;
-  const selector = read<string>('selector') as string;
-  const label = read<string>('label') as string;
-  const regionId = read<string>('regionId');
-  const fixedOverlayGroupId = read<string>('fixedOverlayGroupId');
-  const groupContainerId = read<string>('groupContainerId');
-  const containerWidth = read<number>('containerWidth');
-  const role = read<TypographySemanticRole>('role') as TypographySemanticRole;
-  const slotIndex = read<number>('slotIndex');
-  const script = read<TextScriptKind>('script') as TextScriptKind;
-  const hasDistinctSurface = read<boolean>('hasDistinctSurface');
-  const isSelected = read<boolean>('isSelected');
-  const isPlaceholder = read<boolean>('isPlaceholder');
-  const isDisabled = read<boolean>('isDisabled');
-  const isFootnote = read<boolean>('isFootnote');
-  const headingLevel = read<TypographySample['headingLevel']>('headingLevel');
-  const isEyebrowCandidate = read<boolean>('isEyebrowCandidate');
-  const dynamicScaleLocked = read<boolean>('dynamicScaleLocked');
-  const ambiguousMixedStyle = read<boolean>('ambiguousMixedStyle');
-  const leadingIconHeight = read<number>('leadingIconHeight');
-  const skipReason = read<string>('skipReason');
-
-  return {
-    sampleId,
-    ...(atomId !== undefined ? { atomId } : {}),
-    source,
-    unit,
-    ...(fontScale !== undefined ? { fontScale } : {}),
-    fontSize,
-    ...(fontWeight !== undefined ? { fontWeight } : {}),
-    ...(lineHeight !== undefined ? { lineHeight } : {}),
-    ...(textColorRgb !== undefined ? { textColorRgb } : {}),
-    ...(lineCount !== undefined ? { lineCount } : {}),
-    ...(firstLineBaseline !== undefined ? { firstLineBaseline } : {}),
-    ...(lineRects !== undefined ? { lineRects } : {}),
+  const rawScopeTokens = read<unknown>('scopeTokens');
+  let scopeTokens: string[] | undefined;
+  if (rawScopeTokens !== undefined) {
+    if (!Array.isArray(rawScopeTokens)) throw new TypeError(`${path}.scopeTokens must be an array`);
+    scopeTokens = [];
+    for (let i = 0; i < rawScopeTokens.length; i++) {
+      const tok = readOwnArrayItemOrThrow<unknown>(rawScopeTokens, i, `${path}.scopeTokens`);
+      if (typeof tok !== 'string') throw new TypeError(`${path}.scopeTokens[${i}] must be a string`);
+      scopeTokens.push(tok);
+    }
+  }
+  const out: Record<string, unknown> = {
+    sampleId: read<string>('sampleId') as string,
+    source: read<TypographySample['source']>('source') as TypographySample['source'],
+    unit: read<TypographySample['unit']>('unit') as TypographySample['unit'],
+    fontSize: read<number>('fontSize') as number,
     rect,
-    ...(visualRect !== undefined ? { visualRect } : {}),
-    ...(visibleRect !== undefined ? { visibleRect } : {}),
-    selector,
-    label,
-    ...(regionId !== undefined ? { regionId } : {}),
-    ...(fixedOverlayGroupId !== undefined ? { fixedOverlayGroupId } : {}),
-    ...(groupContainerId !== undefined ? { groupContainerId } : {}),
-    ...(containerWidth !== undefined ? { containerWidth } : {}),
-    role,
-    ...(slotIndex !== undefined ? { slotIndex } : {}),
-    script,
-    ...(hasDistinctSurface !== undefined ? { hasDistinctSurface } : {}),
-    ...(isSelected !== undefined ? { isSelected } : {}),
-    ...(isPlaceholder !== undefined ? { isPlaceholder } : {}),
-    ...(isDisabled !== undefined ? { isDisabled } : {}),
-    ...(isFootnote !== undefined ? { isFootnote } : {}),
-    ...(headingLevel !== undefined ? { headingLevel } : {}),
-    ...(isEyebrowCandidate !== undefined ? { isEyebrowCandidate } : {}),
-    ...(dynamicScaleLocked !== undefined ? { dynamicScaleLocked } : {}),
-    ...(ambiguousMixedStyle !== undefined ? { ambiguousMixedStyle } : {}),
-    ...(leadingIconHeight !== undefined ? { leadingIconHeight } : {}),
-    ...(skipReason !== undefined ? { skipReason } : {}),
+    selector: read<string>('selector') as string,
+    label: read<string>('label') as string,
+    role: read<TypographySemanticRole>('role') as TypographySemanticRole,
+    script: read<TextScriptKind>('script') as TextScriptKind,
   };
+  if (textColorRgb !== undefined) out.textColorRgb = textColorRgb;
+  if (lineRects !== undefined) out.lineRects = lineRects;
+  if (visualRect !== undefined) out.visualRect = visualRect;
+  if (visibleRect !== undefined) out.visibleRect = visibleRect;
+  if (scopeTokens && scopeTokens.length > 0) out.scopeTokens = scopeTokens;
+  for (const key of [
+    'atomId', 'fontScale', 'fontWeight', 'lineHeight', 'lineCount', 'firstLineBaseline',
+    'regionId', 'fixedOverlayGroupId', 'groupContainerId', 'containerWidth', 'slotIndex',
+    'hasDistinctSurface', 'isSelected', 'isPlaceholder', 'isDisabled', 'isFootnote',
+    'headingLevel', 'isEyebrowCandidate', 'dynamicScaleLocked', 'ambiguousMixedStyle',
+    'leadingIconHeight', 'skipReason',
+  ] as const) {
+    const val = read<unknown>(key);
+    if (val !== undefined) out[key] = val;
+  }
+  return out as unknown as TypographySample;
 }
 
 /**
@@ -707,6 +673,7 @@ export function typographySampleFromAtom(
     selector: atom.selector,
     label: text || atom.label,
     regionId: atom.regionId,
+    ...(atom.scopeTokens && atom.scopeTokens.length > 0 ? { scopeTokens: atom.scopeTokens } : {}),
     ...(atom.fixedOverlayGroupId ? { fixedOverlayGroupId: atom.fixedOverlayGroupId } : {}),
     ...(groupContainerId ? { groupContainerId } : {}),
     role,
@@ -762,9 +729,40 @@ export function isSecondaryTableCellStackEntry(
   return false;
 }
 
-/**
- * Determines whether a text node should be skipped from `token-mid-break` or typography sampling.
- */
 export function isValidTypographyRole(value: unknown): value is TypographySemanticRole {
   return typeof value === 'string' && VALID_TYPOGRAPHY_ROLES.has(value as TypographySemanticRole);
+}
+
+/**
+ * SSOT promotion rule: when main content (`regionId === 'main'`) has no visible `<h1>`,
+ * promotes a sole above-the-fold top-level `<h2>` (`fontSize >= 15px`, strictly largest or sole
+ * non-card `section-heading` with no peer equal-size `<h2>`) to `'page-title'`.
+ */
+export function promoteSoleMainH2PageTitle(
+  samples: TypographySample[],
+  viewportHeight?: number,
+): void {
+  const mainH2Indices: number[] = [];
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    if (s.isDisabled || s.fixedOverlayGroupId) continue;
+    if ((s.regionId ?? 'main') !== 'main') continue;
+    if (s.headingLevel === 1) return;
+    if (s.headingLevel === 2 && s.role === 'section-heading') mainH2Indices.push(i);
+  }
+  if (mainH2Indices.length === 0) return;
+  let maxFs = 0;
+  for (const idx of mainH2Indices) {
+    if (samples[idx].fontSize > maxFs) maxFs = samples[idx].fontSize;
+  }
+  if (maxFs < 15) return;
+  const topSize = mainH2Indices.filter((idx) => Math.abs(samples[idx].fontSize - maxFs) < 0.5);
+  if (topSize.length !== 1) return;
+  const winnerIdx = topSize[0];
+  const winner = samples[winnerIdx];
+  if (viewportHeight !== undefined && winner.rect.top >= viewportHeight * 0.65) return;
+  if (mainH2Indices.some((idx) => idx !== winnerIdx && samples[idx].rect.top < winner.rect.top - 4)) {
+    return;
+  }
+  samples[winnerIdx] = { ...winner, role: 'page-title' };
 }

@@ -7,7 +7,12 @@ import { validateAtomBoundsEvidence } from './evidence/bounds.js';
 import { defaultUnitForPlatform } from './evidence/confidence.js';
 import { intersectBoxRects, makeBoxRect, validateBoxRect } from './geometry.js';
 import { GUIDELINE_CATALOG, GUIDELINE_PROFILES, PLATFORM_PROFILES } from './guideline-catalog.js';
-import { SCOPE_KEYS, validateDirection } from './spec-validation.js';
+import {
+  canonicalizeScope,
+  matchesCanonicalScopeToken,
+  SCOPE_KEYS,
+  validateDirection,
+} from './spec-validation.js';
 import { evaluateIconAccessibleNames, evaluateTargets, MAX_GUIDELINE_ITEMS } from './target-guidelines.js';
 import { round2 } from './geometry.js';
 import type { TypographySample } from './types/typography.js';
@@ -97,7 +102,14 @@ function isMain(a: VisualAtom) {
   return a.role === 'main' || a.tag.toLowerCase() === 'main' || a.controlTag === 'main' || a.testId === 'main' || a.selector === 'main';
 }
 
-type Body = { atoms: readonly VisualAtom[]; rect: BoxRect } | { skipReason: string };
+type Body =
+  | {
+      atoms: readonly VisualAtom[];
+      rect: BoxRect;
+      direction?: LayoutDirection;
+      scopeRef?: string;
+    }
+  | { skipReason: string };
 
 function evidenceGap(ctx: Context): string | undefined {
   if (ctx.samplingTruncated || ctx.coverage.geometry.truncated || ctx.coverage.atoms.truncated) return 'candidates-truncated';
@@ -155,23 +167,52 @@ function inferMain(ctx: Context, pane: BoxRect): Body {
   return { atoms: main.length ? main : rows, rect };
 }
 
-function indexScopes(atoms: readonly VisualAtom[]) {
+function indexScopes(
+  atoms: readonly VisualAtom[],
+  resolvedScopes?: PageDomMeta['resolvedScopes'],
+) {
   const index = new Map<string, VisualAtom | null>();
   for (const atom of atoms) {
     for (const key of SCOPE_KEYS) {
       const value = atom[key];
       if (!value) continue;
-      for (const token of [key + ':' + value, '*' + value]) {
+      for (const token of [`${key}:${value}`, `bare:${value}`]) {
         const prior = index.get(token);
         index.set(token, prior === undefined || prior === atom ? atom : null);
       }
     }
   }
   return (scope: LayoutScope): Body => {
-    const token = typeof scope === 'string' ? '*' + scope : Object.entries(scope)[0].join(':');
-    const atom = index.get(token);
+    const canonical = canonicalizeScope(scope);
+    if (!canonical.value.trim()) return { skipReason: 'invalid-scope' };
+    if (resolvedScopes && resolvedScopes.length > 0) {
+      const resolved =
+        resolvedScopes.find((entry) => entry.token === canonical.key) ??
+        (canonical.kind === 'bare'
+          ? resolvedScopes.find((entry) => matchesCanonicalScopeToken(canonical, entry.token))
+          : undefined);
+      if (resolved) {
+        if (resolved.state === 'invalid') return { skipReason: 'invalid-scope' };
+        if (resolved.state === 'ambiguous') return { skipReason: 'ambiguous-scope' };
+        if (resolved.state === 'matched') {
+          const r = resolved.rect;
+          if (!r || r.width <= 0 || r.height <= 0) return { skipReason: 'invalid-layout-box' };
+          const directAtom = index.get(canonical.key);
+          const bodyAtoms = directAtom ? [directAtom] : [];
+          return {
+            atoms: bodyAtoms,
+            rect: r,
+            ...(resolved.direction ? { direction: resolved.direction } : {}),
+            scopeRef: resolved.selector ?? resolved.token,
+          };
+        }
+      }
+    }
+    const atom = index.get(canonical.key);
     if (!atom) return { skipReason: atom === null ? 'ambiguous-scope' : 'scope-not-found' };
-    if (atom.orientedQuad || atom.rect.width <= 0 || atom.rect.height <= 0) return { skipReason: 'invalid-layout-box' };
+    if (atom.orientedQuad || atom.rect.width <= 0 || atom.rect.height <= 0) {
+      return { skipReason: 'invalid-layout-box' };
+    }
     return { atoms: [atom], rect: atom.rect };
   };
 }
@@ -195,7 +236,7 @@ function evaluateSpec(ctx: Context, spec: LayoutSpec, main: () => Body, viewport
   covered: CoveredEdges): Results {
   const specViolations: SpecViolation[] = [];
   const specSkips: { ruleId: string; skipReason: string }[] = [];
-  const lookup = indexScopes(ctx.atoms);
+  const lookup = indexScopes(ctx.atoms, ctx.pageMeta?.resolvedScopes);
   // A directly identified layout box is measurable even on a sparse page.
   // Only the fallback to inferred repeated edges needs T1-quality coverage.
   const explicit = ctx.atoms.filter(isMain);
@@ -209,6 +250,33 @@ function evaluateSpec(ctx: Context, spec: LayoutSpec, main: () => Body, viewport
     const gap = evidenceGap(ctx);
     return gap ? { skipReason: gap } : main();
   };
+  const resolveAllScope = (excludeRoles: readonly string[] | undefined, refWidth: number): Body => {
+    if (ctx.overlay) return { skipReason: 'non-base-layer' };
+    const flowAtoms = ctx.atoms.filter(
+      (a) =>
+        !a.fixedOverlayGroupId &&
+        !a.isFloatingTool &&
+        !a.isUnpaintedOverlay &&
+        !a.isSideFixedEdgeTab &&
+        !a.orientedQuad &&
+        a.rect.width > 0 &&
+        a.rect.height > 0 &&
+        !excluded(a, excludeRoles, refWidth),
+    );
+    if (flowAtoms.length === 0) return { skipReason: 'insufficient-evidence' };
+    let left = flowAtoms[0].rect.left;
+    let top = flowAtoms[0].rect.top;
+    let right = flowAtoms[0].rect.right;
+    let bottom = flowAtoms[0].rect.bottom;
+    for (let i = 1; i < flowAtoms.length; i++) {
+      const r = flowAtoms[i].rect;
+      if (r.left < left) left = r.left;
+      if (r.top < top) top = r.top;
+      if (r.right > right) right = r.right;
+      if (r.bottom > bottom) bottom = r.bottom;
+    }
+    return { atoms: flowAtoms, rect: makeBoxRect(left, top, right, bottom) };
+  };
   for (const rule of spec.rules ?? []) {
     const skip = (skipReason: string) => specSkips.push({ ruleId: rule.id, skipReason });
     if (rule.platform !== ctx.platform || viewport.width < (rule.width?.min ?? 0) ||
@@ -219,14 +287,25 @@ function evaluateSpec(ctx: Context, spec: LayoutSpec, main: () => Body, viewport
     const expected = rule.pageMargin;
     if (expected.unit !== ctx.unit) { skip('unit-mismatch'); continue; }
     if (ctx.samplingTruncated || ctx.coverage.atoms.truncated) { skip('candidates-truncated'); continue; }
-    const body = rule.scope === 'main' ? resolveMain() : lookup(rule.scope);
-    if ('skipReason' in body) { skip(body.skipReason); continue; }
     let reference = rule.reference === 'viewport' ? viewport : pane;
-    if (body.atoms.some(a => excluded(a, rule.excludeRoles, reference.width))) {
+    const canonicalScope = canonicalizeScope(rule.scope);
+    const body =
+      canonicalScope.kind === 'all'
+        ? resolveAllScope(rule.excludeRoles, reference.width)
+        : canonicalScope.key === 'bare:main'
+          ? resolveMain()
+          : lookup(rule.scope);
+    if ('skipReason' in body) { skip(body.skipReason); continue; }
+    if (canonicalScope.kind !== 'all' && body.atoms.some(a => excluded(a, rule.excludeRoles, reference.width))) {
       skip('excluded-role');
       continue;
     }
-    const direction = rule.direction ?? ctx.options.direction ?? ctx.pageMeta?.direction ?? (body.atoms[0].isRtl ? 'rtl' : 'ltr');
+    const direction =
+      rule.direction ??
+      ctx.options.direction ??
+      body.direction ??
+      ctx.pageMeta?.direction ??
+      (body.atoms[0]?.isRtl ? 'rtl' : 'ltr');
     const start = expected.exact !== undefined || expected.startMin !== undefined || expected.startMax !== undefined;
     const end = expected.exact !== undefined || expected.endMin !== undefined || expected.endMax !== undefined;
     const left = direction === 'rtl' ? end : start;
@@ -255,7 +334,8 @@ function evaluateSpec(ctx: Context, spec: LayoutSpec, main: () => Body, viewport
       };
       specViolations.push({
         basis: 'project-spec', ruleId: rule.id, scope: rule.scope, reference: rule.reference,
-        unit: ctx.unit, measured: evidence, expected, delta, direction, atomIds: body.atoms.map(a => a.id),
+        unit: ctx.unit, measured: evidence, expected, delta, direction,
+        atomIds: body.atoms.length > 0 ? body.atoms.map(a => a.id) : body.scopeRef ? [body.scopeRef] : [],
       });
     } else {
       // A rule can override the page direction. Record physical coverage so T1
