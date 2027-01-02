@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">
+<node class="android.widget.FrameLayout" package="com.vault.wireconfirm" bounds="[0,0][1177,2547]">
+<node class="androidx.appcompat.widget.Toolbar" resource-id="com.vault.wireconfirm:id/bar" bounds="[0,83][1177,237]">
+<node class="android.widget.Button" resource-id="com.vault.wireconfirm:id/cancel_top" text="Back" clickable="true" bounds="[44,94][231,226]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/hdr" text="Wire Authorization" bounds="[347,121][842,198]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.vault.wireconfirm:id/amount_hero" bounds="[55,281][1122,622]">
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/amt_lbl" text="Outbound Wire" bounds="[385,325][792,385]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/amt_val" text="EUR 48,750.00" bounds="[259,418][919,517]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/amt_fx" text="Rate 1.0842 locked" bounds="[358,539][820,594]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.vault.wireconfirm:id/rcpt_box" bounds="[55,671][1122,1089]">
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/rcpt_t" text="Beneficiary" bounds="[99,715][484,770]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/rcpt_n" text="Nordic Marine GmbH" bounds="[99,792][814,858]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/rcpt_iban" text="DE89 3704 0044 0532" bounds="[99,886][814,941]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/rcpt_bic" text="COBADEFFXXX" bounds="[99,974][594,1029]"/>
+</node>
+<node class="android.widget.GridLayout" resource-id="com.vault.wireconfirm:id/fee_grid" bounds="[55,1139][1122,1678]">
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/fk_0" text="Network Fee" bounds="[88,1177][528,1227]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/fv_0" text="EUR 12.00" bounds="[88,1238][528,1298]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/fk_1" text="Correspondent" bounds="[611,1177][1051,1227]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/fv_1" text="EUR 0.00" bounds="[611,1238][1051,1298]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/fk_2" text="Priority Rail" bounds="[88,1342][528,1392]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/fv_2" text="TARGET2" bounds="[88,1403][528,1463]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/fk_3" text="Cut-Off" bounds="[611,1342][1051,1392]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/fv_3" text="16:30 CET" bounds="[611,1403][1051,1463]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/fk_4" text="Reference" bounds="[88,1507][528,1557]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/fv_4" text="INV-90421" bounds="[88,1568][528,1628]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/fk_5" text="Audit Log" bounds="[611,1507][1051,1557]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/fv_5" text="Enabled" bounds="[611,1568][1051,1628]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.vault.wireconfirm:id/tags" bounds="[55,1727][1122,1881]">
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/tag_0" text="Verified" bounds="[66,1738][303,1870]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/tag_1" text="Treasury" bounds="[330,1738][567,1870]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/tag_2" text="Q2" bounds="[594,1738][831,1870]"/>
+<node class="android.widget.TextView" resource-id="com.vault.wireconfirm:id/tag_3" text="Direct" bounds="[858,1738][1095,1870]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.vault.wireconfirm:id/bottom_cta" bounds="[55,2272][1122,2437]">
+<node class="android.widget.Button" resource-id="com.vault.wireconfirm:id/btn_abort" text="Cancel" clickable="true" bounds="[66,2288][545,2420]"/>
+<node class="android.widget.Button" resource-id="com.vault.wireconfirm:id/btn_sign" text="Sign Wire" clickable="true" bounds="[611,2288][1089,2420]"/>
+</node></node></hierarchy>

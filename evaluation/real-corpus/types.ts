@@ -40,6 +40,7 @@ export type SnapshotFormat =
   | 'android-xml'
   | 'ios-wda-json'
   | 'macos-ax-json';
+export type CorpusSplitKind = 'dev' | 'holdout';
 export type FourStateKind = 'A' | 'N' | 'B' | 'A_prime';
 
 export interface LogicalRectSpec {
@@ -276,6 +277,7 @@ export interface CounterfactualInjectionPlan {
 
 export interface MotherSampleManifest {
   readonly sampleId: string;
+  readonly split?: CorpusSplitKind;
   readonly familyId: HighRiskFamilyId;
   readonly sourceClusterId: string;
   readonly originKind: SourceOriginKind;
@@ -310,6 +312,7 @@ export interface MotherSampleManifest {
 export interface GroundTruthManifestV2 {
   readonly manifestVersion: 2;
   readonly corpusId: string;
+  readonly split?: CorpusSplitKind;
   readonly description: string;
   readonly samples: readonly MotherSampleManifest[];
 }

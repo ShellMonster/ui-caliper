@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">
+<node class="android.widget.FrameLayout" package="com.workspace.railnav" bounds="[0,0][1080,2400]">
+<node class="android.widget.LinearLayout" resource-id="com.workspace.railnav:id/icon_rail" bounds="[0,96][216,2304]">
+<node class="android.widget.Button" resource-id="com.workspace.railnav:id/rail_0" text="OrgA" clickable="true" bounds="[48,324][192,474]"/>
+<node class="android.widget.Button" resource-id="com.workspace.railnav:id/rail_1" text="OrgB" clickable="true" bounds="[48,528][192,678]"/>
+<node class="android.widget.Button" resource-id="com.workspace.railnav:id/rail_2" text="OrgC" clickable="true" bounds="[48,732][192,882]"/>
+<node class="android.widget.Button" resource-id="com.workspace.railnav:id/rail_3" text="OrgD" clickable="true" bounds="[48,936][192,1086]"/>
+<node class="android.widget.Button" resource-id="com.workspace.railnav:id/rail_4" text="OrgE" clickable="true" bounds="[48,1140][192,1290]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.workspace.railnav:id/drawer_pane" bounds="[240,96][1044,2304]">
+<node class="android.widget.TextView" resource-id="com.workspace.railnav:id/ws_hdr" text="Core Platform" bounds="[276,120][756,186]"/>
+<node class="android.widget.TextView" resource-id="com.workspace.railnav:id/ws_sub" text="Production Tenant" bounds="[276,198][756,252]"/>
+<node class="android.widget.TextView" resource-id="com.workspace.railnav:id/ws_env" text="us-east-1" bounds="[786,120][1032,174]"/>
+<node class="android.widget.TextView" resource-id="com.workspace.railnav:id/ws_ver" text="v4.12.0" bounds="[786,192][1032,246]"/>
+<node class="android.widget.TextView" resource-id="com.workspace.railnav:id/ws_sla" text="99.99% SLA" bounds="[276,258][606,306]"/>
+<node class="android.widget.TextView" resource-id="com.workspace.railnav:id/ws_role" text="Admin Role" bounds="[690,258][1032,306]"/>
+<node class="android.widget.Button" resource-id="com.workspace.railnav:id/nav_0" text="Overview" clickable="true" bounds="[276,324][1032,474]"/>
+<node class="android.widget.TextView" resource-id="com.workspace.railnav:id/meta_0" text="Active tier 1" bounds="[276,480][816,522]"/>
+<node class="android.widget.Button" resource-id="com.workspace.railnav:id/nav_1" text="Deployments" clickable="true" bounds="[276,528][1032,678]"/>
+<node class="android.widget.TextView" resource-id="com.workspace.railnav:id/meta_1" text="Active tier 2" bounds="[276,684][816,726]"/>
+<node class="android.widget.Button" resource-id="com.workspace.railnav:id/nav_2" text="Incidents" clickable="true" bounds="[276,732][1032,882]"/>
+<node class="android.widget.TextView" resource-id="com.workspace.railnav:id/meta_2" text="Active tier 3" bounds="[276,888][816,930]"/>
+<node class="android.widget.Button" resource-id="com.workspace.railnav:id/nav_3" text="Pipelines" clickable="true" bounds="[276,936][1032,1086]"/>
+<node class="android.widget.TextView" resource-id="com.workspace.railnav:id/meta_3" text="Active tier 4" bounds="[276,1092][816,1134]"/>
+<node class="android.widget.Button" resource-id="com.workspace.railnav:id/nav_4" text="Artifacts" clickable="true" bounds="[276,1140][1032,1290]"/>
+<node class="android.widget.TextView" resource-id="com.workspace.railnav:id/meta_4" text="Active tier 5" bounds="[276,1296][816,1338]"/>
+<node class="android.widget.Button" resource-id="com.workspace.railnav:id/nav_5" text="Secrets" clickable="true" bounds="[276,1344][1032,1494]"/>
+<node class="android.widget.TextView" resource-id="com.workspace.railnav:id/meta_5" text="Active tier 6" bounds="[276,1500][816,1542]"/>
+<node class="android.widget.Button" resource-id="com.workspace.railnav:id/nav_6" text="Quotas" clickable="true" bounds="[276,1548][1032,1698]"/>
+<node class="android.widget.TextView" resource-id="com.workspace.railnav:id/meta_6" text="Active tier 7" bounds="[276,1704][816,1746]"/>
+<node class="android.widget.Button" resource-id="com.workspace.railnav:id/nav_7" text="Compliance" clickable="true" bounds="[276,1752][1032,1902]"/>
+<node class="android.widget.TextView" resource-id="com.workspace.railnav:id/meta_7" text="Active tier 8" bounds="[276,1908][816,1950]"/>
+<node class="android.widget.Button" resource-id="com.workspace.railnav:id/switch_ws" text="Switch Tenant" clickable="true" bounds="[276,2112][1032,2256]"/>
+</node></node></hierarchy>

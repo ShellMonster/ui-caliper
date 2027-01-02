@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">
+<node class="android.widget.FrameLayout" package="com.treasury.review" bounds="[0,0][1082,2402]">
+<node class="androidx.appcompat.widget.Toolbar" resource-id="com.treasury.review:id/tb" bounds="[0,74][1082,221]">
+<node class="android.widget.Button" resource-id="com.treasury.review:id/close" text="Close" clickable="true" bounds="[42,84][221,210]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/ttl" text="Batch Payout Review" bounds="[284,110][861,184]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.treasury.review:id/steps" bounds="[42,257][1040,373]">
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/st1" text="1. Batch" bounds="[63,284][326,347]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/st2" text="2. Audit" bounds="[410,284][672,347]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/st3" text="3. Sign" bounds="[756,284][1019,347]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.treasury.review:id/details" bounds="[42,415][1040,1885]">
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/k_0" text="Batch ID" bounds="[74,452][462,509]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/v_0" text="PAY-2026-884" bounds="[525,452][1008,509]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/k_1" text="Source Vault" bounds="[74,588][462,646]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/v_1" text="Ops USD #4" bounds="[525,588][1008,646]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/k_2" text="Recipients" bounds="[74,725][462,782]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/v_2" text="42 Vendors" bounds="[525,725][1008,782]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/k_3" text="FX Corridor" bounds="[74,861][462,919]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/v_3" text="USD to EUR" bounds="[525,861][1008,919]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/k_4" text="Settlement" bounds="[74,998][462,1055]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/v_4" text="SEPA Instant" bounds="[525,998][1008,1055]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/k_5" text="Compliance" bounds="[74,1134][462,1192]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/v_5" text="OFAC Clear" bounds="[525,1134][1008,1192]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/k_6" text="Total Net" bounds="[74,1271][462,1328]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/v_6" text="$128,450.00" bounds="[525,1271][1008,1328]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/k_7" text="Initiator" bounds="[74,1407][462,1465]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/v_7" text="A. Patel" bounds="[525,1407][1008,1465]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/k_8" text="Approver Tier" bounds="[74,1544][462,1601]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/v_8" text="Dual-Key" bounds="[525,1544][1008,1601]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/k_9" text="Window" bounds="[74,1680][462,1738]"/>
+<node class="android.widget.TextView" resource-id="com.treasury.review:id/v_9" text="14:00 UTC" bounds="[525,1680][1008,1738]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.treasury.review:id/act_bar" bounds="[42,2153][1040,2305]">
+<node class="android.widget.Button" resource-id="com.treasury.review:id/act_reject" text="Reject" clickable="true" bounds="[53,2166][336,2292]"/>
+<node class="android.widget.Button" resource-id="com.treasury.review:id/act_hold" text="Hold" clickable="true" bounds="[389,2166][672,2292]"/>
+<node class="android.widget.Button" resource-id="com.treasury.review:id/act_approve" text="Approve" clickable="true" bounds="[725,2166][1029,2292]"/>
+</node></node></hierarchy>

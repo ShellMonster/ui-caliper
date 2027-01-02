@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?><hierarchy rotation="0">
+<node class="android.widget.FrameLayout" package="com.ledger.expenses" bounds="[0,0][960,2135]">
+<node class="androidx.appcompat.widget.Toolbar" resource-id="com.ledger.expenses:id/top" bounds="[0,65][960,200]">
+<node class="android.widget.TextView" resource-id="com.ledger.expenses:id/hdr" text="Expense Ledger" bounds="[50,100][550,165]"/>
+<node class="android.widget.Button" resource-id="com.ledger.expenses:id/sync" text="Sync" clickable="true" bounds="[720,75][900,195]"/>
+</node>
+<node class="android.widget.LinearLayout" resource-id="com.ledger.expenses:id/kpi_row_0" bounds="[40,235][920,450]">
+<node class="android.widget.TextView" resource-id="com.ledger.expenses:id/k0_lbl" text="Pending" bounds="[60,255][320,300]"/>
+<node class="android.widget.TextView" resource-id="com.ledger.expenses:id/k0_val" text="$3,420" bounds="[60,310][320,370]"/>
+<node class="android.widget.TextView" resource-id="com.ledger.expenses:id/k0_sub" text="6 drafts" bounds="[60,380][320,420]"/>
+<node class="android.widget.TextView" resource-id="com.ledger.expenses:id/k1_lbl" text="Approved" bounds="[350,255][610,300]"/>
+<node class="android.widget.TextView" resource-id="com.ledger.expenses:id/k1_val" text="$18,910" bounds="[350,310][610,370]"/>
+<node class="android.widget.TextView" resource-id="com.ledger.expenses:id/k1_sub" text="Q2 total" bounds="[350,380][610,420]"/>
+<node class="android.widget.TextView" resource-id="com.ledger.expenses:id/k2_lbl" text="Budget" bounds="[640,255][900,300]"/>
+<node class="android.widget.TextView" resource-id="com.ledger.expenses:id/k2_val" text="74% used" bounds="[640,310][900,370]"/>
+<node class="android.widget.TextView" resource-id="com.ledger.expenses:id/k2_sub" text="On track" bounds="[640,380][900,420]"/>
+</node>
+<node class="android.widget.ListView" resource-id="com.ledger.expenses:id/receipts" bounds="[40,495][920,1775]">
+<node class="android.widget.TextView" resource-id="com.ledger.expenses:id/rc_date_0" text="Apr 10" bounds="[60,520][360,565]"/>
+<node class="android.widget.Button" resource-id="com.ledger.expenses:id/rc_btn_0" text="Cloud Hosting" clickable="true" bounds="[60,575][900,695]"/>
+<node class="android.widget.TextView" resource-id="com.ledger.expenses:id/rc_date_1" text="Apr 11" bounds="[60,725][360,770]"/>
+<node class="android.widget.Button" resource-id="com.ledger.expenses:id/rc_btn_1" text="Team Flights" clickable="true" bounds="[60,780][900,900]"/>
+<node class="android.widget.TextView" resource-id="com.ledger.expenses:id/rc_date_2" text="Apr 12" bounds="[60,930][360,975]"/>
+<node class="android.widget.Button" resource-id="com.ledger.expenses:id/rc_btn_2" text="Lab Hardware" clickable="true" bounds="[60,985][900,1105]"/>
+<node class="android.widget.TextView" resource-id="com.ledger.expenses:id/rc_date_3" text="Apr 13" bounds="[60,1135][360,1180]"/>
+<node class="android.widget.Button" resource-id="com.ledger.expenses:id/rc_btn_3" text="SaaS Licenses" clickable="true" bounds="[60,1190][900,1310]"/>
+<node class="android.widget.TextView" resource-id="com.ledger.expenses:id/rc_date_4" text="Apr 14" bounds="[60,1340][360,1385]"/>
+<node class="android.widget.Button" resource-id="com.ledger.expenses:id/rc_btn_4" text="Office Catering" clickable="true" bounds="[60,1395][900,1515]"/>
+<node class="android.widget.TextView" resource-id="com.ledger.expenses:id/rc_date_5" text="Apr 15" bounds="[60,1545][360,1590]"/>
+<node class="android.widget.Button" resource-id="com.ledger.expenses:id/rc_btn_5" text="Security Audit" clickable="true" bounds="[60,1600][900,1720]"/>
+</node>
+<node class="android.widget.TabWidget" resource-id="com.ledger.expenses:id/bottom_tabs" bounds="[0,1935][960,2075]">
+<node class="android.widget.Button" resource-id="com.ledger.expenses:id/tab_0" text="Feed" clickable="true" bounds="[30,1945][240,2065]"/>
+<node class="android.widget.Button" resource-id="com.ledger.expenses:id/tab_1" text="Scan" clickable="true" bounds="[260,1945][470,2065]"/>
+<node class="android.widget.Button" resource-id="com.ledger.expenses:id/tab_2" text="Trips" clickable="true" bounds="[490,1945][700,2065]"/>
+<node class="android.widget.Button" resource-id="com.ledger.expenses:id/tab_3" text="More" clickable="true" bounds="[720,1945][930,2065]"/>
+</node></node></hierarchy>
