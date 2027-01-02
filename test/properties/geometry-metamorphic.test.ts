@@ -14,6 +14,7 @@ import {
 } from '../../src/index.js';
 import { round2 } from '../../src/core/geometry.js';
 import type { VisualAtom } from '../../src/core/types/atom.js';
+import type { SpecViolation } from '../../src/core/types/l2/spec.js';
 import {
   box,
   makeAtom,
@@ -252,10 +253,12 @@ describe('L-B.2 Translation, Mirror/RTL Duality & DPR Quantization Bounds', () =
       const lv = ltrViol[i];
       const rv = rtlViol[i];
       expect(rv.ruleId).toBe(lv.ruleId);
-      if (lv.basis === 'project-spec' && rv.basis === 'project-spec') {
-        expect(round2(rv.delta.start)).toBe(round2(lv.delta.start));
-        expect(round2(rv.delta.end)).toBe(round2(lv.delta.end));
-      }
+      expect(lv.basis).toBe('project-spec');
+      expect(rv.basis).toBe('project-spec');
+      const lSpec = lv as SpecViolation;
+      const rSpec = rv as SpecViolation;
+      expect(round2(rSpec.delta.start)).toBe(round2(lSpec.delta.start));
+      expect(round2(rSpec.delta.end)).toBe(round2(lSpec.delta.end));
     }
   });
 

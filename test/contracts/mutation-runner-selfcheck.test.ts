@@ -30,6 +30,7 @@ interface ExecReport {
     readonly direction: string;
     readonly status: string;
     readonly exitCode: number | null;
+    readonly diagnostic?: string;
   }>;
 }
 
@@ -71,19 +72,12 @@ export function evaluateAlignmentDelta(
 import assert from 'node:assert/strict';
 import { evaluateAlignmentDelta } from './target.ts';
 
-// Kills MUT-EXEMPT: exempt item with large drift must stay aligned with 0 delta
 const ex = evaluateAlignmentDelta(500, 10, true, 5);
 assert.equal(ex.aligned, true);
 assert.equal(ex.deltaPx, 0);
-
-// Kills MUT-SIGN: signed delta direction must be subjectLeft - anchorLeft
 assert.equal(evaluateAlignmentDelta(15, 10, false, 5).deltaPx, 5);
-
-// Kills MUT-THRESH bidirectional on <= 10 (9 / 10 / 11) and <= -> <
 assert.equal(evaluateAlignmentDelta(20, 10, false, 5).aligned, true);
 assert.equal(evaluateAlignmentDelta(21, 10, false, 5).aligned, false);
-
-// Kills MUT-THRESH bidirectional on > 20 (18 / 20 / 21 / 22) and MUT-TRUNC
 assert.equal(evaluateAlignmentDelta(10, 10, false, 20).truncated, false);
 assert.equal(evaluateAlignmentDelta(10, 10, false, 21).truncated, true);
 `;
@@ -105,15 +99,11 @@ assert.equal(evaluateAlignmentDelta(10, 10, false, 21).truncated, true);
       expect(report.killed).toBe(report.totalMutants);
       expect(report.killRatePercent).toBe(100);
       expect(report.results.every((r) => r.status === 'killed' && r.exitCode === 1)).toBe(true);
-
-      // Verify all 4 classes + bidirectional looser/stricter were actually killed
       expect(report.results.some((r) => r.kind === 'MUT-THRESH' && r.direction === 'looser')).toBe(true);
       expect(report.results.some((r) => r.kind === 'MUT-THRESH' && r.direction === 'stricter')).toBe(true);
       expect(report.results.some((r) => r.kind === 'MUT-EXEMPT')).toBe(true);
       expect(report.results.some((r) => r.kind === 'MUT-SIGN')).toBe(true);
       expect(report.results.some((r) => r.kind === 'MUT-TRUNC')).toBe(true);
-
-      // Original target file untouched and temporary sandbox automatically deleted
       expect(readFileSync(targetFile, 'utf8')).toBe(targetSrc);
       expect(existsSync(report.sandboxPath)).toBe(false);
     } finally {
@@ -130,7 +120,6 @@ assert.equal(evaluateAlignmentDelta(10, 10, false, 21).truncated, true);
         targetFile,
         `export function clampGap(gap: number, skip: boolean): number {\n  if (skip) return 0;\n  return gap > 10 ? 10 : gap;\n}\n`,
       );
-      // Intentionally weak test that NEVER exercises skip=true -> MUT-EXEMPT mutant MUST survive
       writeFileSync(
         testFile,
         `import assert from 'node:assert/strict';\nimport { clampGap } from './mini.ts';\nassert.equal(clampGap(5, false), 5);\n`,
@@ -149,4 +138,56 @@ assert.equal(evaluateAlignmentDelta(10, 10, false, 21).truncated, true);
       rmSync(workDir, { recursive: true, force: true });
     }
   }, 15_000);
+
+  it('classifies TypeScript type errors (TS2322) as compile-error and NEVER counts them as killed', () => {
+    const workDir = mkdtempSync(join(tmpdir(), 'caliper-mut-ts2322-'));
+    try {
+      const targetFile = join(workDir, 'typed.ts');
+      const testFile = join(workDir, 'typed.check.mjs');
+      writeFileSync(
+        targetFile,
+        `export function sumOverflow(xs: number[]): number {\n  const overflowList: number[] = xs;\n  return overflowList.reduce((a, b) => a + b, 0);\n}\n`,
+      );
+      writeFileSync(
+        testFile,
+        `import assert from 'node:assert/strict';\nimport { sumOverflow } from './typed.ts';\nassert.equal(sumOverflow([1, 2]), 3);\n`,
+      );
+
+      const report = runMutationVerification({
+        target: targetFile,
+        test: testFile,
+        kinds: ['MUT-TRUNC'],
+      }) as ExecReport;
+
+      expect(report.totalMutants).toBe(1);
+      expect(report.compileErrors).toBe(1);
+      expect(report.killed).toBe(0);
+      expect(report.survived).toBe(0);
+      expect(report.results[0].status).toBe('compile-error');
+      expect(report.results[0].diagnostic).toMatch(/TS2322/);
+      expect(existsSync(report.sandboxPath)).toBe(false);
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  it('runs a real in-repo src/ target against a real Vitest test/ file in a realpath-resolved sandbox and kills MUT-TRUNC', () => {
+    const report = runMutationVerification({
+      target: join(REPO_ROOT, 'src/core/evidence/bounds.ts'),
+      test: join(REPO_ROOT, 'test/properties/budgets-and-scaling.test.ts'),
+      kinds: ['MUT-TRUNC'],
+      maxMutants: 1,
+    }) as ExecReport;
+
+    expect(report.mode).toBe('execute');
+    expect(report.totalMutants).toBe(1);
+    expect(report.compileErrors).toBe(0);
+    expect(report.timeouts).toBe(0);
+    expect(report.killed).toBe(1);
+    expect(report.survived).toBe(0);
+    expect(report.killRatePercent).toBe(100);
+    expect(report.results[0].status).toBe('killed');
+    expect(report.results[0].exitCode).toBe(1);
+    expect(existsSync(report.sandboxPath)).toBe(false);
+  }, 30_000);
 });

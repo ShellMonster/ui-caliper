@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   analyzeAtomsAndOptical,
-  analyzeRailGrid,
-  analyzeSpacingAndGeometry,
   analyzeTypographyRules,
-  createOpticalOcclusionIndex,
   diffScanFindings,
   MAX_OPTICAL_OCCLUSIONS,
   MAX_TYPOGRAPHY_SAMPLES,
@@ -21,6 +18,8 @@ import {
 } from '../../src/core/evidence/bounds.js';
 import { makeBoxRect } from '../../src/core/geometry.js';
 import { MAX_FINDINGS } from '../../src/core/rails/canonical.js';
+import { SpacingEvalSession } from '../../src/core/rules/spacing/context.js';
+import { checkFormLabelControlMisalign } from '../../src/core/rules/spacing/forms.js';
 import { buildBoundedSpatialIndex } from '../../src/core/spatial-index.js';
 import { MAX_GUIDELINE_ITEMS } from '../../src/core/target-guidelines.js';
 import { evaluateTokensV2 } from '../../src/core/tokens/v2/evaluate.js';
@@ -434,33 +433,82 @@ describe('L-B.5 Budgets B-1/B/B+1 Proof Safety & Operation-Slope Anti-O(N²)', (
     });
     assertSubQuadraticSlope('same-Y-distant-X-ops', sameYOps);
 
-    // 3. Staggered occlusion masks: occlusion query work + propagated ref count bounded
-    const maskOps = scales.map((n) => {
-      const masks = Array.from({ length: MAX_OPTICAL_OCCLUSIONS }, (_, i) =>
-        makeBoxRect(i * 4, (i % 8) * 40, i * 4 + 3, (i % 8) * 40 + 20),
+    // 3. Staggered occlusion masks: measure real spatial index visited entries/nodes AND sibling propagation ref cap
+    const maskSpatialOps = scales.map((n) => {
+      const masks = Array.from({ length: n }, (_, i) =>
+        makeBoxRect((i % 25) * 40, Math.floor(i / 25) * 24, (i % 25) * 40 + 18, Math.floor(i / 25) * 24 + 14),
       );
-      const occIdx = createOpticalOcclusionIndex(masks);
-      let evals = 0;
+      const maskIdx = buildBoundedSpatialIndex(
+        masks.map((m, i) => ({ minX: m.left, minY: m.top, maxX: m.right, maxY: m.bottom, orderKey: i, value: m })),
+      );
+      let realVisited = 0;
       for (let i = 0; i < n; i++) {
-        occIdx.evaluate(box((i * 17) % 1000, (i * 13) % 600, 80, 32));
-        evals++;
+        const probe = box((i % 25) * 40 - 2, Math.floor(i / 25) * 24 - 2, 22, 18);
+        const q = maskIdx.queryBounded(probe.left, probe.top, probe.right, probe.bottom, {
+          maxResults: 16,
+          maxEntriesVisited: 64,
+        });
+        realVisited += q.entriesVisited + q.nodesVisited;
       }
-      return evals;
+      expect(realVisited).toBeGreaterThan(n);
+      return realVisited;
     });
-    assertSubQuadraticSlope('staggered-occlusion-evals', maskOps);
+    assertSubQuadraticSlope('staggered-occlusion-spatial-ops', maskSpatialOps);
 
-    // 4. Dense form label-control matching: spacing analysis stays bounded across 250..2000
-    const denseFormPairs = scales.map((n) => {
+    // Also verify cumulative propagated backdrop refs in computeSharedFrameOpticalOcclusionPlan stay strictly capped
+    const propagationCounts = [8, 16, 24, 32].map((layers) => {
+      const nodes: NativeLayerOcclusionNode[] = [{ parentLayerIndex: null, role: 'base', atoms: [] }];
+      for (let i = 0; i < layers; i++) {
+        nodes.push({
+          parentLayerIndex: 0,
+          role: 'embedded',
+          siblingDrawOrder: { parentKey: 'stack', childIndex: i },
+          backdropRects: [box(10 + (i % 8) * 40, 20 + Math.floor(i / 8) * 40, 14, 14)],
+          atoms: [],
+        });
+      }
+      const plan = computeSharedFrameOpticalOcclusionPlan(nodes, { width: 1280, height: 800 }, true);
+      const totalRefs = plan.occlusionsByLayer
+        .slice(1)
+        .reduce((sum, list) => sum + (list ? list.length : 0), 0);
+      expect(totalRefs).toBeLessThanOrEqual(MAX_SIBLING_BACKDROP_PROPAGATION_BUDGET + layers);
+      return totalRefs;
+    });
+    expect(propagationCounts[0]).toBeGreaterThan(0);
+
+    // 4. Dense form label-control matching: use real subKind='label' + instrument rect reads to prove sub-quadratic work
+    const instrumentRectReads = (rawAtoms: readonly VisualAtom[]) => {
+      let reads = 0;
+      const wrapped = rawAtoms.map((a) => {
+        const rawRect = a.rect;
+        const copy: Record<string, unknown> = { ...a };
+        delete copy.rect;
+        Object.defineProperty(copy, 'rect', {
+          enumerable: true,
+          configurable: true,
+          get() {
+            reads++;
+            return rawRect;
+          },
+        });
+        return copy as unknown as VisualAtom;
+      });
+      return { wrapped, getReads: () => reads, reset: () => { reads = 0; } };
+    };
+
+    const denseFormReads = scales.map((n) => {
       const atoms: VisualAtom[] = [];
       for (let i = 0; i < n / 2; i++) {
         const col = i % 4;
         const row = Math.floor(i / 4);
-        const x = 40 + col * 300;
+        const x = 40 + col * 320;
         const y = 20 + row * 48;
+        // Alternate slight vertical misalignment so checkFormLabelControlMisalign executes full matching & emits findings
+        const yShift = i % 10 === 0 ? 11 : 6;
         atoms.push(
-          makeAtom(`lbl-${i}`, x, y + 6, 80, 20, {
+          makeAtom(`lbl-${i}`, x, y + yShift, 80, 20, {
             kind: 'heading',
-            subKind: undefined,
+            subKind: 'label',
             tag: 'label',
             text: `Field ${i}`,
             directParentId: 'dense-form',
@@ -473,10 +521,16 @@ describe('L-B.5 Budgets B-1/B/B+1 Proof Safety & Operation-Slope Anti-O(N²)', (
           }),
         );
       }
-      const res = analyzeSpacingAndGeometry(atoms, { width: 1440, height: 4000 }, { platform: 'web' });
-      // Verify bounded traversal completed deterministically without blowing up candidate count
-      return atoms.length + res.findings.length;
+      const inst = instrumentRectReads(atoms);
+      const session = new SpacingEvalSession(inst.wrapped, { width: 1440, height: 4000 }, { platform: 'web', maxAtoms: 3000 });
+      const fieldAtoms = session.canonicalAtoms.filter((a) => a.subKind === 'field');
+      inst.reset();
+      checkFormLabelControlMisalign(session, fieldAtoms);
+      const reads = inst.getReads();
+      expect(session.finalize().findings.some((f) => f.rule === 'form-label-control-misalign')).toBe(true);
+      expect(reads).toBeGreaterThan(n);
+      return reads;
     });
-    assertSubQuadraticSlope('dense-form-output-growth', denseFormPairs);
+    assertSubQuadraticSlope('dense-form-rect-reads', denseFormReads);
   });
 });
