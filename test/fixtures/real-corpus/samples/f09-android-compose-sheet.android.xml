@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hierarchy rotation="0">
+  <node class="android.widget.FrameLayout" package="com.acme.sheet" bounds="[0,0][1082,2402]">
+    <node class="androidx.appcompat.widget.Toolbar" resource-id="com.acme.sheet:id/toolbar" bounds="[0,74][1082,221]">
+      <node class="android.widget.Button" resource-id="com.acme.sheet:id/btn_close" text="Close" clickable="true" bounds="[42,84][210,210]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/title" text="Transfer Review" bounds="[315,110][735,184]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.sheet:id/summary" bounds="[42,263][1040,1890]">
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/k_0" text="Metric 1" bounds="[63,294][483,357]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/v_0" text="$25" bounds="[730,294][1019,357]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/k_1" text="Metric 2" bounds="[63,389][483,452]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/v_1" text="$50" bounds="[730,389][1019,452]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/k_2" text="Metric 3" bounds="[63,483][483,546]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/v_2" text="$75" bounds="[730,483][1019,546]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/k_3" text="Metric 4" bounds="[63,578][483,641]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/v_3" text="$100" bounds="[730,578][1019,641]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/k_4" text="Metric 5" bounds="[63,672][483,735]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/v_4" text="$125" bounds="[730,672][1019,735]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/k_5" text="Metric 6" bounds="[63,767][483,830]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/v_5" text="$150" bounds="[730,767][1019,830]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/k_6" text="Metric 7" bounds="[63,861][483,924]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/v_6" text="$175" bounds="[730,861][1019,924]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/k_7" text="Metric 8" bounds="[63,956][483,1019]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/v_7" text="$200" bounds="[730,956][1019,1019]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/k_8" text="Metric 9" bounds="[63,1050][483,1113]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/v_8" text="$225" bounds="[730,1050][1019,1113]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/k_9" text="Metric 10" bounds="[63,1145][483,1208]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/v_9" text="$250" bounds="[730,1145][1019,1208]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/k_10" text="Metric 11" bounds="[63,1239][483,1302]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/v_10" text="$275" bounds="[730,1239][1019,1302]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/k_11" text="Metric 12" bounds="[63,1334][483,1397]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/v_11" text="$300" bounds="[730,1334][1019,1397]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/k_12" text="Metric 13" bounds="[63,1428][483,1491]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/v_12" text="$325" bounds="[730,1428][1019,1491]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/k_13" text="Metric 14" bounds="[63,1523][483,1586]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/v_13" text="$350" bounds="[730,1523][1019,1586]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/k_14" text="Metric 15" bounds="[63,1617][483,1680]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/v_14" text="$375" bounds="[730,1617][1019,1680]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/k_15" text="Metric 16" bounds="[63,1712][483,1775]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.sheet:id/v_15" text="$400" bounds="[730,1712][1019,1775]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.sheet:id/bottom_bar" bounds="[42,2171][1040,2318]">
+      <node class="android.widget.Button" resource-id="com.acme.sheet:id/btn_decline" text="Decline" clickable="true" bounds="[53,2181][483,2307]"/>
+      <node class="android.widget.Button" resource-id="com.acme.sheet:id/btn_confirm" text="Confirm" clickable="true" bounds="[536,2181][966,2307]"/>
+    </node>
+  </node>
+</hierarchy>

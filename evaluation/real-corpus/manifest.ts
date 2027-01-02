@@ -24,13 +24,14 @@ const VALID_SCOPES = new Set<string>(['exhaustive-view', 'scoped-roi']);
 const VALID_DOMAINS = new Set<string>(['geometry', 'optical', 'typography']);
 const VALID_FORMATS = new Set<string>(['web-capture-json', 'android-xml', 'ios-wda-json', 'macos-ax-json']);
 const VALID_AXES = new Set<string>(['x', 'y', 'size', 'spacing', 'optical', 'layer']);
+const VALID_SPLITS = new Set<string>(['dev', 'holdout']);
 const SYNTHETIC_TESTID_RE = /\bdata-testid\b/i;
 
 export const MAX_GRAY_ZONE_RATIO = 0.03;
 
-const MANIFEST_KEYS = new Set(['manifestVersion', 'corpusId', 'description', 'samples']);
+const MANIFEST_KEYS = new Set(['manifestVersion', 'corpusId', 'split', 'description', 'samples']);
 const SAMPLE_KEYS = new Set([
-  'sampleId', 'familyId', 'sourceClusterId', 'originKind', 'license', 'platform',
+  'sampleId', 'split', 'familyId', 'sourceClusterId', 'originKind', 'license', 'platform',
   'viewport', 'scaleFactor', 'direction', 'theme', 'annotationScope',
   'snapshotFormat', 'snapshotPath', 'screenshotPath', 'splitLayers',
   'analyzerOptions', 'spacingOptions', 'checkPillOptical', 'allowBudgetDegraded',
@@ -122,6 +123,9 @@ function validateMotherSample(raw: unknown, index: number): MotherSampleManifest
   const path = `samples[${index}]`;
   const obj = assertStrictPlainObject(raw, path, SAMPLE_KEYS);
   assertNonEmptyString(obj.sampleId, `${path}.sampleId`);
+  if (obj.split !== undefined && !VALID_SPLITS.has(String(obj.split))) {
+    throw new TypeError(`${path}.split: invalid "${String(obj.split)}"`);
+  }
   const familyId = assertNonEmptyString(obj.familyId, `${path}.familyId`);
   if (!VALID_FAMILIES.has(familyId)) throw new TypeError(`${path}.familyId: invalid "${familyId}"`);
   assertNonEmptyString(obj.sourceClusterId, `${path}.sourceClusterId`);
@@ -232,6 +236,8 @@ function validateMotherSample(raw: unknown, index: number): MotherSampleManifest
 
 export interface ParseManifestOptions {
   readonly enforceFullCorpusCoverage?: boolean;
+  readonly minClustersPerFamily?: number;
+  readonly expectedSplit?: 'dev' | 'holdout';
 }
 
 export function parseGroundTruthManifestV2(
@@ -243,6 +249,14 @@ export function parseGroundTruthManifestV2(
     throw new TypeError(`manifest.manifestVersion: expected 2, got ${String(root.manifestVersion)}`);
   }
   assertNonEmptyString(root.corpusId, 'manifest.corpusId');
+  if (root.split !== undefined && !VALID_SPLITS.has(String(root.split))) {
+    throw new TypeError(`manifest.split: invalid "${String(root.split)}"`);
+  }
+  if (options.expectedSplit !== undefined && root.split !== options.expectedSplit) {
+    throw new TypeError(
+      `manifest.split: expected "${options.expectedSplit}", got ${String(root.split)}`,
+    );
+  }
   assertNonEmptyString(root.description, 'manifest.description');
   const rawSamples = assertStrictArray(root.samples, 'manifest.samples');
   if (rawSamples.length === 0) throw new RangeError('manifest.samples: must not be empty');
@@ -277,11 +291,14 @@ export function parseGroundTruthManifestV2(
     );
   }
 
-  if (options.enforceFullCorpusCoverage) {
+  const minPerFamily = options.minClustersPerFamily ?? (options.enforceFullCorpusCoverage ? 2 : 0);
+  if (minPerFamily > 0) {
     for (const fam of HIGH_RISK_FAMILY_IDS) {
       const count = clustersByFamily.get(fam)?.size ?? 0;
-      if (count < 2) {
-        throw new RangeError(`manifest: family ${fam} has ${count} independent sourceClusterIds (requires >= 2)`);
+      if (count < minPerFamily) {
+        throw new RangeError(
+          `manifest: family ${fam} has ${count} independent sourceClusterIds (requires >= ${minPerFamily})`,
+        );
       }
     }
   }

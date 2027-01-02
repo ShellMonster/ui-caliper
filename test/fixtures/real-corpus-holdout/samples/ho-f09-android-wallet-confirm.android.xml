@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hierarchy rotation="0">
+  <node class="android.widget.FrameLayout" package="com.holdout.wallet" bounds="[0,0][780,1688]">
+    <node class="androidx.appcompat.widget.Toolbar" resource-id="com.holdout.wallet:id/toolbar" bounds="[0,56][780,168]">
+      <node class="android.widget.Button" resource-id="com.holdout.wallet:id/btn_close" text="Close" clickable="true" bounds="[32,64][160,160]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/title" text="Wire Confirmation" bounds="[240,84][560,140]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.holdout.wallet:id/summary" bounds="[32,200][748,1440]">
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/k_0" text="Metric 1" bounds="[48,224][368,272]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/v_0" text="$25" bounds="[512,224][732,272]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/k_1" text="Metric 2" bounds="[48,296][368,344]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/v_1" text="$50" bounds="[512,296][732,344]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/k_2" text="Metric 3" bounds="[48,368][368,416]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/v_2" text="$75" bounds="[512,368][732,416]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/k_3" text="Metric 4" bounds="[48,440][368,488]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/v_3" text="$100" bounds="[512,440][732,488]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/k_4" text="Metric 5" bounds="[48,512][368,560]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/v_4" text="$125" bounds="[512,512][732,560]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/k_5" text="Metric 6" bounds="[48,584][368,632]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/v_5" text="$150" bounds="[512,584][732,632]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/k_6" text="Metric 7" bounds="[48,656][368,704]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/v_6" text="$175" bounds="[512,656][732,704]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/k_7" text="Metric 8" bounds="[48,728][368,776]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/v_7" text="$200" bounds="[512,728][732,776]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/k_8" text="Metric 9" bounds="[48,800][368,848]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/v_8" text="$225" bounds="[512,800][732,848]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/k_9" text="Metric 10" bounds="[48,872][368,920]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/v_9" text="$250" bounds="[512,872][732,920]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/k_10" text="Metric 11" bounds="[48,944][368,992]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/v_10" text="$275" bounds="[512,944][732,992]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/k_11" text="Metric 12" bounds="[48,1016][368,1064]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/v_11" text="$300" bounds="[512,1016][732,1064]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/k_12" text="Metric 13" bounds="[48,1088][368,1136]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/v_12" text="$325" bounds="[512,1088][732,1136]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/k_13" text="Metric 14" bounds="[48,1160][368,1208]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/v_13" text="$350" bounds="[512,1160][732,1208]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/k_14" text="Metric 15" bounds="[48,1232][368,1280]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/v_14" text="$375" bounds="[512,1232][732,1280]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/k_15" text="Metric 16" bounds="[48,1304][368,1352]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.wallet:id/v_15" text="$400" bounds="[512,1304][732,1352]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.holdout.wallet:id/bottom_bar" bounds="[32,1512][748,1624]">
+      <node class="android.widget.Button" resource-id="com.holdout.wallet:id/btn_decline" text="Decline" clickable="true" bounds="[40,1520][368,1616]"/>
+      <node class="android.widget.Button" resource-id="com.holdout.wallet:id/btn_confirm" text="Confirm" clickable="true" bounds="[408,1520][736,1616]"/>
+    </node>
+  </node>
+</hierarchy>

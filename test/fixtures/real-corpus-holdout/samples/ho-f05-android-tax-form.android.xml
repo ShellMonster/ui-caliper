@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hierarchy rotation="0">
+  <node class="android.widget.FrameLayout" package="com.holdout.tax" bounds="[0,0][780,1688]">
+    <node class="androidx.appcompat.widget.Toolbar" resource-id="com.holdout.tax:id/toolbar" bounds="[0,48][780,160]">
+      <node class="android.widget.Button" resource-id="com.holdout.tax:id/btn_back" text="Back" clickable="true" bounds="[32,56][160,152]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.tax:id/toolbar_title" text="Tax Filing" bounds="[270,76][510,132]"/>
+      <node class="android.widget.Button" resource-id="com.holdout.tax:id/btn_help" text="Help" clickable="true" bounds="[620,56][748,152]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.holdout.tax:id/form_group" bounds="[32,184][748,1424]">
+      <node class="android.widget.TextView" resource-id="com.holdout.tax:id/lbl_0" text="Taxpayer ID" font-size="13" line-height="18" bounds="[40,200][400,236]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.tax:id/req_0" text="Required" font-size="11" line-height="16" bounds="[580,200][740,232]"/>
+      <node class="android.widget.EditText" resource-id="com.holdout.tax:id/field_0" text="Value Taxpayer ID" clickable="true" focusable="true" font-size="15" line-height="22" bounds="[40,244][740,340]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.tax:id/lbl_1" text="Filing Year" font-size="13" line-height="18" bounds="[40,372][400,408]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.tax:id/req_1" text="Required" font-size="11" line-height="16" bounds="[580,372][740,404]"/>
+      <node class="android.widget.EditText" resource-id="com.holdout.tax:id/field_1" text="Value Filing Year" clickable="true" focusable="true" font-size="15" line-height="22" bounds="[40,416][740,512]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.tax:id/lbl_2" text="Gross Income" font-size="13" line-height="18" bounds="[40,544][400,580]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.tax:id/req_2" text="Required" font-size="11" line-height="16" bounds="[580,544][740,576]"/>
+      <node class="android.widget.EditText" resource-id="com.holdout.tax:id/field_2" text="Value Gross Income" clickable="true" focusable="true" font-size="15" line-height="22" bounds="[40,588][740,684]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.tax:id/lbl_3" text="Deductions" font-size="13" line-height="18" bounds="[40,716][400,752]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.tax:id/req_3" text="Required" font-size="11" line-height="16" bounds="[580,716][740,748]"/>
+      <node class="android.widget.EditText" resource-id="com.holdout.tax:id/field_3" text="Value Deductions" clickable="true" focusable="true" font-size="15" line-height="22" bounds="[40,760][740,856]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.tax:id/lbl_4" text="Credits" font-size="13" line-height="18" bounds="[40,888][400,924]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.tax:id/req_4" text="Required" font-size="11" line-height="16" bounds="[580,888][740,920]"/>
+      <node class="android.widget.EditText" resource-id="com.holdout.tax:id/field_4" text="Value Credits" clickable="true" focusable="true" font-size="15" line-height="22" bounds="[40,932][740,1028]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.tax:id/lbl_5" text="Bank Routing" font-size="13" line-height="18" bounds="[40,1060][400,1096]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.tax:id/req_5" text="Required" font-size="11" line-height="16" bounds="[580,1060][740,1092]"/>
+      <node class="android.widget.EditText" resource-id="com.holdout.tax:id/field_5" text="Value Bank Routing" clickable="true" focusable="true" font-size="15" line-height="22" bounds="[40,1104][740,1200]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.tax:id/lbl_6" text="Account Num" font-size="13" line-height="18" bounds="[40,1232][400,1268]"/>
+      <node class="android.widget.TextView" resource-id="com.holdout.tax:id/req_6" text="Required" font-size="11" line-height="16" bounds="[580,1232][740,1264]"/>
+      <node class="android.widget.EditText" resource-id="com.holdout.tax:id/field_6" text="Value Account Num" clickable="true" focusable="true" font-size="15" line-height="22" bounds="[40,1276][740,1372]"/>
+    </node>
+    <node class="android.widget.TextView" resource-id="com.holdout.tax:id/footer_note_0" text="Encrypted" font-size="11" line-height="16" bounds="[40,1584][360,1620]"/>
+    <node class="android.widget.TextView" resource-id="com.holdout.tax:id/footer_note_1" text="Verified" font-size="11" line-height="16" bounds="[410,1584][730,1620]"/>
+    <node class="android.widget.Button" resource-id="com.holdout.tax:id/btn_cancel" text="Cancel" clickable="true" bounds="[40,1456][370,1552]"/>
+    <node class="android.widget.Button" resource-id="com.holdout.tax:id/btn_submit" text="Submit" clickable="true" bounds="[410,1456][740,1552]"/>
+  </node>
+</hierarchy>

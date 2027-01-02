@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<hierarchy rotation="0">
+  <node class="android.widget.FrameLayout" package="com.acme.hebrewnews" bounds="[0,0][1082,2730]">
+    <node class="androidx.appcompat.widget.Toolbar" resource-id="com.acme.hebrewnews:id/rtl_bar" bounds="[0,74][1082,221]">
+      <node class="android.widget.Button" resource-id="com.acme.hebrewnews:id/rtl_menu" text="תפריט" clickable="true" bounds="[830,84][1040,210]"/>
+      <node class="android.widget.Button" resource-id="com.acme.hebrewnews:id/rtl_search" text="חיפוש" clickable="true" bounds="[42,84][231,210]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.hebrewnews:id/row_0" bounds="[53,273][1029,530]">
+      <node class="android.widget.TextView" resource-id="com.acme.hebrewnews:id/title_0" text="כתבה 1" font-size="16" line-height="24" line-count="2" bounds="[53,273][1029,383]"/>
+      <node class="android.widget.Button" resource-id="com.acme.hebrewnews:id/act_0" text="קרא עוד" clickable="true" font-size="14" line-height="20" bounds="[683,404][1029,530]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.hebrewnews:id/row_1" bounds="[53,567][1029,824]">
+      <node class="android.widget.TextView" resource-id="com.acme.hebrewnews:id/title_1" text="כתבה 2" font-size="16" line-height="24" line-count="2" bounds="[53,567][1029,677]"/>
+      <node class="android.widget.Button" resource-id="com.acme.hebrewnews:id/act_1" text="קרא עוד" clickable="true" font-size="14" line-height="20" bounds="[683,698][1029,824]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.hebrewnews:id/row_2" bounds="[53,861][1029,1118]">
+      <node class="android.widget.TextView" resource-id="com.acme.hebrewnews:id/title_2" text="כתבה 3" font-size="16" line-height="24" line-count="2" bounds="[53,861][1029,971]"/>
+      <node class="android.widget.Button" resource-id="com.acme.hebrewnews:id/act_2" text="קרא עוד" clickable="true" font-size="14" line-height="20" bounds="[683,992][1029,1118]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.hebrewnews:id/row_3" bounds="[53,1155][1029,1412]">
+      <node class="android.widget.TextView" resource-id="com.acme.hebrewnews:id/title_3" text="כתבה 4" font-size="16" line-height="24" line-count="2" bounds="[53,1155][1029,1265]"/>
+      <node class="android.widget.Button" resource-id="com.acme.hebrewnews:id/act_3" text="קרא עוד" clickable="true" font-size="14" line-height="20" bounds="[683,1286][1029,1412]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.hebrewnews:id/row_4" bounds="[53,1449][1029,1706]">
+      <node class="android.widget.TextView" resource-id="com.acme.hebrewnews:id/title_4" text="כתבה 5" font-size="16" line-height="24" line-count="2" bounds="[53,1449][1029,1559]"/>
+      <node class="android.widget.Button" resource-id="com.acme.hebrewnews:id/act_4" text="קרא עוד" clickable="true" font-size="14" line-height="20" bounds="[683,1580][1029,1706]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.hebrewnews:id/row_5" bounds="[53,1743][1029,2000]">
+      <node class="android.widget.TextView" resource-id="com.acme.hebrewnews:id/title_5" text="כתבה 6" font-size="16" line-height="24" line-count="2" bounds="[53,1743][1029,1853]"/>
+      <node class="android.widget.Button" resource-id="com.acme.hebrewnews:id/act_5" text="קרא עוד" clickable="true" font-size="14" line-height="20" bounds="[683,1874][1029,2000]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.hebrewnews:id/row_6" bounds="[53,2037][1029,2294]">
+      <node class="android.widget.TextView" resource-id="com.acme.hebrewnews:id/title_6" text="כתבה 7" font-size="16" line-height="24" line-count="2" bounds="[53,2037][1029,2147]"/>
+      <node class="android.widget.Button" resource-id="com.acme.hebrewnews:id/act_6" text="קרא עוד" clickable="true" font-size="14" line-height="20" bounds="[683,2168][1029,2294]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.hebrewnews:id/row_7" bounds="[53,2331][1029,2588]">
+      <node class="android.widget.TextView" resource-id="com.acme.hebrewnews:id/title_7" text="כתבה 8" font-size="16" line-height="24" line-count="2" bounds="[53,2331][1029,2441]"/>
+      <node class="android.widget.Button" resource-id="com.acme.hebrewnews:id/act_7" text="קרא עוד" clickable="true" font-size="14" line-height="20" bounds="[683,2462][1029,2588]"/>
+    </node>
+    <node class="android.widget.LinearLayout" resource-id="com.acme.hebrewnews:id/rtl_foot" bounds="[53,2630][1029,2704]">
+      <node class="android.widget.TextView" resource-id="com.acme.hebrewnews:id/rtl_foot_0" text="1 / 4" font-size="12" line-height="16" bounds="[63,2641][315,2693]"/>
+      <node class="android.widget.TextView" resource-id="com.acme.hebrewnews:id/rtl_foot_1" text="RTL" font-size="12" line-height="16" bounds="[761,2641][1013,2693]"/>
+    </node>
+  </node>
+</hierarchy>
