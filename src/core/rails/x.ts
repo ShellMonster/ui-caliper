@@ -241,6 +241,7 @@ export function evaluateAllXEdges(input: EvaluateXRailsInput): XEdgeDecisionMaps
     ancestorSets,
   );
   const regularGrids = detectRegularGrids(atoms, ancestorSets);
+  const hasGridMembership = regularGrids.membershipByAtomId.size > 0;
 
   const hasInterveningFlowRow = (regionId: string, a: VisualAtom, b: VisualAtom): boolean => {
     const bands = rowsByRegion.get(regionId);
@@ -351,18 +352,20 @@ export function evaluateAllXEdges(input: EvaluateXRailsInput): XEdgeDecisionMaps
 
         // Controls stacked vertically outside a regular 2D matrix/grid only align to the grid's
         // outer left/right silhouette edges, never to its internal column tracks.
-        const otherGridMem = regularGrids.membershipByAtomId.get(other.id);
-        if (otherGridMem) {
-          const atomGridMem = regularGrids.membershipByAtomId.get(atom.id);
-          const grid = otherGridMem.grid;
-          const atomOutsideGridVertically =
-            atom.rect.bottom <= grid.bounds.top + 2 || atom.rect.top >= grid.bounds.bottom - 2;
-          if (atomGridMem?.grid.id !== grid.id && atomOutsideGridVertically) {
-            const isOuterGridEdge =
-              edge === 'left'
-                ? Math.abs(other.rect.left - grid.bounds.left) <= opts.alignTolerancePx
-                : Math.abs(other.rect.right - grid.bounds.right) <= opts.alignTolerancePx;
-            if (!isOuterGridEdge) continue;
+        if (hasGridMembership) {
+          const otherGridMem = regularGrids.membershipByAtomId.get(other.id);
+          if (otherGridMem) {
+            const atomGridMem = regularGrids.membershipByAtomId.get(atom.id);
+            const grid = otherGridMem.grid;
+            const atomOutsideGridVertically =
+              atom.rect.bottom <= grid.bounds.top + 2 || atom.rect.top >= grid.bounds.bottom - 2;
+            if (atomGridMem?.grid.id !== grid.id && atomOutsideGridVertically) {
+              const isOuterGridEdge =
+                edge === 'left'
+                  ? Math.abs(other.rect.left - grid.bounds.left) <= opts.alignTolerancePx
+                  : Math.abs(other.rect.right - grid.bounds.right) <= opts.alignTolerancePx;
+              if (!isOuterGridEdge) continue;
+            }
           }
         }
 

@@ -354,10 +354,13 @@ export function detectRegularGrids(
     return { grids: [], membershipByAtomId: new Map() };
   }
 
-  const atomById = new Map<string, VisualAtom>();
+  const cardById = new Map<string, VisualAtom>();
   for (let i = 0; i < atoms.length; i++) {
-    atomById.set(atoms[i].id, atoms[i]);
+    if (atoms[i].kind === 'card') {
+      cardById.set(atoms[i].id, atoms[i]);
+    }
   }
+  const hasCards = cardById.size > 0;
 
   const shards = new Map<string, VisualAtom[]>();
   for (let i = 0; i < atoms.length; i++) {
@@ -365,7 +368,7 @@ export function detectRegularGrids(
     if (atom.kind !== 'control') continue;
     if (atom.subKind !== 'button' && atom.subKind !== 'pill') continue;
     if (atom.isFloatingTool === true || atom.isEdgeHandle === true) continue;
-    const cardId = resolveNearestCardId(atom, atomById);
+    const cardId = hasCards && atom.ancestorAtomIds.length > 0 ? resolveNearestCardId(atom, cardById) : '';
     const key = `${atom.regionId}|${atom.fixedOverlayGroupId ?? ''}|${cardId}`;
     const list = shards.get(key);
     if (list) list.push(atom);
@@ -400,6 +403,14 @@ export function detectRegularGrids(
   for (let si = 0; si < orderedShardKeys.length; si++) {
     const shardAtoms = shards.get(orderedShardKeys[si])!;
     if (shardAtoms.length < 6) continue;
+    let minTop = Infinity;
+    let maxTop = -Infinity;
+    for (let i = 0; i < shardAtoms.length; i++) {
+      const t = shardAtoms[i].rect.top;
+      if (t < minTop) minTop = t;
+      if (t > maxTop) maxTop = t;
+    }
+    if (maxTop - minTop <= HEIGHT_TOL_PX) continue;
     const rows = buildVisualRows(shardAtoms, ancestorSets);
     if (rows.length < 2) continue;
 

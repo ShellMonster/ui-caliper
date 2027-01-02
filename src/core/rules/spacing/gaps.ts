@@ -196,29 +196,35 @@ export function checkSiblingGaps(session: SpacingEvalSession): void {
         prevCardParent !== curCardParent;
       const acrossLines =
         controls && (prev.wrapAxis === orientation || cur.wrapAxis === orientation);
-      const prevGrid = gridMembership.get(prev.id);
-      const curGrid = gridMembership.get(cur.id);
-      // Only split across heterogeneous 2D grid partition boundaries (explicit header<->body
-      // transition, or mismatched cell dimensions / misaligned column against a grid).
-      // Same-size column-aligned peers (e.g. a shifted block of grid rows or an adjacent
-      // same-width column list continuing below a grid) MUST stay in one run so real gap
-      // defects are never masked.
-      const isHeaderBodyTransition =
-        prevGrid !== undefined &&
-        curGrid !== undefined &&
-        prevGrid.grid.id === curGrid.grid.id &&
-        prevGrid.role !== curGrid.role;
-      const sameCellDimensions =
-        Math.abs(prev.rect.height - cur.rect.height) <= 2 &&
-        Math.abs(prev.rect.width - cur.rect.width) <= 4;
-      const minCellWidth = Math.min(prev.rect.width, cur.rect.width);
-      const verticalCrossColumnOffset =
-        orientation === 'vertical' &&
-        Math.abs(prev.rect.left - cur.rect.left) > Math.max(8, minCellWidth * 0.4);
-      const gridPartitionBoundary =
-        (prevGrid !== undefined || curGrid !== undefined) &&
-        (prevGrid?.grid.id !== curGrid?.grid.id || prevGrid?.role !== curGrid?.role) &&
-        (isHeaderBodyTransition || !sameCellDimensions || verticalCrossColumnOffset);
+      let gridPartitionBoundary = false;
+      if (gridMembership.size > 0) {
+        const prevGrid = gridMembership.get(prev.id);
+        const curGrid = gridMembership.get(cur.id);
+        if (
+          (prevGrid !== undefined || curGrid !== undefined) &&
+          (prevGrid?.grid.id !== curGrid?.grid.id || prevGrid?.role !== curGrid?.role)
+        ) {
+          // Only split across heterogeneous 2D grid partition boundaries (explicit header<->body
+          // transition, or mismatched cell dimensions / misaligned column against a grid).
+          // Same-size column-aligned peers (e.g. a shifted block of grid rows or an adjacent
+          // same-width column list continuing below a grid) MUST stay in one run so real gap
+          // defects are never masked.
+          const isHeaderBodyTransition =
+            prevGrid !== undefined &&
+            curGrid !== undefined &&
+            prevGrid.grid.id === curGrid.grid.id &&
+            prevGrid.role !== curGrid.role;
+          const sameCellDimensions =
+            Math.abs(prev.rect.height - cur.rect.height) <= 2 &&
+            Math.abs(prev.rect.width - cur.rect.width) <= 4;
+          const minCellWidth = Math.min(prev.rect.width, cur.rect.width);
+          const verticalCrossColumnOffset =
+            orientation === 'vertical' &&
+            Math.abs(prev.rect.left - cur.rect.left) > Math.max(8, minCellWidth * 0.4);
+          gridPartitionBoundary =
+            isHeaderBodyTransition || !sameCellDimensions || verticalCrossColumnOffset;
+        }
+      }
       const splitGroup =
         groupBoundary ||
         cardParentBoundary ||

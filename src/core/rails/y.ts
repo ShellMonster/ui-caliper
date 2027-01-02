@@ -241,50 +241,10 @@ export function evaluateYShards(input: EvaluateYShardsInput): YShardEvalResult {
             }
           }
 
-          const widthRatio =
-            Math.max(leftAtom.rect.width, rightAtom.rect.width) /
-            Math.max(1, Math.min(leftAtom.rect.width, rightAtom.rect.width));
-          const isCircularVsNonCircularCentered =
-            Boolean(leftAtom.isCircularControl) !== Boolean(rightAtom.isCircularControl) &&
-            midDiff <= opts.alignTolerancePx;
-          const isIconVsWide =
-            (leftAtom.controlTag === 'icon-button') !== (rightAtom.controlTag === 'icon-button') &&
-            (widthRatio >= 2.0 ||
-              (gapX > opts.maxHeightCompareGapPx && midDiff <= opts.alignTolerancePx));
-          const isEmbeddedCompactIconVsExternalControl = (() => {
-            if (
-              (leftAtom.controlTag === 'icon-button') === (rightAtom.controlTag === 'icon-button')
-            ) {
-              return false;
-            }
-            if (midDiff > opts.alignTolerancePx || widthRatio < 1.5) return false;
-            if (
-              leftAtom.directParentId === undefined ||
-              rightAtom.directParentId === undefined ||
-              leftAtom.directParentId === rightAtom.directParentId
-            ) {
-              return false;
-            }
-            const iconAtom = leftAtom.controlTag === 'icon-button' ? leftAtom : rightAtom;
-            return iconAtom.rect.width <= 40 && iconAtom.rect.height <= 40;
-          })();
-          const isWebPillVsWideButton =
-            widthRatio >= 2.5 &&
-            ((leftAtom.controlTag === 'pill' && rightAtom.subKind === 'button') ||
-              (rightAtom.controlTag === 'pill' && leftAtom.subKind === 'button'));
-          const isBorderlessHeaderChromeControls =
-            leftAtom.hasDistinctSurface === false &&
-            rightAtom.hasDistinctSurface === false &&
-            (leftAtom.inNavContainer === true || leftAtom.inPageHeader === true) &&
-            (rightAtom.inNavContainer === true || rightAtom.inPageHeader === true) &&
-            midDiff <= opts.alignTolerancePx;
-          const withinHeightCompareGap =
-            gapX <= opts.maxHeightCompareGapPx ||
-            (leftAtom.subKind === rightAtom.subKind &&
-              (leftAtom.subKind === 'button'
-                ? gapX <= Math.max(opts.maxHeightCompareGapPx, 200)
-                : true));
           if (
+            heightDiff >= opts.heightNearMissMinPx &&
+            heightDiff <= opts.heightNearMissMaxPx &&
+            !isNavLinkCrossForm &&
             (leftAtom.subKind === 'segmented') === (rightAtom.subKind === 'segmented') &&
             (leftAtom.controlTag === 'pill') === (rightAtom.controlTag === 'pill') &&
             !(
@@ -294,22 +254,61 @@ export function evaluateYShards(input: EvaluateYShardsInput): YShardEvalResult {
               rightAtom.controlGroupId &&
               leftAtom.controlGroupId !== rightAtom.controlGroupId &&
               (leftAtom.wrapAxis || rightAtom.wrapAxis)
-            ) &&
-            !isCircularVsNonCircularCentered &&
-            !isIconVsWide &&
-            !isEmbeddedCompactIconVsExternalControl &&
-            !isWebPillVsWideButton &&
-            !isBorderlessHeaderChromeControls &&
-            !isNavLinkCrossForm &&
-            heightDiff >= opts.heightNearMissMinPx &&
-            heightDiff <= opts.heightNearMissMaxPx &&
-            withinHeightCompareGap
+            )
           ) {
-            if (heightConflicts.length < MAX_ROW_CONFLICTS_PER_SHARD) {
-              heightConflicts.push({ left: leftAtom, right: rightAtom, heightDiff, gapX });
-              rowConflictStats.examined++;
-            } else {
-              rowConflictStats.truncatedQueries++;
+            const widthRatio =
+              Math.max(leftAtom.rect.width, rightAtom.rect.width) /
+              Math.max(1, Math.min(leftAtom.rect.width, rightAtom.rect.width));
+            const isCircularVsNonCircularCentered =
+              Boolean(leftAtom.isCircularControl) !== Boolean(rightAtom.isCircularControl) &&
+              midDiff <= opts.alignTolerancePx;
+            const leftIsIcon = leftAtom.controlTag === 'icon-button';
+            const rightIsIcon = rightAtom.controlTag === 'icon-button';
+            const oneIsIcon = leftIsIcon !== rightIsIcon;
+            const isIconVsWide =
+              oneIsIcon &&
+              (widthRatio >= 2.0 ||
+                (gapX > opts.maxHeightCompareGapPx && midDiff <= opts.alignTolerancePx));
+            const iconAtom = leftIsIcon ? leftAtom : rightAtom;
+            const isEmbeddedCompactIconVsExternalControl =
+              oneIsIcon &&
+              midDiff <= opts.alignTolerancePx &&
+              widthRatio >= 1.5 &&
+              leftAtom.directParentId !== undefined &&
+              rightAtom.directParentId !== undefined &&
+              leftAtom.directParentId !== rightAtom.directParentId &&
+              iconAtom.rect.width <= 40 &&
+              iconAtom.rect.height <= 40;
+            const isWebPillVsWideButton =
+              widthRatio >= 2.5 &&
+              ((leftAtom.controlTag === 'pill' && rightAtom.subKind === 'button') ||
+                (rightAtom.controlTag === 'pill' && leftAtom.subKind === 'button'));
+            const isBorderlessHeaderChromeControls =
+              leftAtom.hasDistinctSurface === false &&
+              rightAtom.hasDistinctSurface === false &&
+              (leftAtom.inNavContainer === true || leftAtom.inPageHeader === true) &&
+              (rightAtom.inNavContainer === true || rightAtom.inPageHeader === true) &&
+              midDiff <= opts.alignTolerancePx;
+            const withinHeightCompareGap =
+              gapX <= opts.maxHeightCompareGapPx ||
+              (leftAtom.subKind === rightAtom.subKind &&
+                (leftAtom.subKind === 'button'
+                  ? gapX <= Math.max(opts.maxHeightCompareGapPx, 200)
+                  : true));
+            if (
+              !isCircularVsNonCircularCentered &&
+              !isIconVsWide &&
+              !isEmbeddedCompactIconVsExternalControl &&
+              !isWebPillVsWideButton &&
+              !isBorderlessHeaderChromeControls &&
+              withinHeightCompareGap
+            ) {
+              if (heightConflicts.length < MAX_ROW_CONFLICTS_PER_SHARD) {
+                heightConflicts.push({ left: leftAtom, right: rightAtom, heightDiff, gapX });
+                rowConflictStats.examined++;
+              } else {
+                rowConflictStats.truncatedQueries++;
+              }
             }
           }
         } else if (cur.kind === 'card') {
