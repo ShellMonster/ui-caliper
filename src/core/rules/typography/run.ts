@@ -1,4 +1,9 @@
-import { MAX_TYPOGRAPHY_SAMPLES, typographySampleFromAtom } from '../../typography-roles.js';
+import {
+  MAX_TYPOGRAPHY_SAMPLES,
+  readOwnDataPropOrThrow,
+  sanitizeTypographySamples,
+  typographySampleFromAtom,
+} from '../../typography-roles.js';
 import type { VisualAtom } from '../../types/atom.js';
 import type { PlatformKind, ReportLang } from '../../types/base.js';
 import type { ProbeVerdict } from '../../types/l0/extensions.js';
@@ -40,8 +45,6 @@ export interface AnalyzeTypographyResult {
 export function analyzeTypographyRules(input: AnalyzeTypographyInput): AnalyzeTypographyResult {
   const {
     retainedAtoms,
-    typographySamples,
-    typographyTruncated = false,
     platform,
     unit,
     lang,
@@ -49,12 +52,32 @@ export function analyzeTypographyRules(input: AnalyzeTypographyInput): AnalyzeTy
     scopeId = 'doc:0',
     probeVerdictsOut,
   } = input;
+  const rawTypographySamples = readOwnDataPropOrThrow<readonly TypographySample[] | undefined>(
+    input,
+    'typographySamples',
+    'input.typographySamples',
+  );
+  const rawTypographyTruncated = readOwnDataPropOrThrow<boolean | undefined>(
+    input,
+    'typographyTruncated',
+    'input.typographyTruncated',
+  );
+  const typographyTruncated = rawTypographyTruncated ?? false;
 
-  let rawSamples: readonly TypographySample[];
+  let samples: readonly TypographySample[];
+  let samplesCollected: number;
+  let truncated: boolean;
   let explicitlyProvided = false;
-  if (typographySamples !== undefined) {
+  if (rawTypographySamples !== undefined) {
     explicitlyProvided = true;
-    rawSamples = typographySamples;
+    const sanitized = sanitizeTypographySamples(
+      rawTypographySamples,
+      'typographySamples',
+      MAX_TYPOGRAPHY_SAMPLES,
+    );
+    samples = sanitized.samples;
+    samplesCollected = sanitized.samplesCollected;
+    truncated = typographyTruncated || sanitized.truncated;
   } else {
     const source: TypographySample['source'] =
       platform === 'web'
@@ -67,10 +90,15 @@ export function analyzeTypographyRules(input: AnalyzeTypographyInput): AnalyzeTy
       const sample = typographySampleFromAtom(atom, unit, source);
       if (sample) derived.push(sample);
     }
-    rawSamples = derived;
+    samplesCollected = derived.length;
+    truncated = typographyTruncated || samplesCollected > MAX_TYPOGRAPHY_SAMPLES;
+    samples =
+      samplesCollected > MAX_TYPOGRAPHY_SAMPLES
+        ? derived.slice(0, MAX_TYPOGRAPHY_SAMPLES)
+        : derived;
   }
 
-  if (rawSamples.length === 0) {
+  if (samplesCollected === 0) {
     const columnHeightVerdicts = probeVerdictsOut ? [] : undefined;
     const columnFindings =
       viewportWidth !== undefined && viewportWidth > 0
@@ -99,13 +127,6 @@ export function analyzeTypographyRules(input: AnalyzeTypographyInput): AnalyzeTy
       },
     };
   }
-
-  const samplesCollected = rawSamples.length;
-  const truncated = typographyTruncated || samplesCollected > MAX_TYPOGRAPHY_SAMPLES;
-  const samples =
-    samplesCollected > MAX_TYPOGRAPHY_SAMPLES
-      ? rawSamples.slice(0, MAX_TYPOGRAPHY_SAMPLES)
-      : rawSamples;
 
   const roleSet = new Set<TypographySemanticRole>();
   for (const s of samples) {

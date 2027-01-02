@@ -151,6 +151,28 @@ export function verifyHeadingPairAnchorProof(params: {
   return true;
 }
 
+export function scopedVerdictKey(rule: string, scope: string, selector: string): string {
+  return JSON.stringify([rule, scope, selector]);
+}
+
+export function ruleSelectorKey(rule: string, selector: string): string {
+  return JSON.stringify([rule, selector]);
+}
+
+function isEphemeralFormContainer(container: string): boolean {
+  if (container.startsWith('[')) {
+    try {
+      const parsed: unknown = JSON.parse(container);
+      if (Array.isArray(parsed) && parsed.length === 3 && typeof parsed[2] === 'string') {
+        return /^form-\d+$/.test(parsed[2]);
+      }
+    } catch {
+      // Fall through to legacy pipe-delimited check below.
+    }
+  }
+  return /(?:^|\|)form-\d+$/.test(container);
+}
+
 export function verifySameColumnGroupProof(params: {
   readonly beforeContainer?: string;
   readonly afterContainer?: string;
@@ -158,7 +180,7 @@ export function verifySameColumnGroupProof(params: {
 }): boolean {
   const { beforeContainer: bC, afterContainer: aC, afterAnchorContainer } = params;
   if (!bC || !aC) return false;
-  const isEphemeral = /(?:^|\|)form-\d+$/.test(bC) || /(?:^|\|)form-\d+$/.test(aC);
+  const isEphemeral = isEphemeralFormContainer(bC) || isEphemeralFormContainer(aC);
   if (!isEphemeral) return bC === aC;
   return Boolean(afterAnchorContainer && afterAnchorContainer === aC);
 }

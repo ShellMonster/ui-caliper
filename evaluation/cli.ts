@@ -53,6 +53,10 @@ export function shouldEvaluationFail(report: EvaluationReport): boolean {
   }
   if (m.falseNegatives > 0 || m.falsePositives > 0) return true;
   if (m.uncapturedPositives > 0 || m.undecidablePositives > 0) return true;
+  if (m.capturedElements < m.expectedElements || m.missingCaptureCases > 0) return true;
+  if (m.duplicateCaptureCases > 0) return true;
+  if (m.geometryMismatchCases > 0) return true;
+  if (m.unitMismatchCases > 0) return true;
   return false;
 }
 
@@ -133,13 +137,21 @@ export function formatReportSummary(report: EvaluationReport): string {
     (c) =>
       c.unmatchedFindings.length > 0 ||
       c.faultDetails.some((fd) => fd.status !== 'matched') ||
-      c.driverStatus !== 'ok',
+      c.driverStatus !== 'ok' ||
+      c.missingExpectedIds.length > 0 ||
+      c.duplicateCapturedIds.length > 0 ||
+      c.geometryMismatchIds.length > 0 ||
+      c.unitMismatch,
   );
   if (failures.length > 0) {
     sections.push(`=== Non-Perfect Cases (${failures.length}) ===`);
     for (const f of failures.slice(0, 30)) {
       const notes = [
         ...(f.driverStatus !== 'ok' && f.driverReason ? [`driver:${f.driverReason}`] : []),
+        ...(f.unitMismatch ? [`unit:expected=${f.expectedUnit},got=${f.unit}`] : []),
+        ...(f.missingExpectedIds.length > 0 ? [`missing:[${f.missingExpectedIds.join(',')}]`] : []),
+        ...(f.duplicateCapturedIds.length > 0 ? [`dup:[${f.duplicateCapturedIds.join(',')}]`] : []),
+        ...(f.geometryMismatchIds.length > 0 ? [`geom:[${f.geometryMismatchIds.join(',')}]`] : []),
         ...f.faultDetails
           .filter((fd) => fd.status !== 'matched')
           .map((fd) => `${fd.expected.rule}:${fd.status}(${fd.note ?? ''})`),

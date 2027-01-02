@@ -1,4 +1,5 @@
 import type { VisualAtom } from './types/atom.js';
+import type { BoxRect } from './types/bounds.js';
 import type {
   TextScriptKind,
   TypographySample,
@@ -26,47 +27,266 @@ export const VALID_TYPOGRAPHY_ROLES: ReadonlySet<TypographySemanticRole> = new S
   'excluded-decorative',
 ]);
 
+function readOwnDataPropNoThrow(
+  obj: object,
+  key: string,
+): { readonly ok: false } | { readonly ok: true; readonly present: boolean; readonly value: unknown } {
+  const desc = Object.getOwnPropertyDescriptor(obj, key);
+  if (!desc) {
+    if (key in obj) return { ok: false };
+    return { ok: true, present: false, value: undefined };
+  }
+  if (!('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+    return { ok: false };
+  }
+  return { ok: true, present: true, value: desc.value };
+}
+
+/**
+ * Strict own-data-property descriptor reader that rejects accessors (getters/setters)
+ * and inherited prototype properties with `TypeError` without ever invoking getters.
+ */
+export function readOwnDataPropOrThrow<T>(obj: unknown, key: string, path: string): T | undefined {
+  if (!obj || typeof obj !== 'object') {
+    throw new TypeError(`${path} owner must be an object`);
+  }
+  const desc = Object.getOwnPropertyDescriptor(obj, key);
+  if (!desc) {
+    if (key in obj) {
+      throw new TypeError(`Inherited property "${path}" is not allowed`);
+    }
+    return undefined;
+  }
+  if (!('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+    throw new TypeError(`Accessor property "${path}" is not allowed`);
+  }
+  return desc.value as T;
+}
+
+function readOwnArrayItemOrThrow<T>(arr: readonly unknown[], index: number, path: string): T {
+  const desc = Object.getOwnPropertyDescriptor(arr, String(index));
+  if (!desc) {
+    throw new TypeError(`Missing or inherited array element at ${path}[${index}]`);
+  }
+  if (!('value' in desc) || desc.get !== undefined || desc.set !== undefined) {
+    throw new TypeError(`Accessor property "${path}[${index}]" is not allowed`);
+  }
+  return desc.value as T;
+}
+
+function cloneOwnBoxRect(raw: unknown, path: string): BoxRect {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new TypeError(`${path} must be an object`);
+  }
+  return {
+    left: readOwnDataPropOrThrow<number>(raw, 'left', `${path}.left`) as number,
+    top: readOwnDataPropOrThrow<number>(raw, 'top', `${path}.top`) as number,
+    right: readOwnDataPropOrThrow<number>(raw, 'right', `${path}.right`) as number,
+    bottom: readOwnDataPropOrThrow<number>(raw, 'bottom', `${path}.bottom`) as number,
+    width: readOwnDataPropOrThrow<number>(raw, 'width', `${path}.width`) as number,
+    height: readOwnDataPropOrThrow<number>(raw, 'height', `${path}.height`) as number,
+    midX: readOwnDataPropOrThrow<number>(raw, 'midX', `${path}.midX`) as number,
+    midY: readOwnDataPropOrThrow<number>(raw, 'midY', `${path}.midY`) as number,
+  };
+}
+
+function cloneOwnRgbTuple(raw: unknown, path: string): readonly [number, number, number] {
+  if (!Array.isArray(raw) || raw.length < 3) {
+    throw new TypeError(`${path} must be a 3-element RGB tuple`);
+  }
+  return [
+    readOwnArrayItemOrThrow<number>(raw, 0, path),
+    readOwnArrayItemOrThrow<number>(raw, 1, path),
+    readOwnArrayItemOrThrow<number>(raw, 2, path),
+  ];
+}
+
+function cloneOwnTypographySample(raw: unknown, path: string): TypographySample {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new TypeError(`${path} must be an object`);
+  }
+  const read = <T>(key: string) => readOwnDataPropOrThrow<T>(raw, key, `${path}.${key}`);
+  const sampleId = read<string>('sampleId') as string;
+  const atomId = read<string>('atomId');
+  const source = read<TypographySample['source']>('source') as TypographySample['source'];
+  const unit = read<TypographySample['unit']>('unit') as TypographySample['unit'];
+  const fontScale = read<number>('fontScale');
+  const fontSize = read<number>('fontSize') as number;
+  const fontWeight = read<number>('fontWeight');
+  const lineHeight = read<number>('lineHeight');
+  const rawRgb = read<unknown>('textColorRgb');
+  const textColorRgb = rawRgb !== undefined ? cloneOwnRgbTuple(rawRgb, `${path}.textColorRgb`) : undefined;
+  const lineCount = read<number>('lineCount');
+  const firstLineBaseline = read<number>('firstLineBaseline');
+  const rawLineRects = read<unknown>('lineRects');
+  let lineRects: BoxRect[] | undefined;
+  if (rawLineRects !== undefined) {
+    if (!Array.isArray(rawLineRects)) {
+      throw new TypeError(`${path}.lineRects must be an array`);
+    }
+    lineRects = [];
+    for (let i = 0; i < rawLineRects.length; i++) {
+      lineRects.push(
+        cloneOwnBoxRect(readOwnArrayItemOrThrow<unknown>(rawLineRects, i, `${path}.lineRects`), `${path}.lineRects[${i}]`),
+      );
+    }
+  }
+  const rect = cloneOwnBoxRect(read<unknown>('rect'), `${path}.rect`);
+  const rawVisualRect = read<unknown>('visualRect');
+  const visualRect = rawVisualRect !== undefined ? cloneOwnBoxRect(rawVisualRect, `${path}.visualRect`) : undefined;
+  const rawVisibleRect = read<unknown>('visibleRect');
+  const visibleRect = rawVisibleRect !== undefined ? cloneOwnBoxRect(rawVisibleRect, `${path}.visibleRect`) : undefined;
+  const selector = read<string>('selector') as string;
+  const label = read<string>('label') as string;
+  const regionId = read<string>('regionId');
+  const fixedOverlayGroupId = read<string>('fixedOverlayGroupId');
+  const groupContainerId = read<string>('groupContainerId');
+  const containerWidth = read<number>('containerWidth');
+  const role = read<TypographySemanticRole>('role') as TypographySemanticRole;
+  const slotIndex = read<number>('slotIndex');
+  const script = read<TextScriptKind>('script') as TextScriptKind;
+  const hasDistinctSurface = read<boolean>('hasDistinctSurface');
+  const isSelected = read<boolean>('isSelected');
+  const isPlaceholder = read<boolean>('isPlaceholder');
+  const isDisabled = read<boolean>('isDisabled');
+  const isFootnote = read<boolean>('isFootnote');
+  const headingLevel = read<TypographySample['headingLevel']>('headingLevel');
+  const isEyebrowCandidate = read<boolean>('isEyebrowCandidate');
+  const dynamicScaleLocked = read<boolean>('dynamicScaleLocked');
+  const ambiguousMixedStyle = read<boolean>('ambiguousMixedStyle');
+  const leadingIconHeight = read<number>('leadingIconHeight');
+  const skipReason = read<string>('skipReason');
+
+  return {
+    sampleId,
+    ...(atomId !== undefined ? { atomId } : {}),
+    source,
+    unit,
+    ...(fontScale !== undefined ? { fontScale } : {}),
+    fontSize,
+    ...(fontWeight !== undefined ? { fontWeight } : {}),
+    ...(lineHeight !== undefined ? { lineHeight } : {}),
+    ...(textColorRgb !== undefined ? { textColorRgb } : {}),
+    ...(lineCount !== undefined ? { lineCount } : {}),
+    ...(firstLineBaseline !== undefined ? { firstLineBaseline } : {}),
+    ...(lineRects !== undefined ? { lineRects } : {}),
+    rect,
+    ...(visualRect !== undefined ? { visualRect } : {}),
+    ...(visibleRect !== undefined ? { visibleRect } : {}),
+    selector,
+    label,
+    ...(regionId !== undefined ? { regionId } : {}),
+    ...(fixedOverlayGroupId !== undefined ? { fixedOverlayGroupId } : {}),
+    ...(groupContainerId !== undefined ? { groupContainerId } : {}),
+    ...(containerWidth !== undefined ? { containerWidth } : {}),
+    role,
+    ...(slotIndex !== undefined ? { slotIndex } : {}),
+    script,
+    ...(hasDistinctSurface !== undefined ? { hasDistinctSurface } : {}),
+    ...(isSelected !== undefined ? { isSelected } : {}),
+    ...(isPlaceholder !== undefined ? { isPlaceholder } : {}),
+    ...(isDisabled !== undefined ? { isDisabled } : {}),
+    ...(isFootnote !== undefined ? { isFootnote } : {}),
+    ...(headingLevel !== undefined ? { headingLevel } : {}),
+    ...(isEyebrowCandidate !== undefined ? { isEyebrowCandidate } : {}),
+    ...(dynamicScaleLocked !== undefined ? { dynamicScaleLocked } : {}),
+    ...(ambiguousMixedStyle !== undefined ? { ambiguousMixedStyle } : {}),
+    ...(leadingIconHeight !== undefined ? { leadingIconHeight } : {}),
+    ...(skipReason !== undefined ? { skipReason } : {}),
+  };
+}
+
+/**
+ * Materializes SDK `typographySamples` strictly via own data property descriptors.
+ * Rejects non-arrays, sparse holes, index getters, and property getters with `TypeError`
+ * without invoking any getter, and caps retained copies at `maxRetained`.
+ */
+export function sanitizeTypographySamples(
+  raw: unknown,
+  fieldName = 'typographySamples',
+  maxRetained = MAX_TYPOGRAPHY_SAMPLES,
+): {
+  readonly samples: readonly TypographySample[];
+  readonly samplesCollected: number;
+  readonly truncated: boolean;
+} {
+  if (!Array.isArray(raw)) {
+    throw new TypeError(`${fieldName} must be an array`);
+  }
+  const samplesCollected = raw.length;
+  const limit = Math.min(samplesCollected, maxRetained);
+  const samples: TypographySample[] = [];
+  for (let i = 0; i < limit; i++) {
+    const item = readOwnArrayItemOrThrow<unknown>(raw, i, fieldName);
+    samples.push(cloneOwnTypographySample(item, `${fieldName}[${i}]`));
+  }
+  return {
+    samples,
+    samplesCollected,
+    truncated: samplesCollected > maxRetained,
+  };
+}
+
 /**
  * Single Source of Truth (SSOT) validator for `AnalysisCoverage.typography`.
  * Shared by `src/interfaces/mcp/diff/read.ts` and `src/report/diff-core.ts`.
+ * Uses strict own-data-descriptor reads and enforces dense `rolesCovered` arrays.
  * Returns an error description string on violation, or `null` when valid.
  */
 export function validateTypographyCoverageShape(tc: unknown): string | null {
   if (!tc || typeof tc !== 'object' || Array.isArray(tc)) {
     return 'typography must be an object';
   }
-  const obj = tc as Record<string, unknown>;
-  if (obj.state !== 'measured' && obj.state !== 'not-run') {
+  const stateProp = readOwnDataPropNoThrow(tc, 'state');
+  if (!stateProp.ok || (stateProp.value !== 'measured' && stateProp.value !== 'not-run')) {
     return 'typography.state must be "measured" or "not-run"';
   }
+  const disabledReasonProp = readOwnDataPropNoThrow(tc, 'disabledReason');
   if (
-    obj.disabledReason !== undefined &&
-    obj.disabledReason !== 'missing-typography-telemetry' &&
-    obj.disabledReason !== 'no-visible-text'
+    !disabledReasonProp.ok ||
+    (disabledReasonProp.value !== undefined &&
+      disabledReasonProp.value !== 'missing-typography-telemetry' &&
+      disabledReasonProp.value !== 'no-visible-text')
   ) {
     return 'typography.disabledReason is invalid';
   }
-  if (typeof obj.truncated !== 'boolean') {
+  const truncatedProp = readOwnDataPropNoThrow(tc, 'truncated');
+  if (!truncatedProp.ok || typeof truncatedProp.value !== 'boolean') {
     return 'typography.truncated must be a boolean';
   }
+  const collectedProp = readOwnDataPropNoThrow(tc, 'samplesCollected');
+  const retainedProp = readOwnDataPropNoThrow(tc, 'samplesRetained');
   if (
-    typeof obj.samplesCollected !== 'number' ||
-    !Number.isInteger(obj.samplesCollected) ||
-    obj.samplesCollected < 0 ||
-    typeof obj.samplesRetained !== 'number' ||
-    !Number.isInteger(obj.samplesRetained) ||
-    obj.samplesRetained < 0 ||
-    obj.samplesRetained > obj.samplesCollected ||
-    obj.samplesRetained > MAX_TYPOGRAPHY_SAMPLES ||
-    (obj.truncated === false && obj.samplesCollected > MAX_TYPOGRAPHY_SAMPLES)
+    !collectedProp.ok ||
+    !retainedProp.ok ||
+    typeof collectedProp.value !== 'number' ||
+    !Number.isInteger(collectedProp.value) ||
+    collectedProp.value < 0 ||
+    typeof retainedProp.value !== 'number' ||
+    !Number.isInteger(retainedProp.value) ||
+    retainedProp.value < 0 ||
+    retainedProp.value > collectedProp.value ||
+    retainedProp.value > MAX_TYPOGRAPHY_SAMPLES ||
+    (truncatedProp.value === false && collectedProp.value > MAX_TYPOGRAPHY_SAMPLES)
   ) {
     return `typography sample counts must be finite integers with 0 <= samplesRetained <= samplesCollected, samplesRetained <= ${MAX_TYPOGRAPHY_SAMPLES}, and samplesCollected <= ${MAX_TYPOGRAPHY_SAMPLES} when truncated=false`;
   }
-  if (
-    !Array.isArray(obj.rolesCovered) ||
-    !obj.rolesCovered.every((role) => isValidTypographyRole(role))
-  ) {
+  const rolesProp = readOwnDataPropNoThrow(tc, 'rolesCovered');
+  if (!rolesProp.ok || !Array.isArray(rolesProp.value)) {
     return 'typography.rolesCovered must be an array of valid TypographySemanticRole values';
+  }
+  const roles = rolesProp.value;
+  for (let i = 0; i < roles.length; i++) {
+    if (!Object.prototype.hasOwnProperty.call(roles, i)) {
+      return 'typography.rolesCovered must be a dense array without empty slots';
+    }
+    const elemDesc = Object.getOwnPropertyDescriptor(roles, String(i));
+    if (!elemDesc || !('value' in elemDesc) || elemDesc.get !== undefined || elemDesc.set !== undefined) {
+      return 'typography.rolesCovered elements must be own data properties';
+    }
+    if (!isValidTypographyRole(elemDesc.value)) {
+      return 'typography.rolesCovered must be an array of valid TypographySemanticRole values';
+    }
   }
   return null;
 }
@@ -77,17 +297,17 @@ export function validateTypographyCoverageShape(tc: unknown): string | null {
  */
 export function isCompleteTypographyCoverage(tc: unknown): boolean {
   if (validateTypographyCoverageShape(tc) !== null) return false;
-  const obj = tc as {
-    readonly state: string;
-    readonly truncated: boolean;
-    readonly samplesRetained: number;
-    readonly rolesCovered: readonly unknown[];
-  };
+  const obj = tc as Record<string, unknown>;
+  const state = Object.getOwnPropertyDescriptor(obj, 'state')?.value;
+  const truncated = Object.getOwnPropertyDescriptor(obj, 'truncated')?.value;
+  const samplesRetained = Object.getOwnPropertyDescriptor(obj, 'samplesRetained')?.value;
+  const rolesCovered = Object.getOwnPropertyDescriptor(obj, 'rolesCovered')?.value as readonly unknown[];
   return (
-    obj.state === 'measured' &&
-    obj.truncated === false &&
-    obj.samplesRetained > 0 &&
-    obj.rolesCovered.length > 0
+    state === 'measured' &&
+    truncated === false &&
+    typeof samplesRetained === 'number' &&
+    samplesRetained > 0 &&
+    rolesCovered.length > 0
   );
 }
 
@@ -319,16 +539,44 @@ export function isEyebrowHeadingCandidate(params: {
 }
 
 /**
- * Returns the canonical peer grouping key for L0 `peer-font-size-drift`.
- * Includes `headingLevel` so distinct heading ranks (e.g. h2 vs h3) in the same
- * container never compare against each other. Button surface parity is already
- * encoded in `button-solid` vs `button-ghost`, and `hasDistinctSurface` is appended
- * explicitly for complete parity isolation.
+ * Unambiguous structural scope key SSOT for `(regionId, fixedOverlayGroupId, groupContainerId)`.
+ * Uses JSON array serialization so IDs containing `|`, `:`, or `\0` never collide across scopes.
  */
-export function buildTypographyPeerKey(sample: TypographySample): string {
+export function encodeTypographyScopeKey(parts: {
+  readonly regionId?: string;
+  readonly fixedOverlayGroupId?: string;
+  readonly groupContainerId?: string;
+}): string {
+  return JSON.stringify([
+    parts.regionId ?? 'main',
+    parts.fixedOverlayGroupId ?? '',
+    parts.groupContainerId ?? '',
+  ]);
+}
+
+/**
+ * Returns the canonical peer grouping key for L0 `peer-font-size-drift`.
+ * Uses unambiguous JSON tuple encoding so IDs containing `|`, `:`, or `\0` never collide
+ * across `(regionId, fixedOverlayGroupId, groupContainerId, role, headingLevel, surfaceParity)`.
+ */
+export function buildTypographyPeerKey(
+  sample: TypographySample,
+  extra?: readonly (string | number | boolean)[],
+): string {
   const surfaceParity = sample.hasDistinctSurface ? 'solid' : 'ghost';
-  const headingSuffix = sample.headingLevel !== undefined ? `:h${sample.headingLevel}` : '';
-  return `${sample.regionId ?? 'main'}|${sample.fixedOverlayGroupId ?? ''}|${sample.groupContainerId ?? ''}|${sample.role}${headingSuffix}|${surfaceParity}`;
+  const headingRank = sample.headingLevel !== undefined ? `h${sample.headingLevel}` : '';
+  const tuple: Array<string | number | boolean> = [
+    sample.regionId ?? 'main',
+    sample.fixedOverlayGroupId ?? '',
+    sample.groupContainerId ?? '',
+    sample.role,
+    headingRank,
+    surfaceParity,
+  ];
+  if (extra && extra.length > 0) {
+    tuple.push(...extra);
+  }
+  return JSON.stringify(tuple);
 }
 
 export function isStrongBindPairRole(role: TypographySemanticRole): boolean {

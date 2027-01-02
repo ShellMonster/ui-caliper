@@ -72,9 +72,9 @@ export function evaluatePeerFontSizeDrift(params: {
     if (!Number.isFinite(s.fontSize) || s.fontSize <= 0) continue;
     if (!s.groupContainerId) continue;
     // Separate placeholder fields from real-value fields; separate list slots.
-    const placeholderTag = s.role === 'field-value' ? (s.isPlaceholder ? '|ph' : '|val') : '';
-    const slotTag = s.role === 'list-primary' ? `|slot:${s.slotIndex ?? 0}` : '';
-    const key = `${buildTypographyPeerKey(s)}${placeholderTag}${slotTag}`;
+    const placeholderTag = s.role === 'field-value' ? (s.isPlaceholder ? 'ph' : 'val') : '';
+    const slotTag = s.role === 'list-primary' ? s.slotIndex ?? 0 : -1;
+    const key = buildTypographyPeerKey(s, [placeholderTag, slotTag]);
     const list = groups.get(key);
     if (list) list.push(s);
     else groups.set(key, [s]);

@@ -29,6 +29,10 @@ export {
   resolveFindingDirection,
 } from './matcher.js';
 export {
+  computeCoordinateQuantizationTolerance,
+  expectedUnitForPlatform,
+} from './validation.js';
+export {
   aggregateByCaseKey,
   aggregateByRule,
   aggregateCases,

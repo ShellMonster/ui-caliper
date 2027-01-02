@@ -1,3 +1,4 @@
+import { encodeTypographyScopeKey } from '../../typography-roles.js';
 import type { VisualAtom } from '../../types/atom.js';
 import type { ProbeVerdict } from '../../types/l0/extensions.js';
 import type { PaintRef } from '../../types/paint.js';
@@ -56,7 +57,7 @@ export function sampleToPaintRef(
   return {
     id: sample.sampleId,
     scope: scopeId,
-    container: `${sample.regionId ?? 'main'}|${sample.fixedOverlayGroupId ?? ''}|${sample.groupContainerId ?? ''}`,
+    container: encodeTypographyScopeKey(sample),
     selector: sample.selector,
     rect: sample.rect,
     ...(sample.atomId ? { atomId: sample.atomId } : {}),

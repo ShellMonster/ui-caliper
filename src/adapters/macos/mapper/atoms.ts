@@ -263,16 +263,49 @@ function classifyAtomMapping(
 
 const MAX_BUTTON_GRAPHIC_INSPECT_NODES = 128;
 
-function inspectMacOSButtonGraphicContent(node: MacOSAXNodeSnapshot): {
+function isVisibleButtonChildTextRect(
+  child: MacOSAXNodeSnapshot,
+  buttonRect: BoxRect,
+  geometryRectMode: 'clipped' | 'unclipped',
+): boolean {
+  const childRect = geometryRectMode === 'unclipped' ? child.frameLocalPt : child.clippedLocalPt;
+  if (
+    childRect.width <= 1 ||
+    childRect.height <= 1 ||
+    child.clippedLocalPt.width <= 1 ||
+    child.clippedLocalPt.height <= 1
+  ) {
+    return false;
+  }
+  const ix = Math.min(childRect.right, buttonRect.right) - Math.max(childRect.left, buttonRect.left);
+  const iy = Math.min(childRect.bottom, buttonRect.bottom) - Math.max(childRect.top, buttonRect.top);
+  return ix >= 2 && iy >= 2;
+}
+
+function inspectMacOSButtonGraphicContent(
+  node: MacOSAXNodeSnapshot,
+  buttonRect: BoxRect,
+  geometryRectMode: 'clipped' | 'unclipped',
+  redactInputValues: boolean,
+): {
   readonly hasImage: boolean;
   readonly hasVisibleTextChild: boolean;
+  readonly visibleText: string | undefined;
   readonly truncated: boolean;
 } {
   let hasImage = false;
   let hasVisibleTextChild = false;
+  let visibleText: string | undefined;
   let remaining = MAX_BUTTON_GRAPHIC_INSPECT_NODES;
   let truncated = false;
   const visit = (children: readonly MacOSAXNodeSnapshot[]): void => {
+    const occludedIndices = findOccludedSiblingIndices(
+      children.map((child) => ({
+        rect: geometryRectMode === 'unclipped' ? child.frameLocalPt : child.clippedLocalPt,
+        visible: true,
+        opaque: child.isOpaque === true,
+      })),
+    );
     for (let i = 0; i < children.length; i++) {
       if (hasVisibleTextChild) return;
       if (remaining <= 0) {
@@ -280,7 +313,11 @@ function inspectMacOSButtonGraphicContent(node: MacOSAXNodeSnapshot): {
         return;
       }
       remaining--;
+      if (occludedIndices.has(i)) continue;
       const child = children[i];
+      if (shouldRedactMacOSNode(child, redactInputValues)) {
+        continue;
+      }
       if (
         child.roleCategory === 'button' ||
         child.roleCategory === 'field' ||
@@ -291,12 +328,11 @@ function inspectMacOSButtonGraphicContent(node: MacOSAXNodeSnapshot): {
       if (child.role === 'AXImage' || child.roleCategory === 'image') {
         hasImage = true;
       } else if (child.role === 'AXStaticText' || child.roleCategory === 'text') {
-        const text =
-          (child.title?.trim() ?? '') ||
-          (child.label?.trim() ?? '') ||
-          (child.value?.trim() ?? '');
-        if (text.length > 0) {
+        // Strictly use rendered text (`title` / `value`), never accessibility-only `label` (`AXDescription`).
+        const text = (child.title?.trim() ?? '') || (child.value?.trim() ?? '');
+        if (text.length > 0 && isVisibleButtonChildTextRect(child, buttonRect, geometryRectMode)) {
           hasVisibleTextChild = true;
+          visibleText = text;
           return;
         }
       }
@@ -306,7 +342,7 @@ function inspectMacOSButtonGraphicContent(node: MacOSAXNodeSnapshot): {
     }
   };
   visit(node.children);
-  return { hasImage, hasVisibleTextChild, truncated };
+  return { hasImage, hasVisibleTextChild, visibleText, truncated };
 }
 
 function hasDirectInteractiveChild(node: MacOSAXNodeSnapshot): boolean {
@@ -328,6 +364,7 @@ function hasDirectInteractiveChild(node: MacOSAXNodeSnapshot): boolean {
 
 interface WalkContext {
   readonly regionId: string;
+  readonly fixedOverlayGroupId?: string;
   readonly ancestorAtomIds: readonly string[];
   readonly directParentId: string;
   readonly inPageHeader: boolean;
@@ -436,6 +473,10 @@ export function extractMacOSAtoms(
     } else if (node.roleCategory === 'overlay') {
       nextRegionId = `region-overlay-${node.id}`;
     }
+    const nextFixedOverlayGroupId =
+      node.roleCategory === 'overlay'
+        ? `macos-overlay-${node.id}`
+        : ctx.fixedOverlayGroupId;
 
     const {
       text: safeText,
@@ -515,6 +556,7 @@ export function extractMacOSAtoms(
         selector,
         ...(node.identifier ? { testId: node.identifier } : {}),
         regionId: nextRegionId,
+        ...(nextFixedOverlayGroupId ? { fixedOverlayGroupId: nextFixedOverlayGroupId } : {}),
         ancestorAtomIds: ctx.ancestorAtomIds,
         directParentId: ctx.directParentId,
         isEdgeHandle: true,
@@ -536,11 +578,18 @@ export function extractMacOSAtoms(
         const hasMacAccessibleName = Boolean(
           (node.title?.trim() ?? '') || (node.label?.trim() ?? '') || rawHelp,
         );
-        const buttonGraphic = isMacButtonLike
-          ? inspectMacOSButtonGraphicContent(node)
-          : undefined;
+        const buttonGraphic =
+          isMacButtonLike && !shouldRedact
+            ? inspectMacOSButtonGraphicContent(node, rect, geometryRectMode, redactInputValues)
+            : undefined;
         const hasSubtreeVisibleText = buttonGraphic?.hasVisibleTextChild === true;
         const subtreeInspectionTruncated = buttonGraphic?.truncated === true;
+        const buttonOwnVisibleText = shouldRedact
+          ? undefined
+          : (node.title?.trim() || node.value?.trim() || undefined);
+        const effectiveAtomText = isMacButtonLike
+          ? buttonOwnVisibleText ?? buttonGraphic?.visibleText
+          : safeText;
         const isNamelessMacIcon =
           isMacButtonLike &&
           !hasMacAccessibleName &&
@@ -580,10 +629,11 @@ export function extractMacOSAtoms(
           subKind: mapping.subKind,
           tag: shortRole(node.role),
           label: displayLabel,
-          ...(safeText !== undefined ? { text: safeText } : {}),
+          ...(effectiveAtomText !== undefined ? { text: effectiveAtomText } : {}),
           selector,
           ...(node.identifier ? { testId: node.identifier } : {}),
           regionId: nextRegionId,
+          ...(nextFixedOverlayGroupId ? { fixedOverlayGroupId: nextFixedOverlayGroupId } : {}),
           ancestorAtomIds: ctx.ancestorAtomIds,
           directParentId: ctx.directParentId,
           ...(nextInPageHeader ? { inPageHeader: true } : {}),
@@ -647,12 +697,13 @@ export function extractMacOSAtoms(
         label: safeText ?? displayLabel,
         tag: shortRole(node.role),
         regionId: nextRegionId,
+        ...(nextFixedOverlayGroupId ? { fixedOverlayGroupId: nextFixedOverlayGroupId } : {}),
         groupContainerId: ctx.directParentId,
         subKind: mapping?.subKind,
         controlTag: emittedControlTag,
         inNavContainer: nextInNavContainer,
         inAsideContainer: nextInAsideContainer,
-        inOverlay: node.roleCategory === 'overlay',
+        inOverlay: Boolean(nextFixedOverlayGroupId),
         inCard: ctx.ancestorAtomIds.length > 0,
         inCardHeader: nextInPageHeader,
         hasDistinctSurface: mapping?.hasDistinctSurface ?? (visualRect ? true : undefined),
@@ -668,6 +719,7 @@ export function extractMacOSAtoms(
 
     const childCtx: WalkContext = {
       regionId: nextRegionId,
+      ...(nextFixedOverlayGroupId ? { fixedOverlayGroupId: nextFixedOverlayGroupId } : {}),
       ancestorAtomIds: nextAncestors,
       directParentId: node.id,
       inPageHeader: nextInPageHeader,

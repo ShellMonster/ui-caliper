@@ -229,6 +229,8 @@ export interface CaseEvaluationResult {
   readonly caseKey: string;
   readonly platform: EvaluationPlatform;
   readonly unit: CoordUnit;
+  readonly expectedUnit: CoordUnit;
+  readonly unitMismatch: boolean;
   readonly scenarioId: string;
   readonly category: FaultCategory;
   readonly targetRule: FindingRule;
@@ -242,6 +244,8 @@ export interface CaseEvaluationResult {
   readonly expectedCaptureCount: number;
   readonly capturedExpectedCount: number;
   readonly missingExpectedIds: readonly string[];
+  readonly duplicateCapturedIds: readonly string[];
+  readonly geometryMismatchIds: readonly string[];
   readonly totalCapturedAtoms: number;
   readonly faultDetails: readonly FaultMatchDetail[];
   readonly unmatchedFindings: readonly UnmatchedFindingDetail[];
@@ -267,6 +271,10 @@ export interface AggregatedMetrics {
   readonly expectedElements: number;
   readonly capturedElements: number;
   readonly captureRate: number | null;
+  readonly missingCaptureCases: number;
+  readonly duplicateCaptureCases: number;
+  readonly geometryMismatchCases: number;
+  readonly unitMismatchCases: number;
   /** End-to-end positive accounting (uncaptured & undecidable positives stay in denominator). */
   readonly totalLabeledPositives: number;
   readonly capturedLabeledPositives: number;

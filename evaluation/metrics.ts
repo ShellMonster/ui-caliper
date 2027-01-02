@@ -61,6 +61,10 @@ export function aggregateCases(cases: readonly CaseEvaluationResult[]): Aggregat
   let driverUnknownCases = 0;
   let expectedElements = 0;
   let capturedElements = 0;
+  let missingCaptureCases = 0;
+  let duplicateCaptureCases = 0;
+  let geometryMismatchCases = 0;
+  let unitMismatchCases = 0;
 
   let totalLabeledPositives = 0;
   let capturedLabeledPositives = 0;
@@ -98,6 +102,10 @@ export function aggregateCases(cases: readonly CaseEvaluationResult[]): Aggregat
 
     expectedElements += c.expectedCaptureCount;
     capturedElements += c.capturedExpectedCount;
+    if (c.driverStatus === 'ok' && c.missingExpectedIds.length > 0) missingCaptureCases++;
+    if (c.duplicateCapturedIds.length > 0) duplicateCaptureCases++;
+    if (c.geometryMismatchIds.length > 0) geometryMismatchCases++;
+    if (c.unitMismatch) unitMismatchCases++;
     falsePositives += c.unmatchedFindings.length;
 
     for (const fd of c.faultDetails) {
@@ -161,6 +169,10 @@ export function aggregateCases(cases: readonly CaseEvaluationResult[]): Aggregat
     expectedElements,
     capturedElements,
     captureRate: expectedElements > 0 ? round4(capturedElements / expectedElements) : null,
+    missingCaptureCases,
+    duplicateCaptureCases,
+    geometryMismatchCases,
+    unitMismatchCases,
     totalLabeledPositives,
     capturedLabeledPositives,
     truePositives,

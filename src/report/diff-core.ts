@@ -26,7 +26,9 @@ import {
   isSingletonViewRule,
   isSyntheticDomFinding,
   isTruncatedLabelSuffix,
+  ruleSelectorKey,
   sameSyntheticAtom,
+  scopedVerdictKey,
   verifyHeadingPairAnchorProof,
   verifySameColumnGroupProof,
 } from './diff-helpers.js';
@@ -318,7 +320,7 @@ export function indexViewEvidence(
         const rawScope = verdict?.subject?.scope;
         const scope = typeof rawScope === 'string' ? rawScope.trim() : '';
         if (!scope) continue;
-        const scopedKey = `${verdict.rule}|scope:${scope}|selector:${verdict.subject.selector}`;
+        const scopedKey = scopedVerdictKey(verdict.rule, scope, verdict.subject.selector);
         const normLabel = normalizeTargetLabel(verdict.subject.label);
         const isTruncated = verdict.subject.labelTruncated === true;
         const container =
@@ -339,7 +341,7 @@ export function indexViewEvidence(
               },
         );
         witnessScopes.set(verdict.subject.id, scope);
-        const rsKey = `${verdict.rule}|selector:${verdict.subject.selector}`;
+        const rsKey = ruleSelectorKey(verdict.rule, verdict.subject.selector);
         const scopes = scopesByRuleSelector.get(rsKey) ?? new Set<string>();
         scopes.add(scope);
         scopesByRuleSelector.set(rsKey, scopes);
@@ -351,7 +353,7 @@ export function indexViewEvidence(
       const resolvedScope =
         (witnessId ? witnessScopes.get(witnessId) : undefined) ??
         (() => {
-          const scopes = scopesByRuleSelector.get(`${f.rule}|selector:${f.subject.selector}`);
+          const scopes = scopesByRuleSelector.get(ruleSelectorKey(f.rule, f.subject.selector));
           return scopes && scopes.size === 1 ? [...scopes][0] : undefined;
         })();
       const key = isSingletonViewRule(f.rule)
@@ -629,7 +631,7 @@ export function diffSlotFindings(params: {
     const isWitnessBacked = Boolean(witnessId) || EXTENDED_ONLY_RULE_SET.has(f.rule);
     const needsPixels = isPixelRule(f.rule, [...old, ...next]);
 
-    const rsKey = `${f.rule}|selector:${f.subject.selector}`;
+    const rsKey = ruleSelectorKey(f.rule, f.subject.selector);
     const beforeScopes = a.scopesByRuleSelector.get(rsKey);
     const afterScopes = b.scopesByRuleSelector.get(rsKey);
     const targetScope =
@@ -638,10 +640,10 @@ export function diffSlotFindings(params: {
       (afterScopes && afterScopes.size === 1 ? [...afterScopes][0] : undefined);
 
     const beforeVerdict = targetScope
-      ? a.scopedVerdicts.get(`${f.rule}|scope:${targetScope}|selector:${f.subject.selector}`)
+      ? a.scopedVerdicts.get(scopedVerdictKey(f.rule, targetScope, f.subject.selector))
       : undefined;
     const afterVerdict = targetScope
-      ? b.scopedVerdicts.get(`${f.rule}|scope:${targetScope}|selector:${f.subject.selector}`)
+      ? b.scopedVerdicts.get(scopedVerdictKey(f.rule, targetScope, f.subject.selector))
       : undefined;
 
     let verified = slotComparable;
@@ -701,23 +703,24 @@ export function diffSlotFindings(params: {
           unverifiedReason = 'missing-typography-telemetry';
         } else {
           const labelMatches = checkVerdictLabelMatch(f, subjectKey, beforeVerdict, afterVerdict, a, b);
-          const sameColumnGroupOk =
-            f.rule !== 'column-control-height-inconsistent' ||
+          const afterAnchorVerdict = targetScope
+            ? b.scopedVerdicts.get(scopedVerdictKey(f.rule, targetScope, f.anchor.selector))
+            : undefined;
+          const sameGroupOk =
+            (f.rule !== 'column-control-height-inconsistent' &&
+              (f.rule !== 'peer-font-size-drift' ||
+                (!beforeVerdict?.container && !afterVerdict?.container))) ||
             verifySameColumnGroupProof({
               beforeContainer: beforeVerdict?.container,
               afterContainer: afterVerdict?.container,
-              afterAnchorContainer: targetScope
-                ? b.scopedVerdicts.get(`${f.rule}|scope:${targetScope}|selector:${f.anchor.selector}`)?.container
-                : undefined,
+              afterAnchorContainer: afterAnchorVerdict?.container,
             });
           const pairAnchorProofOk =
             f.rule !== 'heading-size-inversion' ||
             anchorKey === subjectKey ||
             verifyHeadingPairAnchorProof({
               afterVerdict,
-              afterAnchorVerdict: targetScope
-                ? b.scopedVerdicts.get(`${f.rule}|scope:${targetScope}|selector:${f.anchor.selector}`)
-                : undefined,
+              afterAnchorVerdict,
               beforeAnchorLabel: f.anchor.label,
             });
           verified =
@@ -725,12 +728,12 @@ export function diffSlotFindings(params: {
             beforeVerdict?.state === 'failed' &&
             afterVerdict?.state === 'passed' &&
             labelMatches &&
-            sameColumnGroupOk &&
+            sameGroupOk &&
             pairAnchorProofOk;
           if (!verified) {
             unverifiedReason = !labelMatches
               ? 'target-label-mismatch'
-              : !sameColumnGroupOk
+              : !sameGroupOk
                 ? 'target-group-mismatch'
                 : !pairAnchorProofOk
                   ? 'missing-pair-anchor-proof'

@@ -4,6 +4,7 @@ import { applyInvariantTransformPair } from './invariants.js';
 import { evaluateCaseResult } from './matcher.js';
 import { aggregateByCaseKey, aggregateByRule, aggregateCases } from './metrics.js';
 import { SCENARIO_CATALOG } from './scenarios.js';
+import { expectedUnitForPlatform } from './validation.js';
 import type { FindingRule } from '../src/index.js';
 import type {
   CaseEvaluationResult,
@@ -197,12 +198,7 @@ export async function runCrossPlatformEvaluation(
         execution = {
           status: 'skipped',
           platform,
-          unit:
-            platform === 'ios' || platform === 'macos'
-              ? 'pt'
-              : platform === 'android'
-                ? 'dp'
-                : 'px',
+          unit: expectedUnitForPlatform(platform),
           scaleFactor: scene.scaleFactor,
           atoms: [],
           findings: [],
@@ -234,6 +230,18 @@ export async function runCrossPlatformEvaluation(
       } else {
         try {
           execution = await driver.execute(scene);
+          if (execution.platform !== platform) {
+            execution = {
+              status: 'error',
+              platform,
+              unit: execution.unit,
+              scaleFactor: execution.scaleFactor,
+              atoms: [],
+              findings: [],
+              durationMs: execution.durationMs,
+              reason: `Driver platform mismatch: expected "${platform}", got "${execution.platform}"`,
+            };
+          }
         } catch (err) {
           execution = {
             status: 'error',

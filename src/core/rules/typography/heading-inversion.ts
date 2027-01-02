@@ -1,6 +1,6 @@
 import { round2 } from '../../geometry.js';
 import { pickLang } from '../../i18n.js';
-import { isEyebrowHeadingCandidate } from '../../typography-roles.js';
+import { encodeTypographyScopeKey, isEyebrowHeadingCandidate } from '../../typography-roles.js';
 import type { VisualAtom } from '../../types/atom.js';
 import type { ReportLang } from '../../types/base.js';
 import type { ProbeVerdict } from '../../types/l0/extensions.js';
@@ -22,6 +22,25 @@ const MIN_DISPLAY_EYEBROW_RATIO = 2.0;
 const MAX_HEADING_CHECKS_PER_HI = 24;
 const MAX_HEADING_TOTAL_CHECKS = 4096;
 const MIN_HORIZONTAL_OVERLAP_RATIO = 0.25;
+
+function compareStrings(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function compareHeadingSampleOrder(a: TypographySample, b: TypographySample): number {
+  return (
+    a.rect.top - b.rect.top ||
+    a.rect.left - b.rect.left ||
+    a.rect.bottom - b.rect.bottom ||
+    a.rect.right - b.rect.right ||
+    (a.headingLevel ?? 0) - (b.headingLevel ?? 0) ||
+    a.fontSize - b.fontSize ||
+    compareStrings(a.atomId ?? '', b.atomId ?? '') ||
+    compareStrings(a.sampleId, b.sampleId) ||
+    compareStrings(a.selector, b.selector) ||
+    compareStrings(a.label, b.label)
+  );
+}
 
 function findFirstIndexWithTopGe(sorted: readonly TypographySample[], minTop: number): number {
   let lo = 0;
@@ -58,7 +77,7 @@ export function evaluateHeadingSizeInversion(params: {
     if (s.headingLevel === undefined) continue;
     if (!Number.isFinite(s.fontSize) || s.fontSize <= 0) continue;
     if (!s.groupContainerId) continue;
-    const key = `${s.regionId ?? 'main'}|${s.fixedOverlayGroupId ?? ''}|${s.groupContainerId}`;
+    const key = encodeTypographyScopeKey(s);
     const list = byContainer.get(key);
     if (list) list.push(s);
     else byContainer.set(key, [s]);
@@ -71,7 +90,7 @@ export function evaluateHeadingSizeInversion(params: {
   for (const key of [...byContainer.keys()].sort()) {
     const allHeadings = byContainer
       .get(key)!
-      .sort((a, b) => a.rect.top - b.rect.top || a.rect.left - b.rect.left);
+      .sort(compareHeadingSampleOrder);
     if (allHeadings.length < 2) continue;
 
     // Partition by heading level (index 1..6) so same/higher ranks are never scanned.

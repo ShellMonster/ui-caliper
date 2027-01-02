@@ -1,11 +1,7 @@
-import {
-  RULE_CATALOG,
-  type BoxRect,
-  type CoordUnit,
-  type FindingAxis,
-  type FindingRule,
-  type LayoutFinding,
-  type VisualAtom,
+import type {
+  CoordUnit,
+  LayoutFinding,
+  VisualAtom,
 } from '../src/index.js';
 import type {
   CaseEvaluationResult,
@@ -16,6 +12,16 @@ import type {
   GroundTruthScene,
   UnmatchedFindingDetail,
 } from './types.js';
+import {
+  auditCapturedAtoms,
+  computeQuantizationTolerance,
+  expectedAxisForRule,
+  isFiniteRect,
+  validateFindingAbsoluteGeometry,
+  type CapturedAtomsAudit,
+} from './validation.js';
+
+export { computeQuantizationTolerance, expectedAxisForRule };
 
 /**
  * Normalize a platform atom's identity back to the ground-truth element id.
@@ -45,80 +51,6 @@ export function resolveAtomElementId(atom: Pick<VisualAtom, 'testId' | 'selector
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
-}
-
-function isFiniteRect(rect: BoxRect | undefined): rect is BoxRect {
-  if (!rect) return false;
-  return (
-    Number.isFinite(rect.left) &&
-    Number.isFinite(rect.top) &&
-    Number.isFinite(rect.right) &&
-    Number.isFinite(rect.bottom) &&
-    Number.isFinite(rect.width) &&
-    Number.isFinite(rect.height) &&
-    Number.isFinite(rect.midX) &&
-    Number.isFinite(rect.midY)
-  );
-}
-
-/**
- * Expected `LayoutFinding.axis` for each rule, sourced directly from `RULE_CATALOG`.
- */
-export function expectedAxisForRule(rule: FindingRule): FindingAxis | undefined {
-  return RULE_CATALOG[rule]?.axis;
-}
-
-/**
- * Number of independently quantized coordinates combined in the rule's `deltaPx` formula.
- * Purely derived from rule mathematics (never from engine output).
- */
-function quantizedEdgeCountForRule(rule: FindingRule): number {
-  switch (rule) {
-    case 'safe-area-violation':
-      // Single quantized atom edge minus exact safe-area inset.
-      return 1;
-    case 'row-height-inconsistent':
-    case 'card-padding-asymmetry':
-    case 'sibling-gap-inconsistent':
-      // Up to four quantized edges combined (e.g. (b1 - t1) - (b2 - t2) or (cL - pL) - (pR - cR)).
-      return 4;
-    default:
-      // Two quantized edges subtracted (e.g. a.left - b.left, child.right - parent.right, bottom - top).
-      return 2;
-  }
-}
-
-/**
- * Compute the unit-aware quantization tolerance purely from `(rule, unit, scaleFactor)`.
- * Android UIAutomator XML encodes physical integer pixels `round(dp * density)` per edge,
- * so each edge has worst-case rounding error `0.5 / density`, and subtracting `k` edges
- * accumulates up to `k * 0.5 / density` (plus `0.05` for intermediate `round2` rounding).
- */
-export function computeQuantizationTolerance(
-  rule: FindingRule,
-  unit: CoordUnit,
-  scaleFactor: number,
-): { readonly tolerancePx: number; readonly reason: string } {
-  const safeScale = Number.isFinite(scaleFactor) && scaleFactor > 0 ? scaleFactor : 1;
-  if (unit === 'dp') {
-    const edges = quantizedEdgeCountForRule(rule);
-    const quantBound = (edges * 0.5) / safeScale;
-    const tolerancePx = round2(quantBound + 0.05);
-    return {
-      tolerancePx,
-      reason: `dp physical-px quantization bound: ${edges} edges * (0.5 / ${safeScale}) + 0.05 = ${tolerancePx} dp`,
-    };
-  }
-  if (unit === 'pt') {
-    return {
-      tolerancePx: 0.05,
-      reason: `pt logical rounding tolerance: 0.05 pt (scale=${safeScale}x)`,
-    };
-  }
-  return {
-    tolerancePx: 0.1,
-    reason: `px logical rounding tolerance: 0.10 px (scale=${safeScale}x)`,
-  };
 }
 
 /**
@@ -257,6 +189,9 @@ function validateFindingMeasurement(
   effectiveExpectedDelta: number,
   tolerancePx: number,
   unit: CoordUnit,
+  audit: CapturedAtomsAudit,
+  obsSubjectId: string | undefined,
+  obsAnchorId: string | undefined,
 ): MeasurementValidation {
   const expectedAxis = expectedAxisForRule(expected.rule);
   if (expectedAxis && finding.axis !== expectedAxis) {
@@ -535,6 +470,32 @@ function validateFindingMeasurement(
       break;
   }
 
+  const absGeom = validateFindingAbsoluteGeometry({
+    finding,
+    obsSubjectId,
+    obsAnchorId,
+    expectedElementById: audit.expectedElementById,
+    atomsByElementId: audit.atomsByElementId,
+    coordTol: audit.coordTol,
+    unit: audit.expectedUnit,
+  });
+  if (!absGeom.ok) {
+    if (absGeom.mismatchId) audit.geometryMismatchIds.add(absGeom.mismatchId);
+    return {
+      ok: false,
+      failureKind: 'wrong-delta',
+      reason: absGeom.reason,
+    };
+  }
+
+  if (audit.unitMismatch) {
+    return {
+      ok: false,
+      failureKind: 'wrong-delta',
+      reason: `Unit mismatch for platform ${scene.sceneId}: expected ${audit.expectedUnit}, got ${unit}`,
+    };
+  }
+
   return { ok: true };
 }
 
@@ -548,23 +509,7 @@ export function evaluateCaseResult(
   scene: GroundTruthScene,
   execution: DriverExecutionResult,
 ): CaseEvaluationResult {
-  const expectedCaptureElements = scene.elements.filter((el) => el.expectCaptured !== false);
-  const capturedIds = new Set<string>();
-  for (const atom of execution.atoms) {
-    const id = resolveAtomElementId(atom);
-    if (id) capturedIds.add(id);
-  }
-
-  const missingExpectedIds: string[] = [];
-  let capturedExpectedCount = 0;
-  for (const el of expectedCaptureElements) {
-    if (capturedIds.has(el.id)) {
-      capturedExpectedCount++;
-    } else {
-      missingExpectedIds.push(el.id);
-    }
-  }
-
+  const audit = auditCapturedAtoms(scene, execution, resolveAtomElementId);
   const caseKey = `${execution.platform}:${scene.sceneId}`;
 
   if (execution.status !== 'ok') {
@@ -578,6 +523,8 @@ export function evaluateCaseResult(
       caseKey,
       platform: execution.platform,
       unit: execution.unit,
+      expectedUnit: audit.expectedUnit,
+      unitMismatch: audit.unitMismatch,
       scenarioId: scene.scenarioId,
       category: scene.category,
       targetRule: scene.targetRule,
@@ -588,9 +535,11 @@ export function evaluateCaseResult(
       driverStatus: execution.status,
       driverReason: execution.reason,
       durationMs: execution.durationMs,
-      expectedCaptureCount: expectedCaptureElements.length,
+      expectedCaptureCount: audit.expectedCaptureCount,
       capturedExpectedCount: 0,
-      missingExpectedIds: expectedCaptureElements.map((el) => el.id),
+      missingExpectedIds: audit.missingExpectedIds,
+      duplicateCapturedIds: [],
+      geometryMismatchIds: [],
       totalCapturedAtoms: execution.atoms.length,
       faultDetails,
       unmatchedFindings: [],
@@ -608,11 +557,13 @@ export function evaluateCaseResult(
   for (const expected of scene.expectedFaults) {
     const { tolerancePx, reason: toleranceReason } = computeQuantizationTolerance(
       expected.rule,
-      execution.unit,
+      audit.expectedUnit,
       execution.scaleFactor,
     );
 
-    const missingRequired = expected.requiredCapturedIds.filter((id) => !capturedIds.has(id));
+    const missingRequired = expected.requiredCapturedIds.filter(
+      (id) => !audit.atomsByElementId.has(id),
+    );
     if (missingRequired.length > 0) {
       faultDetails.push({
         expected,
@@ -656,6 +607,9 @@ export function evaluateCaseResult(
         effectiveExpectedDelta,
         tolerancePx,
         execution.unit,
+        audit,
+        obsSubjectId,
+        obsAnchorId,
       );
 
       if (check.ok) {
@@ -779,6 +733,8 @@ export function evaluateCaseResult(
     caseKey,
     platform: execution.platform,
     unit: execution.unit,
+    expectedUnit: audit.expectedUnit,
+    unitMismatch: audit.unitMismatch,
     scenarioId: scene.scenarioId,
     category: scene.category,
     targetRule: scene.targetRule,
@@ -789,9 +745,11 @@ export function evaluateCaseResult(
     driverStatus: execution.status,
     driverReason: execution.reason,
     durationMs: execution.durationMs,
-    expectedCaptureCount: expectedCaptureElements.length,
-    capturedExpectedCount,
-    missingExpectedIds,
+    expectedCaptureCount: audit.expectedCaptureCount,
+    capturedExpectedCount: audit.capturedExpectedCount,
+    missingExpectedIds: audit.missingExpectedIds,
+    duplicateCapturedIds: audit.duplicateCapturedIds,
+    geometryMismatchIds: [...audit.geometryMismatchIds].sort(),
     totalCapturedAtoms: execution.atoms.length,
     faultDetails,
     unmatchedFindings,

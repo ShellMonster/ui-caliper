@@ -14,6 +14,7 @@ import { RULE_CATALOG } from '../rule-catalog.js';
 import { analyzeSpacingAndGeometry } from '../rules/spacing/analyze.js';
 import { buildFrameAtomSpatialIndex } from '../rules/spacing/context.js';
 import { analyzeTypographyRules } from '../rules/typography/run.js';
+import { readOwnDataPropOrThrow } from '../typography-roles.js';
 import type { RailGridAnalysis } from '../types/analysis.js';
 import type { VisualAtom } from '../types/atom.js';
 import type { LayoutFinding } from '../types/l0/finding.js';
@@ -382,10 +383,20 @@ export function runL0Stages(ctx: PreparedPipelineContext): L0StageResult {
   }
 
   const typoStart = performance.now();
+  const rawTypographySamples = readOwnDataPropOrThrow<readonly TypographySample[] | undefined>(
+    input,
+    'typographySamples',
+    'input.typographySamples',
+  );
+  const rawTypographyTruncated = readOwnDataPropOrThrow<boolean | undefined>(
+    input,
+    'typographyTruncated',
+    'input.typographyTruncated',
+  );
   const typoRes = analyzeTypographyRules({
     retainedAtoms,
-    typographySamples: input.typographySamples,
-    typographyTruncated: input.typographyTruncated,
+    ...(rawTypographySamples !== undefined ? { typographySamples: rawTypographySamples } : {}),
+    ...(rawTypographyTruncated !== undefined ? { typographyTruncated: rawTypographyTruncated } : {}),
     platform,
     unit: unit as TypographyUnit,
     lang,
