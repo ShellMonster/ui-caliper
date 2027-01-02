@@ -147,6 +147,26 @@ export interface ResolvedAtomBound {
 }
 
 /**
+ * Resolves the intrinsic visual bounds for control height and proportion measurement.
+ * Precedence: `visualRect` -> `rect` (preserves optical/native painted chrome bounds while
+ * never truncating a control's intrinsic height by viewport or scroll-container `visibleRect` clipping).
+ */
+export function resolveIntrinsicVisualRect(atom: VisualAtom): ResolvedAtomBound {
+  if (atom.visualRect) {
+    return {
+      rect: atom.visualRect,
+      source: atom.boundsEvidence?.visual,
+      isExplicit: true,
+    };
+  }
+  return {
+    rect: atom.rect,
+    source: atom.boundsEvidence?.layout,
+    isExplicit: false,
+  };
+}
+
+/**
  * Resolves the effective visual bounds for visual spacing/crowding checks.
  * Precedence: `visualRect` (clipped by `visibleRect` when both exist and intersect) -> `visibleRect` -> `rect`.
  */

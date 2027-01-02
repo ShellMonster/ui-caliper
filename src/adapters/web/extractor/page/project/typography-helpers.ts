@@ -5,7 +5,11 @@ import type {
   TypographySemanticRole,
 } from '../../../../../core/types/typography.js';
 import { getComposedClosest } from '../../../page-shared/composed.js';
-import { parseCssRgba } from '../../../page-shared/paint.js';
+import {
+  hasPerceptibleControlSurface,
+  parseCssRgba,
+  rgbColorDist,
+} from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import { isClipPathCollapsed } from '../../../page-shared/state.js';
 import {
@@ -302,24 +306,58 @@ export function hasOnlyVisuallyHiddenText(
   return sawHiddenText;
 }
 
-function isVisibleBorderSide(widthRaw: string, styleRaw: string, colorRaw: string): boolean {
-  if (!styleRaw || styleRaw === 'none' || styleRaw === 'hidden') return false;
-  const w = Number.parseFloat(widthRaw);
-  if (!Number.isFinite(w) || w <= 0) return false;
-  const c = parseCssRgba(colorRaw);
-  return Boolean(c && c[3] > 0.05);
+export function hasVisiblePaintSurface(
+  el: Element,
+  st: CSSStyleDeclaration,
+  getStyle?: (node: Element) => CSSStyleDeclaration,
+): boolean {
+  return hasPerceptibleControlSurface(el, st, getStyle);
 }
 
-export function hasVisiblePaintSurface(st: CSSStyleDeclaration): boolean {
-  const bg = parseCssRgba(st.backgroundColor);
-  if (bg && bg[3] > 0.05) return true;
-  if (st.backgroundImage && st.backgroundImage !== 'none') return true;
-  return (
-    isVisibleBorderSide(st.borderTopWidth, st.borderTopStyle, st.borderTopColor) ||
-    isVisibleBorderSide(st.borderRightWidth, st.borderRightStyle, st.borderRightColor) ||
-    isVisibleBorderSide(st.borderBottomWidth, st.borderBottomStyle, st.borderBottomColor) ||
-    isVisibleBorderSide(st.borderLeftWidth, st.borderLeftStyle, st.borderLeftColor)
-  );
+/**
+ * Mirror of `core/typography-roles.ts#isSecondaryTableCellStackEntry` for browser-linked
+ * in-cell vertical primary/secondary hierarchy demotion.
+ */
+export function isSecondaryTableCellStackSample(
+  primary: {
+    readonly rect: BoxRect;
+    readonly fontSize: number;
+    readonly fontWeight?: number;
+    readonly textColorRgb?: readonly [number, number, number];
+  },
+  candidate: {
+    readonly rect: BoxRect;
+    readonly fontSize: number;
+    readonly fontWeight?: number;
+    readonly textColorRgb?: readonly [number, number, number];
+    readonly tag?: string;
+  },
+): boolean {
+  const verticallyBelow =
+    candidate.rect.top >= primary.rect.bottom - 4 ||
+    candidate.rect.midY - primary.rect.midY >=
+      Math.min(primary.rect.height, candidate.rect.height) * 0.6;
+  if (!verticallyBelow) return false;
+  if (primary.fontSize - candidate.fontSize >= 1.0 - 1e-6) return true;
+  if (candidate.tag === 'SMALL' || candidate.tag === 'TIME') return true;
+  if (Math.abs(primary.fontSize - candidate.fontSize) < 1.0) {
+    if ((primary.fontWeight ?? 400) - (candidate.fontWeight ?? 400) >= 100) return true;
+    if (primary.textColorRgb && candidate.textColorRgb) {
+      const pRgb: [number, number, number] = [
+        primary.textColorRgb[0],
+        primary.textColorRgb[1],
+        primary.textColorRgb[2],
+      ];
+      const cRgb: [number, number, number] = [
+        candidate.textColorRgb[0],
+        candidate.textColorRgb[1],
+        candidate.textColorRgb[2],
+      ];
+      const chroma = Math.max(cRgb[0], cRgb[1], cRgb[2]) - Math.min(cRgb[0], cRgb[1], cRgb[2]);
+      if (rgbColorDist(pRgb, cRgb) >= 48 && chroma <= 32) return true;
+    }
+  }
+  return false;
 }
 
 const MAX_MIXED_CHECK_NODES = 64;

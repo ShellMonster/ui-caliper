@@ -28,6 +28,7 @@ import {
   hasOnlyVisuallyHiddenText,
   hasVisiblePaintSurface,
   isFootnoteElement,
+  isSecondaryTableCellStackSample,
   isSelectedElement,
   isTextFullyTransparent,
   isUpperAscii,
@@ -193,9 +194,37 @@ export function collectTypographySamples(
     return rect;
   };
 
+  const cellBuckets = new Map<
+    Element,
+    Array<{ readonly index: number; readonly tag: string; readonly demotable: boolean }>
+  >();
+  const registerCellSample = (
+    el: Element,
+    index: number,
+    tag: string,
+    role: TypographySample['role'],
+    isInteractiveFormControl: boolean,
+  ): void => {
+    const cellEl = getComposedClosest(el, 'td, [role="cell"], [role="gridcell"]');
+    if (!cellEl) return;
+    if (getComposedClosest(el, 'th, [role="columnheader"]')) return;
+    const demotable =
+      !isInteractiveFormControl && (role === 'field-value' || role === 'list-primary');
+    const bucket = cellBuckets.get(cellEl);
+    const entry = { index, tag, demotable };
+    if (bucket) bucket.push(entry);
+    else cellBuckets.set(cellEl, [entry]);
+  };
+
   const listRowMetaCache = new WeakMap<Element, { primaryFs: number; count: number }>();
-  const detectListRow = (el: Element): { inListRow: boolean; primaryFs?: number; slotIndex?: number } => {
-    const row = getComposedClosest(el, 'li, tr, [role="listitem"], [role="row"]');
+  const detectListRow = (
+    el: Element,
+    inTableCell: boolean,
+  ): { inListRow: boolean; primaryFs?: number; slotIndex?: number } => {
+    // Table cells are stratified independently of row count and handle in-cell vertical stacks
+    // via the cell-level post-pass rather than `detectListRow`.
+    if (inTableCell) return { inListRow: false };
+    const row = getComposedClosest(el, 'li, [role="listitem"], [role="row"]');
     if (!row || !row.parentElement) return { inListRow: false };
     const parent = row.parentElement;
     let info = listRowMetaCache.get(parent);
@@ -206,7 +235,7 @@ export function collectTypographySamples(
         siblingRows++;
         child = child.nextElementSibling;
       }
-      if (siblingRows < 3) {
+      if (siblingRows < 2) {
         info = { primaryFs: -1, count: siblingRows };
       } else {
         let maxFs = 0;
@@ -225,7 +254,7 @@ export function collectTypographySamples(
       }
       listRowMetaCache.set(parent, info);
     }
-    if (info.count < 3 || info.primaryFs <= 0) return { inListRow: false };
+    if (info.count < 2 || info.primaryFs <= 0) return { inListRow: false };
     let slotIndex = 0;
     let prev = el.previousElementSibling;
     while (prev && slotIndex < 8) {
@@ -310,8 +339,9 @@ export function collectTypographySamples(
     const labelText = truncate(rawText || atom.label || cand.el.tagName.toLowerCase(), MAX_TYPOGRAPHY_LABEL_LEN);
     const hasSurface =
       atom.hasDistinctSurface === true ||
-      ((textEl.tagName === 'BUTTON' || ariaRole === 'button' || atom.subKind === 'button') &&
-        hasVisiblePaintSurface(getStyle(cand.el)));
+      (atom.hasDistinctSurface !== false &&
+        (textEl.tagName === 'BUTTON' || ariaRole === 'button' || atom.subKind === 'button') &&
+        hasVisiblePaintSurface(cand.el, getStyle(cand.el), getStyle));
     const role = classifyElementRole({
       tag: textEl.tagName,
       ariaRole,
@@ -346,47 +376,57 @@ export function collectTypographySamples(
       (isUpperAscii(labelText) || atom.isPillCandidate === true);
 
     const containerWidth = resolveSampleContainerWidth(cand.el, rect);
-    pushSample({
-      sampleId: `TS-${typographySamples.length + 1}`,
-      atomId: atom.id,
-      source: 'css-computed',
-      unit: 'px',
-      fontSize: round2(fs),
-      ...(Number.isFinite(fontWeight) && fontWeight >= 100 && fontWeight <= 1000
-        ? { fontWeight }
-        : {}),
-      ...(lineHeight !== undefined ? { lineHeight } : {}),
-      ...(textColorRgb ? { textColorRgb } : {}),
-      ...(lineBoxes.lineCount !== undefined ? { lineCount: lineBoxes.lineCount } : {}),
-      ...(lineBoxes.firstLineBaseline !== undefined
-        ? { firstLineBaseline: lineBoxes.firstLineBaseline }
-        : {}),
-      ...(lineBoxes.lineRects && lineBoxes.lineRects.length > 0
-        ? { lineRects: lineBoxes.lineRects }
-        : {}),
-      rect,
-      ...(atom.visualRect ? { visualRect: atom.visualRect } : {}),
-      ...(visibleClip !== rect ? { visibleRect: visibleClip } : {}),
-      selector: truncate(atom.selector, MAX_TYPOGRAPHY_SELECTOR_LEN),
-      label: labelText,
-      regionId: headingLevel !== undefined ? resolveRegion(cand.el) : atom.regionId,
-      ...(atom.fixedOverlayGroupId ? { fixedOverlayGroupId: atom.fixedOverlayGroupId } : {}),
-      ...(groupContainerId ? { groupContainerId: truncate(groupContainerId, 256) } : {}),
-      ...(containerWidth !== undefined ? { containerWidth } : {}),
-      role,
-      script: classifyScript(labelText),
-      ...(hasSurface || atom.hasDistinctSurface !== undefined ? { hasDistinctSurface: hasSurface } : {}),
-      ...(isSelected ? { isSelected: true } : {}),
-      ...(atom.isPlaceholder ? { isPlaceholder: true } : {}),
-      ...(atom.isDisabled ? { isDisabled: true } : {}),
-      ...(isFootnoteElement(cand.el) ? { isFootnote: true } : {}),
-      ...(headingLevel !== undefined ? { headingLevel } : {}),
-      ...(isEyebrow ? { isEyebrowCandidate: true } : {}),
-      ...(mixed ? { ambiguousMixedStyle: true, skipReason: 'mixed-font-sizes' } : {}),
-      ...(atom.iconTextHint?.icon.height !== undefined
-        ? { leadingIconHeight: round2(atom.iconTextHint.icon.height) }
-        : {}),
-    });
+    const sampleIdx = typographySamples.length;
+    if (
+      pushSample({
+        sampleId: `TS-${typographySamples.length + 1}`,
+        atomId: atom.id,
+        source: 'css-computed',
+        unit: 'px',
+        fontSize: round2(fs),
+        ...(Number.isFinite(fontWeight) && fontWeight >= 100 && fontWeight <= 1000
+          ? { fontWeight }
+          : {}),
+        ...(lineHeight !== undefined ? { lineHeight } : {}),
+        ...(textColorRgb ? { textColorRgb } : {}),
+        ...(lineBoxes.lineCount !== undefined ? { lineCount: lineBoxes.lineCount } : {}),
+        ...(lineBoxes.firstLineBaseline !== undefined
+          ? { firstLineBaseline: lineBoxes.firstLineBaseline }
+          : {}),
+        ...(lineBoxes.lineRects && lineBoxes.lineRects.length > 0
+          ? { lineRects: lineBoxes.lineRects }
+          : {}),
+        rect,
+        ...(atom.visualRect ? { visualRect: atom.visualRect } : {}),
+        ...(visibleClip !== rect ? { visibleRect: visibleClip } : {}),
+        selector: truncate(atom.selector, MAX_TYPOGRAPHY_SELECTOR_LEN),
+        label: labelText,
+        regionId: headingLevel !== undefined ? resolveRegion(cand.el) : atom.regionId,
+        ...(atom.fixedOverlayGroupId ? { fixedOverlayGroupId: atom.fixedOverlayGroupId } : {}),
+        ...(groupContainerId ? { groupContainerId: truncate(groupContainerId, 256) } : {}),
+        ...(containerWidth !== undefined ? { containerWidth } : {}),
+        role,
+        script: classifyScript(labelText),
+        ...(hasSurface || atom.hasDistinctSurface !== undefined ? { hasDistinctSurface: hasSurface } : {}),
+        ...(isSelected ? { isSelected: true } : {}),
+        ...(atom.isPlaceholder ? { isPlaceholder: true } : {}),
+        ...(atom.isDisabled ? { isDisabled: true } : {}),
+        ...(isFootnoteElement(cand.el) ? { isFootnote: true } : {}),
+        ...(headingLevel !== undefined ? { headingLevel } : {}),
+        ...(isEyebrow ? { isEyebrowCandidate: true } : {}),
+        ...(mixed ? { ambiguousMixedStyle: true, skipReason: 'mixed-font-sizes' } : {}),
+        ...(atom.iconTextHint?.icon.height !== undefined
+          ? { leadingIconHeight: round2(atom.iconTextHint.icon.height) }
+          : {}),
+      })
+    ) {
+      const isFormField =
+        atom.subKind === 'field' ||
+        textEl.tagName === 'INPUT' ||
+        textEl.tagName === 'SELECT' ||
+        textEl.tagName === 'TEXTAREA';
+      registerCellSample(cand.el, sampleIdx, textEl.tagName, role, isFormField);
+    }
   }
 
   // Pass 2: non-atom visible single-style text nodes (<p>, <h4>..<h6>, <th>, <li>, captions, etc.)
@@ -451,13 +491,13 @@ export function collectTypographySamples(
       ariaRole === 'cell' ||
       ariaRole === 'gridcell' ||
       Boolean(getComposedClosest(el, 'td, [role="cell"], [role="gridcell"]'));
-    const listInfo = detectListRow(el);
+    const listInfo = detectListRow(el, inTableCell);
     const groupEl = resolveTypographyGroupContainer(el);
     const groupContainerId = getGroupId(groupEl);
     const labelText = truncate(rawText, MAX_TYPOGRAPHY_LABEL_LEN);
     const hasSurface =
       (tag === 'BUTTON' || ariaRole === 'button' || ariaRole === 'tab') &&
-      hasVisiblePaintSurface(st);
+      hasVisiblePaintSurface(el, st, getStyle);
     const role = classifyElementRole({
       tag,
       ariaRole,
@@ -490,41 +530,91 @@ export function collectTypographySamples(
       isUpperAscii(labelText);
 
     const containerWidth = resolveSampleContainerWidth(el, rect);
-    pushSample({
-      sampleId: `TS-${typographySamples.length + 1}`,
-      source: 'css-computed',
-      unit: 'px',
-      fontSize: round2(fs),
-      ...(Number.isFinite(fontWeight) && fontWeight >= 100 && fontWeight <= 1000
-        ? { fontWeight }
-        : {}),
-      ...(lineHeight !== undefined ? { lineHeight } : {}),
-      ...(textColorRgb ? { textColorRgb } : {}),
-      ...(lineBoxes.lineCount !== undefined ? { lineCount: lineBoxes.lineCount } : {}),
-      ...(lineBoxes.firstLineBaseline !== undefined
-        ? { firstLineBaseline: lineBoxes.firstLineBaseline }
-        : {}),
-      ...(lineBoxes.lineRects && lineBoxes.lineRects.length > 0
-        ? { lineRects: lineBoxes.lineRects }
-        : {}),
-      rect,
-      ...(visibleClip !== rect ? { visibleRect: visibleClip } : {}),
-      selector: truncate(buildFastSelector(el), MAX_TYPOGRAPHY_SELECTOR_LEN),
-      label: labelText,
-      regionId: resolveRegion(el),
-      ...(overlayEl ? { fixedOverlayGroupId: visibility.getFixedOverlayGroupId(overlayEl) } : {}),
-      ...(groupContainerId ? { groupContainerId } : {}),
-      ...(containerWidth !== undefined ? { containerWidth } : {}),
-      role,
-      ...(listInfo.slotIndex !== undefined ? { slotIndex: listInfo.slotIndex } : {}),
-      script: classifyScript(labelText),
-      ...(hasSurface ? { hasDistinctSurface: true } : {}),
-      ...(isSelected ? { isSelected: true } : {}),
-      ...(isFootnoteElement(el) ? { isFootnote: true } : {}),
-      ...(headingLevel !== undefined ? { headingLevel } : {}),
-      ...(isEyebrow ? { isEyebrowCandidate: true } : {}),
-      ...(mixed ? { ambiguousMixedStyle: true, skipReason: 'mixed-font-sizes' } : {}),
+    const sampleIdx = typographySamples.length;
+    if (
+      pushSample({
+        sampleId: `TS-${typographySamples.length + 1}`,
+        source: 'css-computed',
+        unit: 'px',
+        fontSize: round2(fs),
+        ...(Number.isFinite(fontWeight) && fontWeight >= 100 && fontWeight <= 1000
+          ? { fontWeight }
+          : {}),
+        ...(lineHeight !== undefined ? { lineHeight } : {}),
+        ...(textColorRgb ? { textColorRgb } : {}),
+        ...(lineBoxes.lineCount !== undefined ? { lineCount: lineBoxes.lineCount } : {}),
+        ...(lineBoxes.firstLineBaseline !== undefined
+          ? { firstLineBaseline: lineBoxes.firstLineBaseline }
+          : {}),
+        ...(lineBoxes.lineRects && lineBoxes.lineRects.length > 0
+          ? { lineRects: lineBoxes.lineRects }
+          : {}),
+        rect,
+        ...(visibleClip !== rect ? { visibleRect: visibleClip } : {}),
+        selector: truncate(buildFastSelector(el), MAX_TYPOGRAPHY_SELECTOR_LEN),
+        label: labelText,
+        regionId: resolveRegion(el),
+        ...(overlayEl ? { fixedOverlayGroupId: visibility.getFixedOverlayGroupId(overlayEl) } : {}),
+        ...(groupContainerId ? { groupContainerId } : {}),
+        ...(containerWidth !== undefined ? { containerWidth } : {}),
+        role,
+        ...(listInfo.slotIndex !== undefined ? { slotIndex: listInfo.slotIndex } : {}),
+        script: classifyScript(labelText),
+        ...(hasSurface ? { hasDistinctSurface: true } : {}),
+        ...(isSelected ? { isSelected: true } : {}),
+        ...(isFootnoteElement(el) ? { isFootnote: true } : {}),
+        ...(headingLevel !== undefined ? { headingLevel } : {}),
+        ...(isEyebrow ? { isEyebrowCandidate: true } : {}),
+        ...(mixed ? { ambiguousMixedStyle: true, skipReason: 'mixed-font-sizes' } : {}),
+      })
+    ) {
+      const isFormField = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+      registerCellSample(el, sampleIdx, tag, role, isFormField);
+    }
+  }
+
+  // O(S) post-pass: demote subordinate vertical stack lines inside data cells to `caption-meta`
+  for (const entries of cellBuckets.values()) {
+    if (entries.length < 2) continue;
+    entries.sort((a, b) => {
+      const sa = typographySamples[a.index];
+      const sb = typographySamples[b.index];
+      return sa.rect.top - sb.rect.top || sa.rect.left - sb.rect.left;
     });
+    const topSample = typographySamples[entries[0].index];
+    // Pick the primary anchor from the top visual row (largest fontSize, breaking ties by fontWeight).
+    let primarySample = topSample;
+    for (let k = 1; k < entries.length; k++) {
+      const cand = typographySamples[entries[k].index];
+      const isBelowTop =
+        cand.rect.top >= topSample.rect.bottom - 4 ||
+        cand.rect.midY - topSample.rect.midY >=
+          Math.min(topSample.rect.height, cand.rect.height) * 0.6;
+      if (isBelowTop) break;
+      if (
+        cand.fontSize > primarySample.fontSize ||
+        (cand.fontSize === primarySample.fontSize &&
+          (cand.fontWeight ?? 400) > (primarySample.fontWeight ?? 400))
+      ) {
+        primarySample = cand;
+      }
+    }
+    for (let k = 1; k < entries.length; k++) {
+      const entry = entries[k];
+      if (!entry.demotable) continue;
+      const cand = typographySamples[entry.index];
+      if (
+        isSecondaryTableCellStackSample(primarySample, {
+          rect: cand.rect,
+          fontSize: cand.fontSize,
+          fontWeight: cand.fontWeight,
+          textColorRgb: cand.textColorRgb,
+          tag: entry.tag,
+        })
+      ) {
+        typographySamples[entry.index] = { ...cand, role: 'caption-meta' };
+      }
+    }
   }
 
   return { typographySamples, typographyTruncated };

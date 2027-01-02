@@ -131,6 +131,45 @@ interface ColumnCandidate {
   readonly visualRect: VisualAtom['rect'];
 }
 
+function isNativeAxEdgeClippedShorter(
+  atom: VisualAtom,
+  itemIndex: number,
+  clusterLength: number,
+  viewportHeight: number,
+  atomById: ReadonlyMap<string, VisualAtom>,
+): boolean {
+  if (atom.boundsEvidence?.layout !== 'accessibility-tree' || atom.visualRect !== undefined) {
+    return false;
+  }
+  const r = atom.rect;
+  if (r.top <= 1 || (viewportHeight > 0 && r.bottom >= viewportHeight - 1)) {
+    return true;
+  }
+  const checkContainerEdge = (container: VisualAtom | undefined): boolean => {
+    if (!container || container.id === atom.id) return false;
+    if (container.rect.height <= r.height + 1) return false;
+    return r.top <= container.rect.top + 1 || r.bottom >= container.rect.bottom - 1;
+  };
+  if (atom.directParentId && checkContainerEdge(atomById.get(atom.directParentId))) {
+    return true;
+  }
+  for (let i = atom.ancestorAtomIds.length - 1; i >= 0; i--) {
+    if (checkContainerEdge(atomById.get(atom.ancestorAtomIds[i]))) {
+      return true;
+    }
+  }
+  if (atom.visibleRect !== undefined && atom.boundsEvidence?.visible === 'accessibility-tree') {
+    const vr = atom.visibleRect;
+    if (vr.top <= 1 || (viewportHeight > 0 && vr.bottom >= viewportHeight - 1)) {
+      return true;
+    }
+    if (itemIndex === 0 || itemIndex === clusterLength - 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Evaluates L0 `column-control-height-inconsistent` (`axis: 'size'`):
  * Strictly requires explicit container/form ownership (never falls back to `regionId` across
@@ -139,13 +178,24 @@ interface ColumnCandidate {
 export function evaluateColumnControlHeightInconsistent(params: {
   readonly retainedAtoms: readonly VisualAtom[];
   readonly containerWidth: number;
+  readonly viewportHeight?: number;
   readonly unit: TypographyUnit;
   readonly lang: ReportLang;
   readonly scopeId: string;
   readonly probeVerdictsOut?: ProbeVerdict[];
 }): LayoutFinding[] {
-  const { retainedAtoms, containerWidth, unit, lang, scopeId, probeVerdictsOut } = params;
+  const {
+    retainedAtoms,
+    containerWidth,
+    viewportHeight = 0,
+    unit,
+    lang,
+    scopeId,
+    probeVerdictsOut,
+  } = params;
   const findings: LayoutFinding[] = [];
+  const atomById = new Map<string, VisualAtom>();
+  for (const atom of retainedAtoms) atomById.set(atom.id, atom);
   const buckets = new Map<string, { containerKey: string; members: ColumnCandidate[] }>();
 
   for (const atom of retainedAtoms) {
@@ -235,13 +285,24 @@ export function evaluateColumnControlHeightInconsistent(params: {
       }
 
       const anchor = consensus[0];
-      for (const item of cluster) {
+      for (let ci = 0; ci < cluster.length; ci++) {
+        const item = cluster[ci];
         const delta = round2(item.visualHeight - medH);
         const absDelta = Math.abs(delta);
         if (absDelta <= SUBPIXEL_HEIGHT_EPS) {
           if (!processedIds.has(item.atom.id)) {
             processedIds.add(item.atom.id);
             pushAtomVerdict(probeVerdictsOut, item.atom, containerKey, scopeId, 'passed', 'column-height-consensus');
+          }
+          continue;
+        }
+        if (
+          delta < -SUBPIXEL_HEIGHT_EPS &&
+          isNativeAxEdgeClippedShorter(item.atom, ci, cluster.length, viewportHeight, atomById)
+        ) {
+          if (!processedIds.has(item.atom.id)) {
+            processedIds.add(item.atom.id);
+            pushAtomVerdict(probeVerdictsOut, item.atom, containerKey, scopeId, 'unverified', 'edge-clipped');
           }
           continue;
         }

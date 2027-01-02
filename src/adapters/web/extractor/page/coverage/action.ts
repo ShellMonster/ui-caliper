@@ -4,12 +4,10 @@ import { intersectsViewport } from '../../../page-shared/clip.js';
 import { isComposedDescendantOrSame } from '../../../page-shared/composed.js';
 import {
   hasFourVisibleBorders,
-  hasOpaqueBoxShadow,
-  hasPaintedBorderSide,
+  hasPerceptibleControlSurface,
   parseCssColorAlpha,
   parseCssRgba,
-  resolveEffectiveOpaqueBg,
-  rgbColorDist,
+  resolveUniformOpaqueTextStyle,
 } from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import type { ElementReadCache } from '../../../page-shared/rect-style.js';
@@ -259,22 +257,31 @@ function extractActionTextLines(
 ): {
   text: string;
   lines: BoxRect[];
+  textNodes: Text[];
+  textNodesTruncated: boolean;
   labelTruncated: boolean;
-  measuredFontSize?: number;
-  measuredFontWeight?: number;
+  minFontSize?: number;
+  maxFontSize?: number;
+  minFontWeight?: number;
+  maxFontWeight?: number;
 } {
   const lines: BoxRect[] = [];
   const parts: string[] = [];
+  const textNodes: Text[] = [];
   const walker = doc.createTreeWalker(el, 4 /* SHOW_TEXT */);
   let node = walker.nextNode();
   let steps = 0;
   let labelTruncated = false;
-  let measuredFontSize: number | undefined;
-  let measuredFontWeight: number | undefined;
+  let textNodesTruncated = false;
+  let minFontSize: number | undefined;
+  let maxFontSize: number | undefined;
+  let minFontWeight: number | undefined;
+  let maxFontWeight: number | undefined;
 
   while (node) {
     if (steps >= MAX_ACTION_TEXT_WALK_STEPS) {
       labelTruncated = true;
+      textNodesTruncated = true;
       break;
     }
     steps++;
@@ -289,6 +296,7 @@ function extractActionTextLines(
     }
     if (parts.length >= MAX_ACTION_TEXT_PARTS) {
       labelTruncated = true;
+      textNodesTruncated = true;
       break;
     }
     const nodeLines: BoxRect[] = [];
@@ -311,20 +319,35 @@ function extractActionTextLines(
     }
     if (nodeLines.length > 0) {
       parts.push(text);
+      if (textNodes.length < 32) textNodes.push(node as Text);
+      else textNodesTruncated = true;
       for (let i = 0; i < nodeLines.length; i++) lines.push(nodeLines[i]);
-      if (measuredFontSize === undefined && node.parentElement) {
+      if (node.parentElement) {
         const ps = cache.getStyle(node.parentElement);
         const pfs = Number.parseFloat(ps.fontSize);
         if (Number.isFinite(pfs) && pfs >= 8) {
-          measuredFontSize = pfs;
-          measuredFontWeight = parseNumericWeight(ps.fontWeight);
+          minFontSize = minFontSize === undefined ? pfs : Math.min(minFontSize, pfs);
+          maxFontSize = maxFontSize === undefined ? pfs : Math.max(maxFontSize, pfs);
+          const pfw = parseNumericWeight(ps.fontWeight);
+          minFontWeight = minFontWeight === undefined ? pfw : Math.min(minFontWeight, pfw);
+          maxFontWeight = maxFontWeight === undefined ? pfw : Math.max(maxFontWeight, pfw);
         }
       }
     }
     node = walker.nextNode();
   }
   const collapsed = parts.join(' ').replace(/\s+/g, ' ').trim();
-  return { text: collapsed, lines, labelTruncated, measuredFontSize, measuredFontWeight };
+  return {
+    text: collapsed,
+    lines,
+    textNodes,
+    textNodesTruncated,
+    labelTruncated,
+    minFontSize,
+    maxFontSize,
+    minFontWeight,
+    maxFontWeight,
+  };
 }
 
 function isHiddenBehindNonOverlaySurface(
@@ -384,27 +407,7 @@ function hasDistinctVisualWall(
   style: CSSStyleDeclaration,
   getStyle: ElementReadCache['getStyle'],
 ): boolean {
-  if (!hasVisualChromeInRealm(el, getStyle)) return false;
-  if (hasFourVisibleBorders(style, 0.15)) return true;
-  const hasAnyPaintedBorder =
-    hasPaintedBorderSide(style.borderTopWidth, style.borderTopStyle, style.borderTopColor, 0.05) ||
-    hasPaintedBorderSide(style.borderRightWidth, style.borderRightStyle, style.borderRightColor, 0.05) ||
-    hasPaintedBorderSide(style.borderBottomWidth, style.borderBottomStyle, style.borderBottomColor, 0.05) ||
-    hasPaintedBorderSide(style.borderLeftWidth, style.borderLeftStyle, style.borderLeftColor, 0.05);
-  if (hasAnyPaintedBorder) return true;
-  const bg = parseCssRgba(style.backgroundColor);
-  if (bg && bg[3] >= 0.02) {
-    const parent = getComposedParentInRealm(el);
-    const parentBg = resolveEffectiveOpaqueBg(parent, getStyle);
-    const a = bg[3];
-    const comp: [number, number, number] = [
-      Math.round(bg[0] * a + parentBg[0] * (1 - a)),
-      Math.round(bg[1] * a + parentBg[1] * (1 - a)),
-      Math.round(bg[2] * a + parentBg[2] * (1 - a)),
-    ];
-    if (rgbColorDist(comp, parentBg) >= 8) return true;
-  }
-  return hasOpaqueBoxShadow(style.boxShadow);
+  return hasPerceptibleControlSurface(el, style, getStyle);
 }
 
 /**
@@ -529,18 +532,37 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
     const {
       text,
       lines,
+      textNodes,
+      textNodesTruncated,
       labelTruncated: walkTruncated,
-      measuredFontSize,
-      measuredFontWeight,
+      minFontSize,
+      maxFontSize,
+      minFontWeight,
+      maxFontWeight,
     } = extractActionTextLines(node, doc, cache, visibleElBox, subtree.mediaBoxes);
     if (text.length === 0 || text.length > 40 || lines.length === 0) continue;
     if (!HAS_ALPHANUMERIC_RE.test(text)) continue;
     if (isAuxiliaryClearOrDismissIcon(node, text, rect, cache)) continue;
     if (isHiddenBehindNonOverlaySurface(node, lines[0], doc, vw, vh, cache)) continue;
 
-    const fontSize = measuredFontSize ?? Number.parseFloat(style.fontSize);
+    const elFontSize = Number.parseFloat(style.fontSize);
+    const elFontWeight = parseNumericWeight(style.fontWeight);
+    const mixedCrossesLargeWcag =
+      minFontSize !== undefined &&
+      maxFontSize !== undefined &&
+      ((minFontSize < 24 && maxFontSize >= 24) ||
+        (minFontWeight !== undefined &&
+          maxFontWeight !== undefined &&
+          minFontWeight < 700 &&
+          maxFontWeight >= 700 &&
+          maxFontSize >= 18.5));
+    const fontSize = mixedCrossesLargeWcag
+      ? minFontSize!
+      : (maxFontSize ?? elFontSize);
     if (!Number.isFinite(fontSize) || fontSize < 8) continue;
-    const fontWeight = measuredFontWeight ?? parseNumericWeight(style.fontWeight);
+    const fontWeight = mixedCrossesLargeWcag
+      ? (minFontWeight ?? elFontWeight)
+      : (maxFontWeight ?? elFontWeight);
 
     const wall = hasDistinctVisualWall(node, style, cache.getStyle);
     if (isBorderedFieldPlaceholderTrigger(node, style, rect, wall)) continue;
@@ -552,6 +574,17 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
     const normalizedLabel = clampWireString(text, budget, MAX_WIRE_LABEL_LEN);
     const labelTruncated = walkTruncated || labelCapped;
     if (budget.stringTruncated && !beforeStrTrunc) truncated = true;
+
+    const uniformStyle =
+      !labelTruncated && !textNodesTruncated && !mixedCrossesLargeWcag && textNodes.length > 0
+        ? resolveUniformOpaqueTextStyle(node, style, cache.getStyle, { textNodes })
+        : {};
+    const verifiedColorRgb =
+      uniformStyle.textColorRgb &&
+      !(uniformStyle.maxFontSizePx !== undefined && uniformStyle.maxFontSizePx > 14 && fontSize <= 14) &&
+      !(uniformStyle.maxFontWeight !== undefined && uniformStyle.maxFontWeight > 500 && fontWeight <= 500)
+        ? uniformStyle.textColorRgb
+        : undefined;
 
     budget.actionCount++;
     witnesses.push({
@@ -571,6 +604,8 @@ export function collectActionWitnesses(options: CollectActionOptions): CollectAc
       weight: fontWeight,
       wall,
       enabled: true,
+      ...(verifiedColorRgb ? { colorRgb: verifiedColorRgb } : {}),
+      ...(verifiedColorRgb && uniformStyle.cssBgRgb ? { cssBgRgb: uniformStyle.cssBgRgb } : {}),
     });
   }
 

@@ -184,8 +184,58 @@ export function probePillWallAndFill(
     const refinedArea = refinedW * refinedH;
     const rawArea = Math.max(1, rawW * rawH);
     if (atom.hasDistinctSurface === false) {
-      if (refinedArea < rawArea * 0.35) {
+      const minCapsuleH = !atom.isGraphicControl
+        ? Math.round(((atom.fontSizePx ?? 14) + 4) * s)
+        : Math.round(12 * s);
+      if (refinedArea < rawArea * 0.35 || refinedH < minCapsuleH) {
         hasDistinctSurface = false;
+      } else {
+        // Verify the candidate box actually has a uniform solid fill distinct from outerBg
+        // so zero-padding glyph bounding boxes never masquerade as a filled capsule wall.
+        const candInset = Math.max(1, Math.round(2 * s));
+        const candCorner = Math.max(
+          candInset + 1,
+          Math.round(Math.min(refinedH * 0.35, refinedW * 0.2, 12 * s)),
+        );
+        const candYTop = clamp(pillTopPx + candInset, pillTopPx, pillBottomPx - 1);
+        const candYBot = clamp(pillBottomPx - 1 - candInset, pillTopPx, pillBottomPx - 1);
+        const candX0 = clamp(pillLeftPx + candCorner, pillLeftPx, pillRightPx - 1);
+        const candX1 = clamp(pillRightPx - candCorner, candX0 + 1, pillRightPx);
+        const candStepX = Math.max(1, Math.floor((candX1 - candX0) / 16));
+        const candSamples: [number, number, number][] = [];
+        for (let x = candX0; x < candX1; x += candStepX) {
+          candSamples.push(rgbAt(img, x, candYTop));
+          candSamples.push(rgbAt(img, x, candYBot));
+        }
+        const candLeftX = clamp(
+          pillLeftPx + Math.max(candInset + 1, Math.round(refinedH * 0.2)),
+          pillLeftPx,
+          pillRightPx - 1,
+        );
+        const candRightX = clamp(
+          pillRightPx - 1 - Math.max(candInset + 1, Math.round(refinedH * 0.2)),
+          pillLeftPx,
+          pillRightPx - 1,
+        );
+        for (let y = candYTop; y <= candYBot; y += Math.max(1, Math.floor(refinedH / 6))) {
+          candSamples.push(rgbAt(img, candLeftX, y));
+          candSamples.push(rgbAt(img, candRightX, y));
+        }
+        const candBg = medianRgb(candSamples);
+        let candUniformSolid = false;
+        if (candSamples.length >= 8) {
+          let inliers = 0;
+          let maxDist = 0;
+          for (let ci = 0; ci < candSamples.length; ci++) {
+            const d = rgbDist(candSamples[ci], candBg);
+            if (d <= 12) inliers++;
+            if (d > maxDist) maxDist = d;
+          }
+          candUniformSolid = inliers / candSamples.length >= 0.95 && maxDist <= 18;
+        }
+        if (!candUniformSolid || rgbDist(candBg, outerBg) < bgDiffThreshold) {
+          hasDistinctSurface = false;
+        }
       }
     } else if (
       atom.hasDistinctSurface === true &&
@@ -250,45 +300,64 @@ export function probePillWallAndFill(
     borderInset + 1,
     Math.round(Math.min(pillH * 0.35, pillW * 0.2, 12 * s)),
   );
+  const isKnownSurfacelessText =
+    atom.hasDistinctSurface === false && !hasDistinctSurface && !isField;
   const bgSamples: [number, number, number][] = [];
   const sampleYTop = clamp(pillTopPx + borderInset, pillTopPx, pillBottomPx - 1);
   const sampleYBot = clamp(pillBottomPx - 1 - borderInset, pillTopPx, pillBottomPx - 1);
-  const bgX0 = clamp(pillLeftPx + cornerInset, pillLeftPx, pillRightPx - 1);
-  const bgX1 = clamp(pillRightPx - cornerInset, bgX0 + 1, pillRightPx);
-  const bgStepX = Math.max(1, Math.floor((bgX1 - bgX0) / 16));
-  for (let x = bgX0; x < bgX1; x += bgStepX) {
-    if (!hasBadgeMasks || !isInBadgeMask(badgeMasks, x, sampleYTop)) {
-      bgSamples.push(rgbAt(img, x, sampleYTop));
+  if (isKnownSurfacelessText) {
+    // Surfaceless borderless text controls may have zero horizontal padding (glyphs touching
+    // left/right edges). Sample strictly inside the top/bottom horizontal bands without slicing
+    // vertical columns through the text or leaking pixels from outside the control box.
+    const topBandY = clamp(pillTopPx + Math.min(borderInset, Math.max(1, Math.floor(pillH * 0.12))), pillTopPx, pillBottomPx - 1);
+    const botBandY = clamp(pillBottomPx - 1 - Math.min(borderInset, Math.max(1, Math.floor(pillH * 0.12))), pillTopPx, pillBottomPx - 1);
+    const edgeStepX = Math.max(1, Math.floor(pillW / 16));
+    for (let x = pillLeftPx; x < pillRightPx; x += edgeStepX) {
+      if (!hasBadgeMasks || !isInBadgeMask(badgeMasks, x, topBandY)) {
+        bgSamples.push(rgbAt(img, x, topBandY));
+      }
+      if (!hasBadgeMasks || !isInBadgeMask(badgeMasks, x, botBandY)) {
+        bgSamples.push(rgbAt(img, x, botBandY));
+      }
     }
-    if (!hasBadgeMasks || !isInBadgeMask(badgeMasks, x, sampleYBot)) {
-      bgSamples.push(rgbAt(img, x, sampleYBot));
+  } else {
+    const bgX0 = clamp(pillLeftPx + cornerInset, pillLeftPx, pillRightPx - 1);
+    const bgX1 = clamp(pillRightPx - cornerInset, bgX0 + 1, pillRightPx);
+    const bgStepX = Math.max(1, Math.floor((bgX1 - bgX0) / 16));
+    for (let x = bgX0; x < bgX1; x += bgStepX) {
+      if (!hasBadgeMasks || !isInBadgeMask(badgeMasks, x, sampleYTop)) {
+        bgSamples.push(rgbAt(img, x, sampleYTop));
+      }
+      if (!hasBadgeMasks || !isInBadgeMask(badgeMasks, x, sampleYBot)) {
+        bgSamples.push(rgbAt(img, x, sampleYBot));
+      }
     }
-  }
-  const innerLeftX = clamp(
-    pillLeftPx + Math.max(borderInset + 1, Math.round(pillH * 0.2)),
-    pillLeftPx,
-    pillRightPx - 1,
-  );
-  const innerRightX = clamp(
-    pillRightPx - 1 - Math.max(borderInset + 1, Math.round(pillH * 0.2)),
-    pillLeftPx,
-    pillRightPx - 1,
-  );
-  for (let y = sampleYTop; y <= sampleYBot; y += Math.max(1, Math.floor(pillH / 6))) {
-    if (!hasBadgeMasks || !isInBadgeMask(badgeMasks, innerLeftX, y)) {
-      bgSamples.push(rgbAt(img, innerLeftX, y));
-    }
-    if (!hasBadgeMasks || !isInBadgeMask(badgeMasks, innerRightX, y)) {
-      bgSamples.push(rgbAt(img, innerRightX, y));
-    }
-    if (isField) {
-      const rightMidX = clamp(
-        pillRightPx - 1 - Math.max(borderInset + 2, Math.round(pillW * 0.12)),
-        pillLeftPx,
-        pillRightPx - 1,
-      );
-      if (!hasBadgeMasks || !isInBadgeMask(badgeMasks, rightMidX, y)) {
-        bgSamples.push(rgbAt(img, rightMidX, y));
+    const innerLeftX = clamp(
+      pillLeftPx + Math.max(borderInset + 1, Math.round(pillH * 0.2)),
+      pillLeftPx,
+      pillRightPx - 1,
+    );
+    const innerRightX = clamp(
+      pillRightPx - 1 - Math.max(borderInset + 1, Math.round(pillH * 0.2)),
+      pillLeftPx,
+      pillRightPx - 1,
+    );
+    for (let y = sampleYTop; y <= sampleYBot; y += Math.max(1, Math.floor(pillH / 6))) {
+      if (!hasBadgeMasks || !isInBadgeMask(badgeMasks, innerLeftX, y)) {
+        bgSamples.push(rgbAt(img, innerLeftX, y));
+      }
+      if (!hasBadgeMasks || !isInBadgeMask(badgeMasks, innerRightX, y)) {
+        bgSamples.push(rgbAt(img, innerRightX, y));
+      }
+      if (isField) {
+        const rightMidX = clamp(
+          pillRightPx - 1 - Math.max(borderInset + 2, Math.round(pillW * 0.12)),
+          pillLeftPx,
+          pillRightPx - 1,
+        );
+        if (!hasBadgeMasks || !isInBadgeMask(badgeMasks, rightMidX, y)) {
+          bgSamples.push(rgbAt(img, rightMidX, y));
+        }
       }
     }
   }
@@ -314,7 +383,7 @@ export function probePillWallAndFill(
     }
   }
 
-  // Measure actual outer wall border thickness (up to 3 logical units)
+  // Measure actual outer wall border thickness (up to 3 logical units; 0 for known surfaceless text buttons)
   const midCenterX = Math.floor((pillLeftPx + pillRightPx) / 2);
   const midCenterY = Math.floor((pillTopPx + pillBottomPx) / 2);
   const maxBorderScan = Math.max(2, Math.round(3 * s));
@@ -337,12 +406,12 @@ export function probePillWallAndFill(
     }
     return thick;
   };
-  const borderTopPx = measureWallBorder(pillTopPx, 1, false, midCenterX);
-  const borderBotPx = measureWallBorder(pillBottomPx - 1, -1, false, midCenterX);
-  const borderLeftPx = measureWallBorder(pillLeftPx, 1, true, midCenterY);
-  const borderRightPx = measureWallBorder(pillRightPx - 1, -1, true, midCenterY);
+  const borderTopPx = isKnownSurfacelessText ? 0 : measureWallBorder(pillTopPx, 1, false, midCenterX);
+  const borderBotPx = isKnownSurfacelessText ? 0 : measureWallBorder(pillBottomPx - 1, -1, false, midCenterX);
+  const borderLeftPx = isKnownSurfacelessText ? 0 : measureWallBorder(pillLeftPx, 1, true, midCenterY);
+  const borderRightPx = isKnownSurfacelessText ? 0 : measureWallBorder(pillRightPx - 1, -1, true, midCenterY);
 
-  const minWallInset = Math.max(1, Math.round(0.5 * s));
+  const minWallInset = isKnownSurfacelessText ? 0 : Math.max(1, Math.round(0.5 * s));
   const aaPad = Math.max(1, Math.round(0.5 * s));
   const vInsetTop = borderTopPx > 0 ? borderTopPx + aaPad : minWallInset;
   const vInsetBot = borderBotPx > 0 ? borderBotPx + aaPad : minWallInset;

@@ -1,12 +1,11 @@
 import {
-  isTransparentBg,
+  hasPerceptibleControlSurface,
   parseCssRgba,
   resolveEffectiveOpaqueBg,
   rgbColorDist,
 } from '../../../page-shared/paint.js';
 import { round2, toBoxRect } from '../../../page-shared/realm.js';
 import type { CandidateElement, ExtractorContext } from '../context.js';
-import { hasVisibleBgImage, matchesSolidBackdrop } from '../read/icon.js';
 import type { TextReader } from '../read/text.js';
 
 export function looksLikeVisualPill(
@@ -40,16 +39,14 @@ export function looksLikeVisualPill(
   }
   const radius = Number.parseFloat(style.borderTopLeftRadius) || 0;
   if (radius < Math.min(4, effH * 0.2)) return false;
-  const hasBorder =
-    (Number.parseFloat(style.borderTopWidth) || 0) >= 1 &&
-    (Number.parseFloat(style.borderBottomWidth) || 0) >= 1 &&
-    style.borderTopStyle !== 'none' &&
-    !isTransparentBg(style.borderTopColor);
-  const hasBg =
-    !isTransparentBg(style.backgroundColor) &&
-    !matchesSolidBackdrop(ctx, el, rect, style.backgroundColor);
-  const hasShadow = style.boxShadow !== 'none' && style.boxShadow.length > 4;
-  if (!hasBorder && !hasBg && !hasShadow) return false;
+  if (
+    !hasPerceptibleControlSurface(el, style, ctx.getStyle, {
+      ignoreBackgroundImage: true,
+      requireTopAndBottomBorders: true,
+    })
+  ) {
+    return false;
+  }
   const rawText = (el.textContent ?? '').replace(/\s+/g, ' ').trim();
   if (!rawText || rawText.length > 24) return false;
   if (Math.abs(effW - effH) <= 2 && radius >= effH * 0.35 && rawText.length <= 2) {
@@ -94,7 +91,7 @@ export function isWrappedActionLink(
   const backdrop = resolveEffectiveOpaqueBg(el.parentElement, ctx.getStyle);
   const visiblePaint = (color: string): boolean => {
     const rgba = parseCssRgba(color);
-    return !!rgba && rgba[3] * rgbColorDist([rgba[0], rgba[1], rgba[2]], backdrop) >= 6;
+    return !!rgba && rgba[3] >= 0.05 && rgba[3] * rgbColorDist([rgba[0], rgba[1], rgba[2]], backdrop) >= 8;
   };
   const outlined =
     [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth].every(
@@ -125,7 +122,7 @@ export function tryClassifyWrappedOrPill(
       subKind: 'pill',
       controlTag: 'link',
       isWrappedActionLink: true,
-      hasDistinctSurface: true,
+      hasDistinctSurface: hasPerceptibleControlSurface(el, style, ctx.getStyle),
       rect: toBoxRect(rect),
     });
     return true;
@@ -150,22 +147,14 @@ export function tryClassifyWrappedOrPill(
     }
     seenAtomElements.add(el);
     const pillRadius = round2(Number.parseFloat(style.borderTopLeftRadius) || 0);
-    const pillHasBorder =
-      (Number.parseFloat(style.borderTopWidth) || 0) >= 1 &&
-      (Number.parseFloat(style.borderBottomWidth) || 0) >= 1 &&
-      style.borderTopStyle !== 'none' &&
-      !isTransparentBg(style.borderTopColor);
-    const pillHasBg =
-      (!isTransparentBg(style.backgroundColor) &&
-        !matchesSolidBackdrop(ctx, el, rect, style.backgroundColor)) ||
-      hasVisibleBgImage(style.backgroundImage);
-    const pillHasShadow = style.boxShadow !== 'none' && style.boxShadow.length > 4;
     candidateElements.push({
       el,
       kind: 'control',
       subKind: 'pill',
       isPillCandidate: true,
-      hasDistinctSurface: pillHasBorder || pillHasBg || pillHasShadow,
+      hasDistinctSurface: hasPerceptibleControlSurface(el, style, ctx.getStyle, {
+        requireTopAndBottomBorders: true,
+      }),
       borderRadiusPx: pillRadius || undefined,
       controlTag: 'pill',
       rect: toBoxRect(rect),

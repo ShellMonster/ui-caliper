@@ -192,16 +192,24 @@ const coverWitnessCheck = record({
   opaque: oneOf('solid', 'decoded-alpha'),
 });
 
-const actionWitnessCheck = record({
-  kind: oneOf('action'),
-  frameId: nonEmptyString,
-  subject: paintRefCheck,
-  lines: array(box, MAX_ACTION_LINES),
-  size: nonNegativeFinite,
-  weight: boundedCount(1000),
-  wall: boolean,
-  enabled: boolean,
-});
+const rgbByteTupleCheck = array(boundedInt(0, 255), 3, true);
+
+const actionWitnessCheck = record(
+  {
+    kind: oneOf('action'),
+    frameId: nonEmptyString,
+    subject: paintRefCheck,
+    lines: array(box, MAX_ACTION_LINES),
+    size: nonNegativeFinite,
+    weight: boundedCount(1000),
+    wall: boolean,
+    enabled: boolean,
+  },
+  {
+    colorRgb: rgbByteTupleCheck,
+    cssBgRgb: rgbByteTupleCheck,
+  },
+);
 
 const plotWitnessCheck = record({
   kind: oneOf('plot'),

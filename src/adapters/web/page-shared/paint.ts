@@ -144,6 +144,265 @@ export function resolveEffectiveOpaqueBg(
   return [255, 255, 255];
 }
 
+function hasPerceptibleBgImage(bgImg: string | null | undefined): boolean {
+  if (!bgImg || bgImg === 'none') return false;
+  if (/^(\s*none\s*)(,\s*none\s*)*$/i.test(bgImg)) return false;
+  if (bgImg.includes('url(')) return true;
+  if (bgImg.includes('gradient(')) {
+    const colorMatches = bgImg.match(/rgba?\([^)]+\)/gi);
+    if (!colorMatches || colorMatches.length === 0) return true;
+    return colorMatches.some((c) => {
+      const rgba = parseCssRgba(c);
+      return rgba !== null && rgba[3] >= 0.05;
+    });
+  }
+  return true;
+}
+
+export function hasPerceptibleControlSurface(
+  el: Element,
+  style: CSSStyleDeclaration,
+  getStyle: (node: Element) => CSSStyleDeclaration = (node) => window.getComputedStyle(node),
+  options?: {
+    readonly ignoreBackgroundImage?: boolean;
+    readonly requireTopAndBottomBorders?: boolean;
+  },
+): boolean {
+  const hasTop = hasPaintedBorderSide(
+    style.borderTopWidth,
+    style.borderTopStyle,
+    style.borderTopColor,
+    0.05,
+  );
+  const hasBottom = hasPaintedBorderSide(
+    style.borderBottomWidth,
+    style.borderBottomStyle,
+    style.borderBottomColor,
+    0.05,
+  );
+  if (options?.requireTopAndBottomBorders) {
+    if (hasTop && hasBottom) return true;
+  } else if (
+    hasTop ||
+    hasBottom ||
+    hasPaintedBorderSide(style.borderRightWidth, style.borderRightStyle, style.borderRightColor, 0.05) ||
+    hasPaintedBorderSide(style.borderLeftWidth, style.borderLeftStyle, style.borderLeftColor, 0.05)
+  ) {
+    return true;
+  }
+  if (hasOpaqueBoxShadow(style.boxShadow)) return true;
+  if (!options?.ignoreBackgroundImage && hasPerceptibleBgImage(style.backgroundImage)) return true;
+  const bg = parseCssRgba(style.backgroundColor);
+  if (bg && bg[3] >= 0.05) {
+    const parent = getComposedParent(el);
+    const parentBg = resolveEffectiveOpaqueBg(parent, getStyle);
+    const a = bg[3];
+    const comp: [number, number, number] = [
+      Math.round(bg[0] * a + parentBg[0] * (1 - a)),
+      Math.round(bg[1] * a + parentBg[1] * (1 - a)),
+      Math.round(bg[2] * a + parentBg[2] * (1 - a)),
+    ];
+    if (rgbColorDist(comp, parentBg) >= 8) return true;
+  }
+  return false;
+}
+
+export interface UniformOpaqueTextStyleResult {
+  readonly textColorRgb?: readonly [number, number, number];
+  readonly cssBgRgb?: readonly [number, number, number];
+  readonly textFontSizePx?: number;
+  readonly textFontWeight?: number;
+  readonly minFontSizePx?: number;
+  readonly maxFontSizePx?: number;
+  readonly minFontWeight?: number;
+  readonly maxFontWeight?: number;
+}
+
+const MAX_TEXT_STYLE_WALK_STEPS = 64;
+const MAX_TEXT_STYLE_ANCESTOR_HOPS = 64;
+
+/**
+ * Shared 64-hop opaque text-style SSOT used by both `project/atom.ts` and `coverage/action.ts`.
+ * Fails closed (`{}`) whenever any visible text host or ancestor up through `<html>` has
+ * semi-transparent color, inconsistent multi-span colors, `background-clip: text`, `opacity < 0.99`,
+ * `filter !== 'none'`, `mix-blend-mode !== 'normal'`, or a `background-image` before/on the first
+ * opaque solid background.
+ */
+export function resolveUniformOpaqueTextStyle(
+  el: Element,
+  st: CSSStyleDeclaration,
+  getStyle: (node: Element, pseudo?: '::before' | '::after') => CSSStyleDeclaration,
+  options?: {
+    readonly textNodes?: readonly Text[];
+    readonly skipTreeWalk?: boolean;
+  },
+): UniformOpaqueTextStyleResult {
+  const hosts: Element[] = [];
+  const hostCharCounts = new Map<Element, number>();
+  const textNodes = options?.textNodes;
+  if (textNodes && textNodes.length > 0) {
+    if (textNodes.length > 32) return {};
+    for (let i = 0; i < textNodes.length; i++) {
+      const parent = textNodes[i].parentElement;
+      if (!parent) continue;
+      if (!hosts.includes(parent)) hosts.push(parent);
+      const len = (textNodes[i].nodeValue ?? '').trim().length;
+      hostCharCounts.set(parent, (hostCharCounts.get(parent) ?? 0) + len);
+    }
+  } else if (!options?.skipTreeWalk && el.tagName !== 'INPUT' && el.tagName !== 'SELECT') {
+    const doc = el.ownerDocument;
+    if (doc && typeof doc.createTreeWalker === 'function') {
+      const tw = doc.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */);
+      let seen = 0;
+      let steps = 0;
+      let walkExceeded = false;
+      while (steps < MAX_TEXT_STYLE_WALK_STEPS) {
+        steps++;
+        const node = tw.nextNode();
+        if (!node) break;
+        if (steps === MAX_TEXT_STYLE_WALK_STEPS) {
+          walkExceeded = true;
+          break;
+        }
+        const trimmed = (node.nodeValue ?? '').trim();
+        if (trimmed.length > 0) {
+          seen++;
+          if (seen > 32) return {};
+          const p = node.parentElement;
+          if (p) {
+            const ps = p === el ? st : getStyle(p);
+            if (ps.display !== 'none' && ps.visibility !== 'hidden') {
+              if (!hosts.includes(p)) hosts.push(p);
+              hostCharCounts.set(p, (hostCharCounts.get(p) ?? 0) + trimmed.length);
+            }
+          }
+        }
+      }
+      if (walkExceeded) return {};
+    }
+    if (hosts.length === 0) hosts.push(el);
+  }
+  if (hosts.length === 0) return {};
+  if (st.backgroundImage && st.backgroundImage !== 'none') return {};
+
+  let agreedRgb: readonly [number, number, number] | undefined;
+  let agreedCssBgRgb: readonly [number, number, number] | undefined;
+  let sawAnyCssBg = false;
+  let cssBgAmbiguous = false;
+  let dominantChars = -1;
+  let dominantFontSize: number | undefined;
+  let dominantFontWeight: number | undefined;
+  let minSeenFontSize = Number.POSITIVE_INFINITY;
+  let maxSeenFontSize = 0;
+  let minSeenFontWeight = Number.POSITIVE_INFINITY;
+  let maxSeenFontWeight = 0;
+  const checkedVisualAncestors = new Set<Element>();
+
+  for (let i = 0; i < hosts.length; i++) {
+    const host = hosts[i];
+    const hs = host === el ? st : getStyle(host);
+    if (hs.backgroundClip.includes('text')) return {};
+    if (hs.backgroundImage && hs.backgroundImage !== 'none') return {};
+    const fillStr = (hs as CSSStyleDeclaration & { webkitTextFillColor?: string }).webkitTextFillColor;
+    const rgba = parseCssRgba(fillStr && fillStr !== hs.color ? fillStr : hs.color);
+    if (!rgba || rgba[3] < 0.99) return {};
+    const rgb: readonly [number, number, number] = [
+      Math.round(rgba[0]),
+      Math.round(rgba[1]),
+      Math.round(rgba[2]),
+    ];
+    if (!agreedRgb) {
+      agreedRgb = rgb;
+    } else if (agreedRgb[0] !== rgb[0] || agreedRgb[1] !== rgb[1] || agreedRgb[2] !== rgb[2]) {
+      return {};
+    }
+    const fs = Number.parseFloat(hs.fontSize);
+    const rawFw = Number.parseInt(hs.fontWeight, 10);
+    const fw = Number.isFinite(rawFw) ? rawFw : hs.fontWeight === 'bold' ? 700 : Number.NaN;
+    if (Number.isFinite(fw) && fw >= 100 && fw <= 1000) {
+      if (fw < minSeenFontWeight) minSeenFontWeight = fw;
+      if (fw > maxSeenFontWeight) maxSeenFontWeight = fw;
+    }
+    if (Number.isFinite(fs) && fs > 0) {
+      if (fs < minSeenFontSize) minSeenFontSize = fs;
+      if (fs > maxSeenFontSize) maxSeenFontSize = fs;
+      const weightChars = hostCharCounts.get(host) ?? 0;
+      if (weightChars > dominantChars || dominantFontSize === undefined) {
+        dominantChars = weightChars;
+        dominantFontSize = fs;
+        dominantFontWeight = Number.isFinite(fw) ? fw : undefined;
+      }
+    } else if (dominantFontWeight === undefined && Number.isFinite(fw)) {
+      dominantFontWeight = fw;
+    }
+
+    let cur: Element | null = host;
+    let hops = 0;
+    let hitOpaqueBg = false;
+    let sawTranslucentBg = false;
+    let hostCssBg: readonly [number, number, number] | undefined;
+    while (cur) {
+      if (hops >= MAX_TEXT_STYLE_ANCESTOR_HOPS) return {};
+      const cs = cur === el ? st : getStyle(cur);
+      if (!hitOpaqueBg) {
+        if (cs.backgroundImage && cs.backgroundImage !== 'none') return {};
+        if (cs.backdropFilter && cs.backdropFilter !== 'none') sawTranslucentBg = true;
+        const bgRgba = parseCssRgba(cs.backgroundColor);
+        if (bgRgba && bgRgba[3] >= 0.99) {
+          hitOpaqueBg = true;
+          if (!sawTranslucentBg) {
+            hostCssBg = [Math.round(bgRgba[0]), Math.round(bgRgba[1]), Math.round(bgRgba[2])];
+          }
+        } else if (bgRgba && bgRgba[3] > 0.01) {
+          sawTranslucentBg = true;
+        }
+      }
+      if (!checkedVisualAncestors.has(cur)) {
+        const op = Number.parseFloat(cs.opacity);
+        if (Number.isFinite(op) && op < 0.99) return {};
+        if (cs.mixBlendMode && cs.mixBlendMode !== 'normal') return {};
+        if (cs.filter && cs.filter !== 'none') return {};
+        checkedVisualAncestors.add(cur);
+      } else if (hitOpaqueBg) {
+        break;
+      }
+      cur = getComposedParent(cur);
+      hops++;
+    }
+    if (hostCssBg) {
+      if (!sawAnyCssBg) {
+        sawAnyCssBg = true;
+        agreedCssBgRgb = hostCssBg;
+      } else if (
+        agreedCssBgRgb &&
+        (agreedCssBgRgb[0] !== hostCssBg[0] ||
+          agreedCssBgRgb[1] !== hostCssBg[1] ||
+          agreedCssBgRgb[2] !== hostCssBg[2])
+      ) {
+        return {};
+      }
+    } else if (sawTranslucentBg) {
+      cssBgAmbiguous = true;
+    }
+  }
+  if (!agreedRgb) return {};
+
+  return {
+    textColorRgb: agreedRgb,
+    ...(agreedCssBgRgb && !cssBgAmbiguous ? { cssBgRgb: agreedCssBgRgb } : {}),
+    ...(dominantFontSize !== undefined && (maxSeenFontSize - minSeenFontSize <= 0.5 || dominantChars > 0)
+      ? { textFontSizePx: dominantFontSize }
+      : Number.isFinite(minSeenFontSize)
+        ? { textFontSizePx: minSeenFontSize }
+        : {}),
+    ...(dominantFontWeight !== undefined ? { textFontWeight: dominantFontWeight } : {}),
+    ...(Number.isFinite(minSeenFontSize) ? { minFontSizePx: minSeenFontSize } : {}),
+    ...(maxSeenFontSize > 0 ? { maxFontSizePx: maxSeenFontSize } : {}),
+    ...(Number.isFinite(minSeenFontWeight) ? { minFontWeight: minSeenFontWeight } : {}),
+    ...(maxSeenFontWeight > 0 ? { maxFontWeight: maxSeenFontWeight } : {}),
+  };
+}
+
 export function hasRotation(tf: string): boolean {
   if (!tf || tf === 'none' || !tf.startsWith('matrix(')) return false;
   const nums = tf
