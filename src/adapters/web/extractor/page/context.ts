@@ -431,13 +431,28 @@ export function createExtractorContext(options: BrowserExtractOptions = {}): Ext
     siblingPosition.set(el, position);
   };
 
+  const emittedSelectors = new Map<string, HTMLElement>();
+  const selectorCache = new WeakMap<HTMLElement, string>();
+  const BASE_SELECTOR_DEPTH = 8;
+  const MAX_DISAMBIGUATE_DEPTH = 24;
+  const MAX_SELECTOR_LEN = 480;
+
   const buildSelector = (el: HTMLElement): string => {
+    const cached = selectorCache.get(el);
+    if (cached !== undefined) return cached;
+
+    const record = (sel: string): string => {
+      selectorCache.set(el, sel);
+      if (!emittedSelectors.has(sel)) emittedSelectors.set(sel, el);
+      return sel;
+    };
+
     const testId = el.getAttribute('data-testid');
     if (testId) {
       const escTestId = testId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
-      return `[data-testid="${escTestId}"]`;
+      return record(`[data-testid="${escTestId}"]`);
     }
-    if (el.id) return `#${escapeCssId(el.id, el.ownerDocument?.defaultView)}`;
+    if (el.id) return record(`#${escapeCssId(el.id, el.ownerDocument?.defaultView)}`);
     const aria = el.getAttribute('aria-label');
     if (aria && aria.length <= 40) {
       const escAria = aria.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -449,7 +464,7 @@ export function createExtractorContext(options: BrowserExtractOptions = {}): Ext
           : document;
       try {
         if (queryRoot.querySelector(ariaSel) === el) {
-          return ariaSel;
+          return record(ariaSel);
         }
       } catch {
         // Fall back to structural selector when attribute contains unusual selector syntax
@@ -458,7 +473,25 @@ export function createExtractorContext(options: BrowserExtractOptions = {}): Ext
     const parts: string[] = [];
     let cur: HTMLElement | null = el;
     let depth = 0;
-    while (cur && cur !== document.body && depth < 4) {
+
+    const stepUp = (allowAnchorShortcut: boolean): boolean => {
+      if (!cur || cur === document.body || cur === document.documentElement) return false;
+      if (allowAnchorShortcut && depth >= BASE_SELECTOR_DEPTH) {
+        const ancTestId = cur.getAttribute('data-testid');
+        if (ancTestId && ancTestId.length <= 64) {
+          const esc = ancTestId.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+          parts.unshift(`[data-testid="${esc}"]`);
+          cur = null;
+          depth++;
+          return true;
+        }
+        if (cur.id && cur.id.length <= 64) {
+          parts.unshift(`#${escapeCssId(cur.id, cur.ownerDocument?.defaultView)}`);
+          cur = null;
+          depth++;
+          return true;
+        }
+      }
       const tag = cur.localName;
       const parent: HTMLElement | null = cur.parentElement;
       const indexed = siblingPosition.get(cur);
@@ -474,16 +507,43 @@ export function createExtractorContext(options: BrowserExtractOptions = {}): Ext
           parts.unshift(`>>> ${sharedSelectorPosition(cur, root, '', tag)}`);
           cur = root.host;
           depth++;
-          continue;
+          return true;
         }
         parts.unshift(part);
-        break;
+        cur = null;
+        depth++;
+        return false;
       }
       parts.unshift(part);
       cur = parent;
       depth++;
+      return true;
+    };
+
+    while (cur && cur !== document.body && depth < BASE_SELECTOR_DEPTH) {
+      if (!stepUp(false)) break;
     }
-    return parts.join(' > ');
+
+    let sel = parts.join(' > ');
+    while (
+      cur &&
+      cur !== document.body &&
+      depth < MAX_DISAMBIGUATE_DEPTH &&
+      sel.length < MAX_SELECTOR_LEN
+    ) {
+      const owner = emittedSelectors.get(sel);
+      if (!owner || owner === el) break;
+      const prevPartsLen = parts.length;
+      if (!stepUp(true) && parts.length === prevPartsLen) break;
+      const nextSel = parts.join(' > ');
+      if (nextSel.length > MAX_SELECTOR_LEN) {
+        parts.shift();
+        break;
+      }
+      sel = nextSel;
+    }
+
+    return record(sel);
   };
 
   const buildLabel = (

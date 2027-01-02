@@ -1,36 +1,16 @@
 /**
- * Canonical Single Source of Truth (SSOT) for cross-scan view slot grouping,
- * target semantic identity, scoped probe-verdict indexing, and finding diffing.
- *
- * Shared by both `diffScanFindings` (`report/finding-evidence.ts`) and
- * `diffExtendedScanViews` (`report/dynamic/diff.ts`) so both paths agree on
- * cross-frame scope isolation, multi-scheme/multi-fold slot keys, pixel-rule
- * catalog lookup (`RULE_CATALOG`), and target identity/label verification.
+ * SSOT for cross-scan view slot grouping, target identity, scoped verdict indexing, and finding diffing.
  */
-
-import {
-  EXTENDED_ONLY_FINDING_RULES,
-  RULE_CATALOG,
-  type FindingRule,
-} from '../core/rule-catalog.js';
+import { EXTENDED_ONLY_FINDING_RULES, RULE_CATALOG, type FindingRule } from '../core/rule-catalog.js';
 import { isCompleteTypographyCoverage } from '../core/typography-roles.js';
 import type { ProbeVerdict } from '../core/types/l0/extensions.js';
 import type { LayoutFinding } from '../core/types/l0/finding.js';
 import type { AtomDecision } from '../core/types/l0/rail.js';
-import type { ScanView, ViewProvenance } from '../core/types/scan.js';
+import type { ScanView } from '../core/types/scan.js';
 import {
-  canonicalJson,
-  extractChangeSlotMeta,
-  hasHealthyImageResolutionProof,
-  isPopoverLayerRule,
-  isSingletonViewRule,
-  isSyntheticDomFinding,
-  isTruncatedLabelSuffix,
-  ruleSelectorKey,
-  sameSyntheticAtom,
-  scopedVerdictKey,
-  verifyHeadingPairAnchorProof,
-  verifySameColumnGroupProof,
+  canonicalJson, extractChangeSlotMeta, hasHealthyImageResolutionProof, isPopoverLayerRule,
+  isSingletonViewRule, isSyntheticDomFinding, isTruncatedLabelSuffix, ruleSelectorKey,
+  sameSyntheticAtom, scopedVerdictKey, verifyHeadingPairAnchorProof, verifySameColumnGroupProof,
 } from './diff-helpers.js';
 
 export type DiffStatus = 'new' | 'persisting' | 'resolved' | 'unverified' | 'ambiguous';
@@ -65,11 +45,41 @@ export interface IndexedViewEvidence {
 }
 
 const EXTENDED_ONLY_RULE_SET = new Set<string>(EXTENDED_ONLY_FINDING_RULES);
-const TYPOGRAPHY_L0_RULE_SET = new Set<string>([
-  'peer-font-size-drift',
-  'heading-size-inversion',
-  'text-line-box-cramped',
-]);
+const TYPOGRAPHY_L0_RULE_SET = new Set<string>(['peer-font-size-drift', 'heading-size-inversion', 'text-line-box-cramped']);
+const CORE_WITNESS_RULE_SET = new Set<string>([...TYPOGRAPHY_L0_RULE_SET, 'column-control-height-inconsistent']);
+const GLOBAL_EXTENSION_CHANNELS = new Set<string>(['dom-walk', 'frames', 'witnesses', 'masks']);
+const RULE_EXTENSION_CHANNELS: Readonly<Record<string, readonly string[]>> = {
+  'sibling-text-occluded': ['paint', 'coverage-candidates'],
+  'empty-chart-canvas': ['chart', 'coverage-candidates'],
+  'token-mid-break': ['token', 'coverage-candidates'],
+  'sticky-column-mid-clip': ['sticky', 'coverage-candidates'],
+  'element-crowded': ['recall', 'coverage-candidates'],
+  'low-contrast-text': ['action', 'optical-v2'],
+};
+
+function isExtensionChannelTruncatedForFinding(rule: string, views: readonly ScanView[]): boolean {
+  if (CORE_WITNESS_RULE_SET.has(rule)) return false;
+  const specific = RULE_EXTENSION_CHANNELS[rule];
+  for (const v of views) {
+    const ext = v.analysis.coverage?.extensions;
+    if (!ext?.truncated) continue;
+    const channels = ext.truncatedChannels;
+    if (!Array.isArray(channels) || channels.length === 0) return true;
+    for (const ch of channels) {
+      if (GLOBAL_EXTENSION_CHANNELS.has(ch) || (specific && specific.includes(ch))) return true;
+    }
+  }
+  return false;
+}
+
+function targetGroupKeyForView(view: ScanView): string {
+  const p = view.provenance;
+  if (!p?.key) {
+    return JSON.stringify([view.url, view.platform ?? 'web', view.viewport.id, view.analysis.viewport.width, view.analysis.viewport.height, view.colorScheme ?? 'no-preference']);
+  }
+  const k = p.key;
+  return JSON.stringify([k.requested || p.urlFingerprint || view.url, k.platform, k.profile, k.width, k.height, k.scheme]);
+}
 
 function hasCompleteTypographyCoverage(views: readonly ScanView[]): boolean {
   if (views.length === 0) return false;
@@ -421,103 +431,46 @@ export interface PlanComparabilityResult {
   readonly reasons: readonly string[];
 }
 
-/**
- * Canonical coverage & `probeVerdicts` validator shared by BOTH `diffScanFindings` (SDK)
- * and `diffExtendedScanViews` (MCP `layout_probe_diff`).
- */
 export function evaluateViewCoverageSignature(
   view: ScanView,
   side: 'before' | 'after',
   reasons: Set<string>,
 ): string | undefined {
   const c = view.analysis.coverage;
-  if (view.error) {
-    reasons.add(`${side}-view-error`);
-    return undefined;
-  }
-  if (view.opticalSkipReason) {
-    reasons.add(`${side}-optical-skipped:${view.opticalSkipReason}`);
-    return undefined;
-  }
+  if (view.error) { reasons.add(`${side}-view-error`); return undefined; }
+  if (view.opticalSkipReason) { reasons.add(`${side}-optical-skipped:${view.opticalSkipReason}`); return undefined; }
   if (view.imageErrors !== undefined) {
-    if (!Array.isArray(view.imageErrors)) {
-      reasons.add(`${side}-malformed-image-errors`);
-      return undefined;
-    }
-    if (view.imageErrors.length > 0) {
-      reasons.add(`${side}-image-errors`);
-      return undefined;
-    }
+    if (!Array.isArray(view.imageErrors)) { reasons.add(`${side}-malformed-image-errors`); return undefined; }
+    if (view.imageErrors.length > 0) { reasons.add(`${side}-image-errors`); return undefined; }
   }
   if (view.layerAttempts !== undefined) {
-    if (!Array.isArray(view.layerAttempts)) {
-      reasons.add(`${side}-malformed-layer-attempts`);
-      return undefined;
-    }
-    if (view.layerAttempts.some((a) => !a || a.status !== 'succeeded')) {
-      reasons.add(`${side}-incomplete-layers`);
-      return undefined;
-    }
+    if (!Array.isArray(view.layerAttempts)) { reasons.add(`${side}-malformed-layer-attempts`); return undefined; }
+    if (view.layerAttempts.some((a) => !a || a.status !== 'succeeded')) { reasons.add(`${side}-incomplete-layers`); return undefined; }
   }
   if (view.probeVerdicts !== undefined) {
-    if (
-      !Array.isArray(view.probeVerdicts) ||
-      view.probeVerdicts.some(
-        (v) => !v?.subject || typeof v.subject.scope !== 'string' || !v.subject.scope.trim(),
-      )
-    ) {
+    if (!Array.isArray(view.probeVerdicts) || view.probeVerdicts.some((v) => !v?.subject || typeof v.subject.scope !== 'string' || !v.subject.scope.trim())) {
       reasons.add(`${side}-malformed-probe-verdicts`);
       return undefined;
     }
   }
-  if (!c || typeof c !== 'object') {
-    reasons.add(`${side}-missing-coverage`);
-    return undefined;
-  }
+  if (!c || typeof c !== 'object') { reasons.add(`${side}-missing-coverage`); return undefined; }
   if (
-    !c.atoms ||
-    typeof c.atoms !== 'object' ||
-    !c.geometry ||
-    typeof c.geometry !== 'object' ||
-    !c.safeArea ||
-    typeof c.safeArea !== 'object' ||
-    !c.optical ||
-    typeof c.optical !== 'object' ||
+    !c.atoms || typeof c.atoms !== 'object' || !c.geometry || typeof c.geometry !== 'object' ||
+    !c.safeArea || typeof c.safeArea !== 'object' || !c.optical || typeof c.optical !== 'object' ||
     (c.optical.probedOpticalAtomIds !== undefined && !Array.isArray(c.optical.probedOpticalAtomIds)) ||
     (c.optical.contrastPassedAtomIds !== undefined && !Array.isArray(c.optical.contrastPassedAtomIds))
   ) {
     reasons.add(`${side}-malformed-coverage`);
     return undefined;
   }
-  if (c.extractionConfidence !== 'normal') {
-    reasons.add(`${side}-extraction-confidence:${c.extractionConfidence}`);
-    return undefined;
-  }
-  if (
-    c.geometry.truncated ||
-    c.atoms.truncated ||
-    c.optical.skippedOccluded ||
-    c.optical.skippedTruncated ||
-    view.analysis.perf.truncation
-  ) {
+  if (c.extractionConfidence !== 'normal') { reasons.add(`${side}-extraction-confidence:${c.extractionConfidence}`); return undefined; }
+  if (c.geometry.truncated || c.atoms.truncated || c.optical.skippedTruncated || view.analysis.perf.truncation) {
     reasons.add(`${side}-truncated-or-incomplete`);
     return undefined;
   }
-  return canonicalJson([
-    view.httpStatus,
-    c.geometry,
-    c.safeArea,
-    c.optical.executed,
-    c.optical.disabledReason,
-  ]);
+  return canonicalJson([view.httpStatus, c.geometry, c.safeArea, c.optical.executed, c.optical.disabledReason]);
 }
 
-/**
- * Canonical whole-plan v2 comparability evaluator shared by BOTH `diffExtendedScanViews`
- * (MCP `layout_probe_diff`) and `diffScanFindings` (SDK) whenever views carry v2 provenance.
- * Any missing, duplicate, failed, or incomplete sibling slot invalidates the entire plan so
- * neither SDK nor MCP leaks a false `resolved`.
- */
 export function evaluateV2PlanComparability(
   before: readonly ScanView[],
   after: readonly ScanView[],
@@ -534,28 +487,21 @@ export function evaluateV2PlanComparability(
   const allKeys = [...new Set([...previous.keys(), ...current.keys()])].sort();
 
   const slotComparableMap = new Map<string, boolean>();
+  const slotToTargetGroup = new Map<string, string>();
+  const failedTargetGroups = new Set<string>();
   let allSlotsMatched = before.length > 0 && after.length > 0;
 
   for (const key of allKeys) {
     const left = previous.get(key) ?? [];
     const right = current.get(key) ?? [];
+    const sample = left[0] ?? right[0];
+    const groupKey = sample ? targetGroupKeyForView(sample) : key;
+    slotToTargetGroup.set(key, groupKey);
 
-    if (left.length === 0) {
-      globalReasons.add('slot-missing-in-before');
-      allSlotsMatched = false;
-    }
-    if (right.length === 0) {
-      globalReasons.add('slot-missing-in-after');
-      allSlotsMatched = false;
-    }
-    if (left.length > 1) {
-      globalReasons.add('duplicate-slot-in-before');
-      allSlotsMatched = false;
-    }
-    if (right.length > 1) {
-      globalReasons.add('duplicate-slot-in-after');
-      allSlotsMatched = false;
-    }
+    if (left.length === 0) { globalReasons.add('slot-missing-in-before'); allSlotsMatched = false; }
+    if (right.length === 0) { globalReasons.add('slot-missing-in-after'); allSlotsMatched = false; }
+    if (left.length > 1) { globalReasons.add('duplicate-slot-in-before'); allSlotsMatched = false; }
+    if (right.length > 1) { globalReasons.add('duplicate-slot-in-after'); allSlotsMatched = false; }
 
     let slotOk = left.length === 1 && right.length === 1;
     if (slotOk) {
@@ -571,7 +517,13 @@ export function evaluateV2PlanComparability(
         slotOk = false;
       }
     }
+    if (!slotOk) failedTargetGroups.add(groupKey);
     slotComparableMap.set(key, slotOk);
+  }
+
+  for (const key of allKeys) {
+    const groupKey = slotToTargetGroup.get(key);
+    if (groupKey && failedTargetGroups.has(groupKey)) slotComparableMap.set(key, false);
   }
 
   const reasons = [...globalReasons].sort();
@@ -695,7 +647,10 @@ export function diffSlotFindings(params: {
         verified = false;
         unverifiedReason = 'target-identity-mismatch';
       } else if (old.length > 0 && next.length === 0) {
-        if (
+        if (isExtensionChannelTruncatedForFinding(f.rule, [...left, ...right])) {
+          verified = false;
+          unverifiedReason = 'extension-channel-truncated';
+        } else if (
           TYPOGRAPHY_L0_RULE_SET.has(f.rule) &&
           (!hasCompleteTypographyCoverage(left) || !hasCompleteTypographyCoverage(right))
         ) {
@@ -741,7 +696,12 @@ export function diffSlotFindings(params: {
           }
         }
       } else if (old.length === 0 && next.length > 0) {
-        verified = afterVerdict?.state === 'failed' || afterVerdict === undefined;
+        if (isExtensionChannelTruncatedForFinding(f.rule, left)) {
+          verified = false;
+          unverifiedReason = 'extension-channel-truncated';
+        } else {
+          verified = afterVerdict?.state === 'failed' || afterVerdict === undefined;
+        }
       }
     } else {
       const targetsMatch = targets.every((t) => sameTarget(a.targets.get(t), b.targets.get(t)));

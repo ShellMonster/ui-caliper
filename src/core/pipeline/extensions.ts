@@ -27,15 +27,50 @@ import type { PaintRef } from '../types/paint.js';
 import type { PreparedPipelineContext } from './prepare.js';
 import type { L0StageResult } from './run-l0.js';
 
+export interface ExtensionTruncationReport {
+  readonly truncated: boolean;
+  readonly truncatedChannels: readonly string[];
+}
+
 export interface ExtensionsStageResult {
   readonly analysis: RailGridAnalysis;
   readonly advisories?: AdvisoryResult;
   readonly comparisons?: StateComparisonResult;
   readonly l1References?: readonly FocusReadabilityReferenceItem[];
-  readonly geometryTruncated?: boolean;
+  readonly geometryTruncated?: boolean | ExtensionTruncationReport;
   readonly mergedFindingsDropped?: number;
   readonly revokedContrastPassAtomIds?: ReadonlySet<string>;
   readonly analysisTimeMs: number;
+}
+
+const EXTENSION_ACTION_WITNESS_CAP = 160;
+
+function readWitnessTruncatedChannels(ctx?: ExtractedPageContext): readonly string[] {
+  if (!ctx || ctx.witnesses.state !== 'measured') return [];
+  const raw = (ctx.witnesses as { readonly truncatedChannels?: readonly string[] }).truncatedChannels;
+  if (Array.isArray(raw) && raw.length > 0) {
+    return raw.filter((ch): ch is string => typeof ch === 'string' && ch.length > 0);
+  }
+  return ctx.witnesses.truncated ? ['witnesses'] : [];
+}
+
+function ruleToExtensionChannel(rule: string): string {
+  switch (rule) {
+    case 'sibling-text-occluded':
+      return 'paint';
+    case 'empty-chart-canvas':
+      return 'chart';
+    case 'token-mid-break':
+      return 'token';
+    case 'sticky-column-mid-clip':
+      return 'sticky';
+    case 'element-crowded':
+      return 'recall';
+    case 'low-contrast-text':
+      return 'action';
+    default:
+      return 'witnesses';
+  }
 }
 
 function boxIoU(a: BoxRect, b: BoxRect): number {
@@ -233,9 +268,16 @@ export function runExtensionsStage(
   let opticalV2EnrichmentByAtomId: Map<string, OpticalV2Metrics> | undefined;
   let actionFindingsFromV2: readonly LayoutFinding[] | undefined;
   let actionTruncatedFromV2 = false;
-  let geometryTruncated = false;
+  const extensionTruncatedChannels = new Set<string>();
   let mergedFindingsDropped = 0;
   const revokedContrastPassAtomIds = new Set<string>();
+
+  for (const ch of readWitnessTruncatedChannels(input.extendedContext)) {
+    extensionTruncatedChannels.add(ch);
+  }
+  if (input.extendedContext?.masks.state === 'measured' && input.extendedContext.masks.truncated) {
+    extensionTruncatedChannels.add('masks');
+  }
 
   const recordRevokedContrastPasses = (verdicts: readonly ProbeVerdict[]): void => {
     for (const v of verdicts) {
@@ -289,6 +331,7 @@ export function runExtensionsStage(
         enableHalo: true,
         enableIconCentroid: true,
         enableActionText: input.extendedChecks === true,
+        maxActionWitnesses: EXTENSION_ACTION_WITNESS_CAP,
       },
     });
     if (v2Res.enrichedMeasurements.length > 0) {
@@ -301,7 +344,16 @@ export function runExtensionsStage(
       l1References.push(...v2Res.apcaReferences);
     }
     if (v2Res.truncated) {
-      geometryTruncated = true;
+      const actionCount =
+        effectiveContext.witnesses.state === 'measured'
+          ? effectiveContext.witnesses.data.filter((w) => w.kind === 'action').length
+          : 0;
+      if (actionCount > EXTENSION_ACTION_WITNESS_CAP) {
+        extensionTruncatedChannels.add('action');
+      }
+      if (extensionTruncatedChannels.size === 0) {
+        extensionTruncatedChannels.add('optical-v2');
+      }
     }
     if (v2Res.lineRectsTruncation) {
       recordLineRectsTruncation(v2Res.lineRectsTruncation);
@@ -338,6 +390,7 @@ export function runExtensionsStage(
             lang,
             unit,
             scaleFactor,
+            maxActionWitnesses: EXTENSION_ACTION_WITNESS_CAP,
           });
     if (actRes.lineRectsTruncation) {
       recordLineRectsTruncation(actRes.lineRectsTruncation);
@@ -368,8 +421,29 @@ export function runExtensionsStage(
     }
 
     const extraCoverageTruncated = covRes.truncated || actRes.truncated;
-    if (extraCoverageTruncated) {
-      geometryTruncated = true;
+    if (covRes.attemptedCandidates > covRes.candidates.length) {
+      extensionTruncatedChannels.add('coverage-candidates');
+    }
+    for (const skip of covRes.skips) {
+      if (skip.reason.includes('truncated') || skip.reason.includes('budget-exhausted')) {
+        extensionTruncatedChannels.add(ruleToExtensionChannel(skip.rule));
+      }
+    }
+    if (actRes.truncated) {
+      const actionCount =
+        input.extendedContext.witnesses.state === 'measured'
+          ? input.extendedContext.witnesses.data.filter((w) => w.kind === 'action').length
+          : 0;
+      if (
+        actionCount > EXTENSION_ACTION_WITNESS_CAP ||
+        actRes.lineRectsTruncation !== undefined ||
+        extensionTruncatedChannels.size === 0
+      ) {
+        extensionTruncatedChannels.add('action');
+      }
+    }
+    if (covRes.truncated && extensionTruncatedChannels.size === 0) {
+      extensionTruncatedChannels.add('witnesses');
     }
 
     const rawCoverageFindings = covRes.candidates.map((c, i) =>
@@ -590,12 +664,20 @@ export function runExtensionsStage(
     });
   }
 
+  const extensionTruncation: ExtensionTruncationReport | undefined =
+    extensionTruncatedChannels.size > 0
+      ? {
+          truncated: true,
+          truncatedChannels: [...extensionTruncatedChannels].sort(),
+        }
+      : undefined;
+
   return {
     analysis,
     ...(advisories ? { advisories } : {}),
     ...(comparisons ? { comparisons } : {}),
     ...(l1References.length > 0 ? { l1References } : {}),
-    ...(geometryTruncated ? { geometryTruncated: true } : {}),
+    ...(extensionTruncation ? { geometryTruncated: extensionTruncation } : {}),
     ...(mergedFindingsDropped > 0 ? { mergedFindingsDropped } : {}),
     ...(revokedContrastPassAtomIds.size > 0 ? { revokedContrastPassAtomIds } : {}),
     analysisTimeMs: round2(performance.now() - stageStart),

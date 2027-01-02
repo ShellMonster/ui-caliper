@@ -28,10 +28,7 @@ import type { LayerMeta } from '../../../core/types/scope.js';
 import { UI_CALIPER_VERSION } from '../../../core/version.js';
 import { sanitizeRouteUrlForProvenance } from '../../../core/url-sanitize.js';
 import { attachCropPathsToAnalysis } from '../../../runtime/node-pipeline.js';
-import {
-  computeSessionPartitionFingerprint,
-  redactEndpointUrl,
-} from '../coverage/session.js';
+import { computeSessionPartitionFingerprint } from '../coverage/session.js';
 import { decodeDomExtractResult } from '../extractor/wire/decode.js';
 import type { DomExtractOptions, DomExtractResult } from '../extractor/wire/types.js';
 import type { LayerPixelIsolationPlan } from '../pixel-shields.js';
@@ -334,10 +331,7 @@ export async function measureView(
   const rawPageUrl = page.url();
   const safeRequestedUrl = sanitizeRouteUrlForProvenance(enhanced?.requestedUrl ?? rawPageUrl);
   const safeEffectiveUrl = sanitizeRouteUrlForProvenance(rawPageUrl);
-  const pageUrl =
-    enhanced?.readOnlyCdp || coverageMode === 'enhanced' || enhanced?.forceProvenance
-      ? redactEndpointUrl(rawPageUrl)
-      : rawPageUrl;
+  const pageUrl = safeEffectiveUrl;
   const urlFingerprint = computeUrlFingerprint(enhanced?.requestedUrl ?? rawPageUrl, rawPageUrl);
   const pageMeta = watermarksIsolated
     ? { ...extracted.pageMeta, watermarksIsolated }
@@ -383,6 +377,17 @@ export async function measureView(
     extracted.scopes !== undefined &&
     extracted.witnesses !== undefined &&
     extracted.budgets !== undefined;
+  const witnessesState: ExtractedPageContext['witnesses'] =
+    extracted.witnesses !== undefined && extracted.budgets !== undefined
+      ? ({
+          state: 'measured',
+          data: extracted.witnesses,
+          truncated: extracted.budgets.truncated,
+          ...(extracted.budgets.truncatedChannels.length > 0
+            ? { truncatedChannels: extracted.budgets.truncatedChannels }
+            : {}),
+        } as ExtractedPageContext['witnesses'])
+      : { state: 'not-run', reason: 'not-requested' };
   const extendedContext: ExtractedPageContext | undefined =
     (extendedChecks || opticalV2 || coverageMode === 'enhanced') && hasExtendedTelemetry
       ? {
@@ -406,11 +411,7 @@ export async function measureView(
             data: mergedOpticalOcclusions ?? [],
             truncated: false,
           },
-          witnesses: {
-            state: 'measured',
-            data: extracted.witnesses,
-            truncated: extracted.budgets.truncated,
-          },
+          witnesses: witnessesState,
           styles: extracted.styles
             ? {
                 state: 'measured',
@@ -653,8 +654,7 @@ export async function measureView(
   const isViewTruncated =
     Boolean(analysis.coverage?.geometry.truncated) ||
     Boolean(analysis.coverage?.atoms.truncated) ||
-    Boolean(analysis.perf.truncation) ||
-    Boolean(extracted.budgets?.truncated);
+    Boolean(analysis.perf.truncation);
   const viewComplete = !budget?.signal.aborted && imageErrors.length === 0 && !isViewTruncated;
 
   const provenance =

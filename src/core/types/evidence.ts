@@ -75,4 +75,9 @@ export interface AnalysisCoverage {
   };
   /** Typography telemetry coverage status (`measured` vs `not-run`). */
   readonly typography?: TypographyCoverage;
+  /** Extension-channel truncation status, decoupled from core `geometry.truncated`. */
+  readonly extensions?: {
+    readonly truncated: boolean;
+    readonly truncatedChannels: readonly string[];
+  };
 }

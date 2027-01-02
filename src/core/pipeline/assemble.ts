@@ -194,7 +194,9 @@ export function assemblePipelineAnalysis(
   advisories?: AdvisoryResult,
   comparisons?: StateComparisonResult,
   l1References?: readonly FocusReadabilityReferenceItem[],
-  geometryTruncated?: boolean,
+  extensionTruncation?:
+    | boolean
+    | { readonly truncated: boolean; readonly truncatedChannels: readonly string[] },
   extensionMergedFindingsDropped = 0,
   revokedContrastPassAtomIds?: ReadonlySet<string>,
 ): RailGridAnalysis {
@@ -213,12 +215,22 @@ export function assemblePipelineAnalysis(
         ),
       }
     : coverage.optical;
+  const extensionsCoverage =
+    typeof extensionTruncation === 'object' &&
+    extensionTruncation !== null &&
+    extensionTruncation.truncated
+      ? {
+          truncated: true,
+          truncatedChannels: [...extensionTruncation.truncatedChannels],
+        }
+      : undefined;
+  const forceCoreGeometryTruncated = extensionTruncation === true;
   const needsGeometryUpdate =
-    Boolean(geometryTruncated) ||
+    forceCoreGeometryTruncated ||
     extensionMergedFindingsDropped > 0 ||
     Boolean(analysis.perf.truncation && !coverage.geometry.truncated);
   const effectiveCoverage: AnalysisCoverage =
-    needsGeometryUpdate || shouldRevokeOpticalPasses
+    needsGeometryUpdate || shouldRevokeOpticalPasses || extensionsCoverage !== undefined
       ? {
           ...coverage,
           ...(needsGeometryUpdate
@@ -240,6 +252,7 @@ export function assemblePipelineAnalysis(
               }
             : {}),
           ...(shouldRevokeOpticalPasses ? { optical: nextOpticalCoverage } : {}),
+          ...(extensionsCoverage ? { extensions: extensionsCoverage } : {}),
         }
       : coverage;
   // Findings embed full atom objects. Keep new adapter hints out of existing

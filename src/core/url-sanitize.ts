@@ -14,12 +14,20 @@ const SENSITIVE_QUERY_PARAM_RE =
   /([?&][^=&\s'"`#<>]*?(?:code|token|secret|key|pass|pwd|auth|otp|pin|email|mail|phone|user|session|sid|cookie|jwt|sig|nonce|state|ticket|grant|cred|bearer|csrf|xsrf|verify|reset|invite|magic|next|return|redirect|continue|callback|url|uri|oauth|private)[^=&\s'"`#<>]*=)[^&\s'"`#<>)]+/gi;
 const SENSITIVE_PARAM_NAME_RE =
   /(?:code|token|secret|key|pass|pwd|auth|otp|pin|email|mail|phone|tel|mobile|user|session|sid|cookie|jwt|sig|nonce|state|ticket|grant|cred|bearer|csrf|xsrf|verify|reset|invite|magic|next|return|redirect|continue|callback|url|uri|oauth|private|access|refresh|ssn|hmac|login|account)/i;
+const SENSITIVE_ABBREV_PARAM_NAME_RE =
+  /(?:^|[_.-])(?:ak|sk|tk|rk|pk|uk|ik|mk|api[_-]?id|app[_-]?secret|client[_-]?secret|open[_-]?id|union[_-]?id)(?:$|[_.-])/i;
 const EMAIL_VALUE_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 const EMAIL_GLOBAL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const NESTED_OR_PII_VALUE_RE = /[?=@]|:\/\//;
 const AUTH_SCHEME_VALUE_RE = /^(?:bearer|basic)\s+\S+/i;
 const JWT_VALUE_RE = /^eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/;
 const OPAQUE_TOKEN_VALUE_RE = /^[A-Za-z0-9._~+/-]{24,}=*$/;
+const HEX_SECRET_VALUE_RE = /^(?=.*[a-f])[0-9a-f]{16,}$/i;
+const HIGH_ENTROPY_CHARSET_RE = /^[A-Za-z0-9._~+/-]{16,}=*$/;
+const CN_PHONE_VALUE_RE = /^1[3-9]\d{9}$/;
+const MAX_SAFE_PARAM_VALUE_LEN = 64;
+const MAX_SAFE_QUERY_PARAMS = 16;
+const MAX_SAFE_QUERY_LEN = 256;
 const LOCAL_CDP_HOST_PORT_RE = /\b(?:127\.0\.0\.1|localhost|\[?::1\]?):\d+\b/gi;
 
 function safeDecodeComponent(raw: string): string {
@@ -32,11 +40,21 @@ function safeDecodeComponent(raw: string): string {
 
 function isSensitiveValue(value: string): boolean {
   if (!value) return false;
+  if (value.length > MAX_SAFE_PARAM_VALUE_LEN) return true;
   if (NESTED_OR_PII_VALUE_RE.test(value)) return true;
   if (EMAIL_VALUE_RE.test(value)) return true;
+  if (CN_PHONE_VALUE_RE.test(value)) return true;
   if (AUTH_SCHEME_VALUE_RE.test(value)) return true;
   if (JWT_VALUE_RE.test(value)) return true;
   if (OPAQUE_TOKEN_VALUE_RE.test(value)) return true;
+  if (HEX_SECRET_VALUE_RE.test(value)) return true;
+  if (HIGH_ENTROPY_CHARSET_RE.test(value)) {
+    const hasUpper = /[A-Z]/.test(value);
+    const hasLower = /[a-z]/.test(value);
+    const hasDigit = /\d/.test(value);
+    if (hasUpper && hasLower && hasDigit) return true;
+    if ((hasUpper || hasLower) && hasDigit && /[+/=]/.test(value)) return true;
+  }
   return false;
 }
 
@@ -44,7 +62,14 @@ function isSensitiveParam(key: string, value: string): boolean {
   const decodedKey = safeDecodeComponent(key);
   const decodedVal = safeDecodeComponent(value);
   const doubleDecodedVal = safeDecodeComponent(decodedVal);
-  if (SENSITIVE_PARAM_NAME_RE.test(key) || SENSITIVE_PARAM_NAME_RE.test(decodedKey)) return true;
+  if (
+    SENSITIVE_PARAM_NAME_RE.test(key) ||
+    SENSITIVE_PARAM_NAME_RE.test(decodedKey) ||
+    SENSITIVE_ABBREV_PARAM_NAME_RE.test(key) ||
+    SENSITIVE_ABBREV_PARAM_NAME_RE.test(decodedKey)
+  ) {
+    return true;
+  }
   if (isSensitiveValue(value) || isSensitiveValue(decodedVal) || isSensitiveValue(doubleDecodedVal)) {
     return true;
   }
@@ -54,13 +79,18 @@ function isSensitiveParam(key: string, value: string): boolean {
 function sanitizeParamList(rawQuery: string): string {
   if (!rawQuery) return '';
   const safePairs: string[] = [];
+  let totalLen = 0;
   for (const pair of rawQuery.split('&')) {
     if (!pair) continue;
+    if (safePairs.length >= MAX_SAFE_QUERY_PARAMS) break;
     const eqIdx = pair.indexOf('=');
     const rawKey = eqIdx >= 0 ? pair.slice(0, eqIdx) : pair;
     const rawVal = eqIdx >= 0 ? pair.slice(eqIdx + 1) : '';
     if (isSensitiveParam(rawKey, rawVal)) continue;
+    const nextLen = totalLen + (safePairs.length > 0 ? 1 : 0) + pair.length;
+    if (nextLen > MAX_SAFE_QUERY_LEN) continue;
     safePairs.push(pair);
+    totalLen = nextLen;
   }
   return safePairs.join('&');
 }
