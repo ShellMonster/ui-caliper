@@ -63,7 +63,7 @@ caliper scan http://127.0.0.1:4173/ --json --fail-on-finding
 
 内置视口预设：`13inch`（1280×800）、`14inch`（1440×900）、`27inch-1080p`（1920×1080）、`27inch-2k`（2560×1440）、`iphone-15`（393×852）、`pixel-8`（412×915），也支持任意 `WxH`（如 `1024x768`）。
 
-> **其他安装方式与懒加载 CLI**：支持从 Release 安装（`npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.10.0/ui-caliper-0.10.0.tgz`）或源码链接（`pnpm install && pnpm build && npm link`）。`caliper` 按子命令懒加载（`--version`/`--help` 绝不导入 Playwright），`caliper mobile` 与 `caliper macos` 严格执行按端参数白名单校验。
+> **其他安装方式与懒加载 CLI**：支持从 Release 安装（`npm i -g https://github.com/ShellMonster/ui-caliper/releases/download/v0.10.2/ui-caliper-0.10.2.tgz`）或源码链接（`pnpm install && pnpm build && npm link`）。`caliper` 按子命令懒加载（`--version`/`--help` 绝不导入 Playwright），`caliper mobile` 与 `caliper macos` 严格执行按端参数白名单校验。
 
 ### 2. AI Coding Agent / MCP 一键接入
 
@@ -538,10 +538,13 @@ node scripts/run-corpus-benchmark.mjs --tier tier0-golden --limit 5
 </details>
 
 <details>
-<summary><strong>版本范围（v0.10.0）、npm 包内容说明与升级迁移记录（v0.4.1 → v0.9.2）</strong></summary>
+<summary><strong>版本范围（v0.10.2）、npm 包内容说明与升级迁移记录（v0.4.1 → v0.10.2）</strong></summary>
 
-- **版本范围（`v0.10.0`）**：基于五层零豁免架构 DAG，覆盖 Web（`px`）、iOS（`pt`）、Android（`dp`）与 macOS 14+（`pt`）——L0 统一 50 条规则目录（46 核心 + 4 扩展，新增基于 1,203 站真实语料校准的四端字号一致性与同列控件视觉高度规则）、L1 12 条平台参考（新增四端可读字号、单行控件视觉高度区间与真实空名纯图标可访问名）、L2 `LayoutSpec` v2 支持 W3C DTCG 2025.10 复合 `$type: "typography"` 与 7 项新组件约定（`typographyRoles`、`controlHeights`、`siblingSpacing`、`maxTextLines`、`edgeToEdgeSurfaces`、`darkSurfaceSlots`、`equalWidthGroups`）、L3 `craft` 解锁移动/macOS 并新增字阶泛滥/控件视觉虚胖/局部 ROI 暗色亮块与 11 维跨界面字号一致性共识、原生三端可选 `typography` + `visualBounds` 协议、跨断点字阶与最窄端退化、`--theme-switch-probe` 在线浅↔深热切肤及 `layout_probe_diff` `mode: "cross-state"` 跨状态锚点 Diff。
-- **npm 包内容说明**：npm tarball 仅包含 `dist/`、`README.md`、`README.zh-CN.md`、`LICENSE` 与 `package.json`。源码仓库另提供 [`tools/macos-capture/`](./tools/macos-capture/)、[`tools/native-fixtures/`](./tools/native-fixtures/)、[`evaluation/`](./evaluation/)、[`docs/corpus/sites.json`](./docs/corpus/sites.json)、[`scripts/`](./scripts/) 与完整测试。获取 `v0.10.0` 源码：`git clone --depth 1 --branch v0.10.0 https://github.com/ShellMonster/ui-caliper.git` 或 [v0.10.0.tar.gz](https://github.com/ShellMonster/ui-caliper/archive/refs/tags/v0.10.0.tar.gz)（`npm pack ui-caliper@0.10.0` 与 `ui-caliper-0.10.0.tgz` 仅为安装包）。
+- **`v0.10.2` 核心更新**：
+  - **15 项来自真实大型 React 19 + Ant Design 6 中后台（115 路由 / 230 视图）实扫的通用根因修复**：14px 细笔画中文双通道光学对比度校验（`single.ts` + `v2/action-text.ts`）、32px 分离表头 `overflow:hidden` + `overflow-x:auto` 的 `sticky-column-mid-clip` 漏报修复、单元格双行纵排角色归类、视口边缘裁切与原生 AX 贴边高度豁免、弱底/无边框图标钮与 Switch 同行豁免、`flex-wrap` 尾行非满行误报消除、弹窗直接 `Text` 节点 Range 度量、`LayoutScope` `"*"` 通配符与 `combobox` 表单控件识别、`inline-filter-bar` 识别、遮罩射线与覆盖率配额/目标组隔离与单原子 Fail-Closed Diff，以及 `ScanView.url` 脱敏保参与哈希截图命名。
+  - **高信噪比测试体系与架构治理**：420 文件 / 3,009 用例均衡 7 分片 CI、72 簇真实 UI 四态语料 + 24 簇 SHA-256 密封留出集、AST 零违规反水守卫与权重解耦、变异器结果分级硬化，以及 85 项 macOS Swift 原生捕获单元测试。
+- **版本范围（`v0.10.0` → `v0.10.1`）**：基于五层零豁免架构 DAG，覆盖 Web（`px`）、iOS（`pt`）、Android（`dp`）与 macOS 14+（`pt`）——L0 统一 50 条规则目录（46 核心 + 4 扩展，新增基于 1,203 站真实语料校准的四端字号一致性与同列控件视觉高度规则）、L1 12 条平台参考（新增四端可读字号、单行控件视觉高度区间与真实空名纯图标可访问名）、L2 `LayoutSpec` v2 支持 W3C DTCG 2025.10 复合 `$type: "typography"` 与 7 项新组件约定（`typographyRoles`、`controlHeights`、`siblingSpacing`、`maxTextLines`、`edgeToEdgeSurfaces`、`darkSurfaceSlots`、`equalWidthGroups`）、L3 `craft` 解锁移动/macOS 并新增字阶泛滥/控件视觉虚胖/局部 ROI 暗色亮块与 11 维跨界面字号一致性共识、原生三端可选 `typography` + `visualBounds` 协议、跨断点字阶与最窄端退化、`--theme-switch-probe` 在线浅↔深热切肤、`layout_probe_diff` `mode: "cross-state"` 跨状态锚点 Diff，以及 `v0.10.1` 二维规则网格 SSOT、模态遮罩光学隔离与 macOS 图标按钮归类。
+- **npm 包内容说明**：npm tarball 仅包含 `dist/`、`README.md`、`LICENSE` 与 `package.json`。源码仓库另提供 [`tools/macos-capture/`](./tools/macos-capture/)、[`tools/native-fixtures/`](./tools/native-fixtures/)、[`evaluation/`](./evaluation/)、[`docs/corpus/sites.json`](./docs/corpus/sites.json)、[`scripts/`](./scripts/) 与完整测试。获取 `v0.10.2` 源码：`git clone --depth 1 --branch v0.10.2 https://github.com/ShellMonster/ui-caliper.git` 或 [v0.10.2.tar.gz](https://github.com/ShellMonster/ui-caliper/archive/refs/tags/v0.10.2.tar.gz)（`npm pack ui-caliper@0.10.2` 与 `ui-caliper-0.10.2.tgz` 仅为安装包）。
 - **v0.9.0 → v0.9.2**：五层零豁免架构 DAG、单平铺 DOM Wire（`DomExtractResult`）、统一 Web 扫描引擎（`scan/runner.ts` + 只读回环 CDP `scan/cdp-runner.ts`）、CLI 懒加载、`--extended-checks`、光学 v2、动态探针、9 类 CSS 根因归因与 `layout_probe_diff` MCP 工具。
 - **v0.6.0 → v0.7.0**：开放 `ShadowRoot` 有界穿透（`depth <= 6`）、RTL 右锚定 X 导轨与表单标签配对、阿拉伯/波斯文与下伸字母光学补偿、`fixedOverlayGroupId`、`extractionConfidence`、SPA 冷启动水合重试、`tsx` 兼容、严格 MCP 参数白名单、`reportWriteErrors` 异常退出，以及四端可见禁用控件统一保留几何检测同时豁免 `low-contrast-text` / `touch-target-too-small`。
 - **v0.5.0 → v0.6.0**：新增 `macos` 平台（`caliper macos`、`layout_probe_macos_scan`、`scanMacOSWindow`）与 `coverageSummary`（`completeCoverageClaimed: false`）。
