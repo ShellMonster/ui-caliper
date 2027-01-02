@@ -9,6 +9,7 @@ import { performanceFiles } from '../test/performance-gate.ts';
 import {
   SHARD_NAMES,
   compareAscii,
+  isChromiumTestFile,
   partitionTestFiles,
 } from './lib/shard-weights.mjs';
 
@@ -36,11 +37,11 @@ assert.deepEqual(
   all,
   'Shards must partition Vitest discovery',
 );
-// Guard legacy browser integration suites (including 'v092-pr1-browser-regressions.integration')
+// Guard Chromium-routed suites (including legacy 'v092-pr1-browser-regressions.integration')
 // from ever regressing into the Chromium-free `node` shard.
 assert(
-  !groups.node.includes(`test/${'v092-pr1-browser-regressions.integration'}.test.ts`),
-  'Legacy browser integration suite must not route to node shard',
+  groups.node.every((file) => !isChromiumTestFile(file)),
+  'Chromium-routed test suite must not route to node shard',
 );
 
 const [shard, total = SHARD_NAMES.length] = process.argv.slice(2);

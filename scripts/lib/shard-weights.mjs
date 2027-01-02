@@ -37,6 +37,14 @@ const TRACK_CHROMIUM_RE =
 const NAMING_CHROMIUM_RE = /\.(?:chromium|integration)\.test\.ts$/;
 
 /**
+ * Pure-Node test files that happen to live under legacy `test/track*` browser-named
+ * directories (e.g. `node:vm` closure checks) and require zero Chromium execution.
+ */
+export const TRACK_NODE_OVERRIDE_TEST_FILES = Object.freeze(
+  new Set(['test/track3/ipc/standards-browser-vm.test.ts']),
+);
+
+/**
  * Frozen set of the 51 pre-existing root test files that launch Chromium or invoke
  * Chromium-backed drivers/doctor. New Chromium tests must use `*.chromium.test.ts`
  * or `*.integration.test.ts` (or live under `test/track[123]/<chromium-shard>/`)
@@ -99,17 +107,16 @@ export const LEGACY_CHROMIUM_TEST_FILES = Object.freeze(
 );
 
 /**
- * Calibrated duration weights (seconds) for the 69 existing Chromium test files
- * (51 legacy root files + 18 `test/track[123]/*` Chromium files) on Ubuntu CI runners.
+ * Calibrated duration weights (seconds) for the 68 legacy Chromium test files
+ * (51 legacy root files + 17 `test/track[123]/*` Chromium files) on Ubuntu CI runners.
+ * Strictly decoupled from AST quality exemptions in `scripts/check-test-quality.mjs`.
  */
 export const LEGACY_CHROMIUM_WEIGHTS_SEC = Object.freeze({
-  'test/browser.integration.test.ts': 26,
-  'test/astra-a4-web-reliability-mcp.test.ts': 24,
+  'test/astra-a4-web-reliability-mcp.test.ts': 28,
   'test/web-layer-discovery.test.ts': 22,
-  'test/wave5-root-cause-regressions.test.ts': 18,
-  'test/cross-platform-evaluation.test.ts': 16,
-  'test/astra-a3-dom-extractor-ipc-budget.test.ts': 15,
-  'test/track3/integration/standards-chromium.test.ts': 14,
+  'test/astra-a3-dom-extractor-ipc-budget.test.ts': 16,
+  'test/web-banner-layout.test.ts': 15,
+  'test/astra-b2-p1-guidelines-spec.test.ts': 14,
   'test/v092-pr3-browser-regressions.integration.test.ts': 14,
   'test/v092-pr2-review-fixes.integration.test.ts': 13,
   'test/track1/integration/coverage-regressions-runtime.test.ts': 13,
@@ -119,15 +126,13 @@ export const LEGACY_CHROMIUM_WEIGHTS_SEC = Object.freeze({
   'test/step-c-part1-chromium-regressions.test.ts': 11,
   'test/v092-pr2-browser-regressions.integration.test.ts': 11,
   'test/v0100-pr4-browser.integration.test.ts': 11,
-  'test/web-control-optics.test.ts': 11,
-  'test/macos-interfaces.test.ts': 10,
+  'test/web-control-optics.test.ts': 10,
   'test/track3/integration/dogfood-fixes-chromium.test.ts': 10,
   'test/track3/integration/audit-group-d-chromium.test.ts': 10,
   'test/step-c4-e2e-coverage-cdp.test.ts': 10,
   'test/step-c2-e2e-chromium.test.ts': 10,
   'test/v091-p2-dogfood-regressions.test.ts': 10,
   'test/wave2-wild-regressions.test.ts': 10,
-  'test/web-banner-layout.test.ts': 10,
   'test/track2/integration/dynamic-probes.test.ts': 9,
   'test/track3/integration/pr3-review-fixes-regressions.test.ts': 9,
   'test/step-c-part2-round3-chromium.test.ts': 9,
@@ -141,80 +146,41 @@ export const LEGACY_CHROMIUM_WEIGHTS_SEC = Object.freeze({
   'test/step-c4-e2e-dynamic-standards.test.ts': 8,
   'test/v091-p1-dogfood-regressions.test.ts': 8,
   'test/v0100-pr1-review-fixes.integration.test.ts': 8,
-  'test/astra-b2-p1-guidelines-spec.test.ts': 8,
   'test/p0-ssot-regressions.test.ts': 8,
   'test/track1/integration/coverage-runtime.test.ts': 7,
   'test/track2/integration/audit-group-b-chromium.test.ts': 7,
   'test/track3/integration/round2-dogfood-polish-chromium.test.ts': 7,
   'test/track2/ipc/dynamic-collect.test.ts': 7,
   'test/v0100-pr2-form-id.integration.test.ts': 7,
-  'test/spacing-context.test.ts': 7,
   'test/astra-integration-glue.test.ts': 7,
-  'test/astra-c-p2-web-targets.test.ts': 7,
   'test/icon-ink-contact.test.ts': 7,
   'test/track3/integration/pr3-p2-t0-fp-and-redline-badges.test.ts': 6,
   'test/track3/integration/pr3-p0-optical-action-regressions.test.ts': 6,
   'test/v0100-pr5-calibration.integration.test.ts': 6,
   'test/v092-pr1-browser-regressions.integration.test.ts': 6,
   'test/macos-evaluation.test.ts': 6,
-  'test/mobile-web-grid.test.ts': 6,
   'test/astra-c-p2-industry-guidelines.test.ts': 6,
+  'test/browser.integration.test.ts': 5,
+  'test/wave5-root-cause-regressions.test.ts': 5,
+  'test/cross-platform-evaluation.test.ts': 5,
+  'test/spacing-context.test.ts': 5,
+  'test/astra-c-p2-web-targets.test.ts': 5,
   'test/p1-dedup-regressions.test.ts': 5,
   'test/icon-contact-report.test.ts': 5,
   'test/real-site-regression.test.ts': 5,
   'test/track2/integration/round2-runtime-chromium.test.ts': 5,
+  'test/track3/integration/standards-chromium.test.ts': 4,
+  'test/macos-interfaces.test.ts': 4,
+  'test/mobile-web-grid.test.ts': 4,
   'test/v0100-pr1-review-r3.integration.test.ts': 4,
   'test/v0100-pr1-review-r2.integration.test.ts': 4,
   'test/v0100-pr1-review-r4.integration.test.ts': 4,
   'test/v0100-pr1-typography.integration.test.ts': 4,
-  'test/web-card-padding.test.ts': 4,
+  'test/web-card-padding.test.ts': 3,
   'test/v0100-pr2-nextsibling.integration.test.ts': 3,
   'test/floating-control-spacing.test.ts': 3,
   'test/web-pseudo-scrim.test.ts': 3,
-  'test/track3/ipc/standards-browser-vm.test.ts': 2,
 });
-
-/**
- * Frozen stems of the 87 pre-existing pure-Node `.test.ts` files outside the new
- * Wave 1+ strict directories. Combined with the 69 keys in `LEGACY_CHROMIUM_WEIGHTS_SEC`,
- * this freezes the exact 156 legacy non-strict `.test.ts` files (zero new exemptions).
- */
-const LEGACY_NODE_TEST_BASES = [
-  'android-control-states', 'architecture-ssot', 'astra-a1-core-correctness-perf', 'astra-a1-form-perf',
-  'astra-a2-image-native-perf', 'astra-b1-p0-evidence-calibration', 'capture-evidence', 'crops-cli-mcp',
-  'finding-evidence', 'html-optical-skip', 'icon-text-optics', 'interface-coverage',
-  'ios-control-states', 'layers', 'layout-integrity-rules', 'macos-adapter',
-  'mobile-and-optical', 'native-bounds-evidence', 'native-layer-evidence', 'native-layout-regression',
-  'native-occlusion-limit-fallback', 'native-state-matrix', 'performance-gate', 'quality-eval-selfcheck',
-  'rails', 'report-capture-coverage', 'spacing-and-mobile-rules', 'spatial-collision',
-  'step-c-part1-review-regressions', 'step-c-part1-round2-regressions', 'step-c-part2-review-node',
-  'step-c1-wire-and-catalog', 'step-c3-cli-sdk-options', 'step-p1-center-drift-bounds',
-  'step-p2-spatial-bounds', 'step-p3-hot-path-bounds', 'track1/node/audit-group-a',
-  'track1/node/coverage-cdp-proxy', 'track1/node/coverage-infra', 'track1/node/coverage-regressions',
-  'track1/node/coverage-rules', 'track1/node/round2-core-polish', 'track1/node/round3-micro-sweep-node',
-  'track2/node/action-text', 'track2/node/attribution', 'track2/node/audit-group-b-node',
-  'track2/node/compare-perf', 'track2/node/compare', 'track2/node/mcp-diff-identity',
-  'track2/node/mcp-diff', 'track2/node/optical-v2', 'track2/node/round2-runtime-node',
-  'track3/node/advisories', 'track3/node/audit-group-c', 'track3/node/consistency',
-  'track3/node/dogfood-fixes-node', 'track3/node/isolation', 'track3/node/round2-ssot-cli-diff',
-  'track3/node/tokens-v2', 'v0100-pr1-review-fixes', 'v0100-pr1-review-r2',
-  'v0100-pr1-review-r3', 'v0100-pr1-review-r4', 'v0100-pr1-typography',
-  'v0100-pr2-native-and-heights', 'v0100-pr2-review-fixes', 'v0100-pr2-review-r2',
-  'v0100-pr3-consistency-sweep', 'v0100-pr3-r2-regressions', 'v0100-pr4-blind-review-regressions',
-  'v0100-pr4-dynamic-and-cross-state', 'v0100-pr4-r2-blind-review', 'v0100-pr4-standards-and-glare',
-  'v0100-pr5-calibration', 'v0101-native-fp-regressions', 'v0101-r1-blind-review-regressions',
-  'v0101-r2-blind-review-regressions', 'v0101-r3-blind-review-regressions', 'v0102-audit-bugfixes',
-  'v092-pr1-core-p1', 'v092-pr1-core-p2', 'v092-pr1-review-fixes',
-  'v092-pr1-review-r4', 'v092-pr2-adapters-node', 'v092-pr3-diff-interfaces-node',
-  'v092-pr3-review-fixes-node', 'v092-pr4-corpus-benchmark',
-];
-
-export const LEGACY_NON_STRICT_TEST_FILES = Object.freeze(
-  new Set([
-    ...Object.keys(LEGACY_CHROMIUM_WEIGHTS_SEC),
-    ...LEGACY_NODE_TEST_BASES.map((base) => `test/${base}.test.ts`),
-  ]),
-);
 
 export function normalizeRelPath(filePath) {
   return String(filePath).replace(/\\/g, '/').replace(/^\.\//, '');
@@ -236,7 +202,8 @@ export function validateTrackTestPath(relPath) {
 }
 
 export function isTrackChromiumTestFile(relPath) {
-  return TRACK_CHROMIUM_RE.test(normalizeRelPath(relPath));
+  const normalized = normalizeRelPath(relPath);
+  return TRACK_CHROMIUM_RE.test(normalized) && !TRACK_NODE_OVERRIDE_TEST_FILES.has(normalized);
 }
 
 export function isNamingRoutedChromiumTestFile(relPath) {
@@ -251,7 +218,7 @@ export function isChromiumTestFile(relPath) {
   const normalized = normalizeRelPath(relPath);
   return (
     LEGACY_CHROMIUM_TEST_FILES.has(normalized) ||
-    TRACK_CHROMIUM_RE.test(normalized) ||
+    isTrackChromiumTestFile(normalized) ||
     NAMING_CHROMIUM_RE.test(normalized)
   );
 }

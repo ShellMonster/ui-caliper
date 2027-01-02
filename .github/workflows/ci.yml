@@ -102,10 +102,10 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           chromium: 'false'
-      - name: Verify TS-Swift protocol 1.0.0 contract on macOS
+      - name: Verify TS-Swift protocol 1.0.0 contract and macOS native suites
         env:
           PLAYWRIGHT_BROWSERS_PATH: /nonexistent
-        run: pnpm test test/macos-adapter.test.ts
+        run: pnpm test test/macos-adapter.test.ts test/legacy-split/macos-adapter test/matrix/macos-and-native-w4
 
   performance:
     runs-on: ubuntu-latest
